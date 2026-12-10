@@ -331,7 +331,7 @@ Configure an ordered list of rules (first match wins) mapping a path pattern to 
 - **`entitlement`** — a provider condition: Patreon `active_patron`, a specific `benefit` (perk) ID, or a `tier` ID.
 - **`feature`** — a [feature flag](#feature-flags) enabled for the visitor (`{ mode: 'feature', feature: 'new_dashboard' }`). Anonymous visitors pass only for features rolled out to everyone.
 
-Patterns are exact (`/special`), prefix (`/app/*`), or `/` (homepage only). Each rule's `on_unauthorized` is `login` (redirect to sign in), `forbidden` (403), `upgrade` (redirect to `upgrade_url`, e.g. a Patreon join page), or `gate` (serve an explainer page **in place**, with no redirect — see below). When no policy is configured at all, every path is treated as `public` (backward compatible).
+Patterns are exact (`/special`), prefix (`/app/*`), or `/` (homepage only). Matching is case-insensitive and runs on a normalized form of the request path (percent-escapes decoded, `%2F` and `\` read as `/`, `;` parameters dropped, dot segments resolved, repeated slashes collapsed), so spellings like `/%70remium/x` or `//premium/x` can't slip past a `/premium/*` rule. The request still reaches your origin unchanged. Each rule's `on_unauthorized` is `login` (redirect to sign in), `forbidden` (403), `upgrade` (redirect to `upgrade_url`, e.g. a Patreon join page), or `gate` (serve an explainer page **in place**, with no redirect — see below). When no policy is configured at all, every path is treated as `public` (backward compatible).
 
 #### Serving a gate page in place (`on_unauthorized: 'gate'`)
 
