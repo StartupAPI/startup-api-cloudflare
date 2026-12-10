@@ -26,6 +26,10 @@
   "observability": {
     "enabled": true,
   },
+  // Cloudflare Images: avatars are resized and converted to AVIF before they are stored in R2.
+  "images": {
+    "binding": "IMAGES",
+  },
   "r2_buckets": [
     {
       "binding": "IMAGE_STORAGE",
