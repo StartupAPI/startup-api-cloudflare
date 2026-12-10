@@ -2,7 +2,7 @@ import { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
 import { getUserFromSession, checkAndClearStaleSession, isAdmin } from './utils';
 import { Plan } from '../billing/Plan';
-import { UserProfileSchema } from '../schemas/user';
+import { ProfileSelfUpdateSchema } from '../schemas/user';
 import { DeleteCredentialSchema } from '../schemas/credential';
 import { Feature } from '../features/Feature';
 import { resolveUserFeatures, enabledIds } from '../features/resolve';
@@ -77,7 +77,7 @@ export async function handleUpdateProfile(request: Request, env: StartupAPIEnv, 
 
   try {
     const profileData = await request.json();
-    const validatedData = UserProfileSchema.partial().parse(profileData);
+    const validatedData = ProfileSelfUpdateSchema.parse(profileData);
     const userStub = env.USER.get(env.USER.idFromString(user.id));
     await userStub.updateProfile(validatedData);
 
