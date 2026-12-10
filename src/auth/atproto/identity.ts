@@ -107,7 +107,8 @@ async function resolveDidDocument(did: string, options: ResolverOptions): Promis
 function getPdsEndpoint(didDoc: any): string {
   const services: any[] = Array.isArray(didDoc?.service) ? didDoc.service : [];
   const pds = services.find(
-    (s) => s?.id === '#atproto_pds' || (typeof s?.id === 'string' && s.id.endsWith('#atproto_pds')) || s?.type === 'AtprotoPersonalDataServer',
+    (s) =>
+      s?.id === '#atproto_pds' || (typeof s?.id === 'string' && s.id.endsWith('#atproto_pds')) || s?.type === 'AtprotoPersonalDataServer',
   );
   const endpoint = typeof pds?.serviceEndpoint === 'string' ? pds.serviceEndpoint : pds?.serviceEndpoint?.uri;
   if (!endpoint) throw new Error('DID document does not advertise an atproto PDS endpoint');
@@ -128,6 +129,12 @@ async function resolveAuthServer(pds: string): Promise<AuthServerMetadata> {
   if (!issuer) throw new Error(`PDS ${pds} does not declare an authorization server`);
 
   const metadata = (await fetchJson(new URL('/.well-known/oauth-authorization-server', issuer).toString())) as AuthServerMetadata;
+  // RFC 8414 §3.3: the metadata's `issuer` must be exactly the URL it was discovered from. Without this,
+  // a malicious server could claim to be another issuer (e.g. a large PDS host) and pass the later
+  // "is this issuer authoritative for the token's `sub`?" check while handing out tokens itself.
+  if (metadata.issuer !== issuer) {
+    throw new Error(`Authorization server metadata issuer "${metadata.issuer}" does not match "${issuer}"`);
+  }
   if (!metadata.authorization_endpoint || !metadata.token_endpoint || !metadata.pushed_authorization_request_endpoint) {
     throw new Error(`Authorization server ${issuer} is missing required OAuth endpoints (PAR is mandatory for atproto)`);
   }
