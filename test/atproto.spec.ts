@@ -500,6 +500,146 @@ describe('atproto provider', () => {
   });
 
   // Runs last: its callback test logs alice in, and the main callback test expects a first login.
+  describe('verifying the account returned by the authorization server', () => {
+    /**
+     * Layer extra routes over installAtprotoMocks and optionally replace the token response. The flow
+     * always starts for alice.test, whose authorization server is https://auth.test.
+     */
+    function withRoutes(routes: Record<string, () => Response>, token?: Record<string, unknown>) {
+      installAtprotoMocks();
+      const inner = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url;
+        if (token && url === 'https://auth.test/token') return Response.json(token);
+        for (const [prefix, respond] of Object.entries(routes)) {
+          if (url === prefix || url.startsWith(prefix + '?')) return respond();
+        }
+        return inner(input, init);
+      }) as typeof fetch;
+    }
+
+    /** A DID document whose PDS is `pds`, whose PDS names `issuer` as its authorization server. */
+    function identityRoutes(did: string, pds: string, issuer: string, handle: string): Record<string, () => Response> {
+      return {
+        [`https://plc.directory/${did}`]: () =>
+          Response.json({
+            id: did,
+            alsoKnownAs: [`at://${handle}`],
+            service: [{ id: '#atproto_pds', type: 'AtprotoPersonalDataServer', serviceEndpoint: pds }],
+          }),
+        [`${pds}/.well-known/oauth-protected-resource`]: () => Response.json({ authorization_servers: [issuer] }),
+        [`${issuer}/.well-known/oauth-authorization-server`]: () =>
+          Response.json({
+            issuer,
+            authorization_endpoint: `${issuer}/authorize`,
+            token_endpoint: `${issuer}/token`,
+            pushed_authorization_request_endpoint: `${issuer}/par`,
+          }),
+        [`${pds}/xrpc/com.atproto.repo.getRecord`]: () => Response.json({ value: { displayName: `Profile from ${pds}` } }),
+        [`${pds}/xrpc/com.atproto.server.getSession`]: () => Response.json({ did, handle }),
+      };
+    }
+
+    const token = (sub?: string) => ({
+      access_token: 'atproto-access-token',
+      token_type: 'DPoP',
+      expires_in: 3600,
+      scope: 'atproto',
+      ...(sub ? { sub } : {}),
+    });
+
+    /** Start the flow for alice.test, then hit the callback with `query` appended to code + state. */
+    async function callback(query = '&iss=https://auth.test'): Promise<Response> {
+      const api = createStartupAPI(atprotoConfig);
+      const cm = new CookieManager('dev-secret');
+      const startCtx = createExecutionContext();
+      const startRes = await api.fetch(new Request('http://example.com/users/auth/atproto?handle=alice.test'), env, startCtx);
+      await waitOnExecutionContext(startCtx);
+      const flowCookie = (startRes.headers.get('Set-Cookie') ?? '').split('atproto_flow=')[1].split(';')[0];
+      const flow = JSON.parse((await cm.decrypt(flowCookie))!);
+
+      const cbCtx = createExecutionContext();
+      const res = await api.fetch(
+        new Request(`http://example.com/users/auth/atproto/callback?code=authcode&state=${flow.state}${query}`, {
+          headers: { Cookie: `atproto_flow=${flowCookie}` },
+          redirect: 'manual',
+        }),
+        env,
+        cbCtx,
+      );
+      await waitOnExecutionContext(cbCtx);
+      return res;
+    }
+
+    const setsSession = (res: Response) => res.headers.getSetCookie().some((c) => c.startsWith('session_id=') && !c.includes('Max-Age=0'));
+
+    it("rejects a token whose sub is another account's DID that this authorization server is not authoritative for", async () => {
+      // The victim already has an account linked to their DID.
+      const victimId = env.USER.newUniqueId();
+      await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).put({
+        user_id: victimId.toString(),
+        subject_id: 'did:plc:victimdid',
+        access_token: 'victim-token',
+      });
+      // The attacker's authorization server (auth.test) claims the victim's DID, whose real PDS uses a
+      // different authorization server.
+      withRoutes(
+        identityRoutes('did:plc:victimdid', 'https://victim-pds.test', 'https://big-host.test', 'victim.test'),
+        token('did:plc:victimdid'),
+      );
+
+      const res = await callback();
+
+      expect(res.status).toBe(500);
+      expect(await res.text()).toContain('not authoritative');
+      expect(setsSession(res)).toBe(false);
+      const cred = await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:victimdid');
+      expect(cred.access_token).toBe('victim-token');
+    });
+
+    it('rejects a token response without sub', async () => {
+      withRoutes({}, token());
+      const res = await callback();
+      expect(await res.text()).toContain('missing the account DID');
+      expect(setsSession(res)).toBe(false);
+    });
+
+    it('rejects a callback without the iss parameter', async () => {
+      installAtprotoMocks();
+      const res = await callback('');
+      expect(await res.text()).toContain('Issuer mismatch');
+      expect(setsSession(res)).toBe(false);
+    });
+
+    it('accepts a different account on the same authorization server and uses its own PDS', async () => {
+      withRoutes(identityRoutes('did:plc:bobdid', 'https://pds2.test', 'https://auth.test', 'bob.test'), token('did:plc:bobdid'));
+
+      const res = await callback();
+
+      expect(res.status).toBe(302);
+      expect(setsSession(res)).toBe(true);
+      const cred = await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:bobdid');
+      expect(cred.profile_data.name).toBe('Profile from https://pds2.test');
+      expect(cred.profile_data.handle).toBe('bob.test');
+    });
+
+    it('refuses an authorization server whose metadata claims a different issuer', async () => {
+      withRoutes({
+        'https://auth.test/.well-known/oauth-authorization-server': () =>
+          Response.json({
+            issuer: 'https://big-host.test',
+            authorization_endpoint: 'https://auth.test/authorize',
+            token_endpoint: 'https://auth.test/token',
+            pushed_authorization_request_endpoint: 'https://auth.test/par',
+          }),
+      });
+      const res = await get(atprotoConfig, 'http://example.com/users/auth/atproto?handle=alice.test');
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain('does not match');
+      expect(res.headers.get('Set-Cookie') ?? '').not.toContain('atproto_flow=');
+    });
+  });
+
   describe('loopback client (local development)', () => {
     const LOOPBACK_CLIENT_ID = `http://localhost?${new URLSearchParams({
       redirect_uri: 'http://127.0.0.1:8273/users/auth/atproto/callback',
