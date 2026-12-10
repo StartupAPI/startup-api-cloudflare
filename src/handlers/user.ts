@@ -1,6 +1,6 @@
 import { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
-import { getUserFromSession, checkAndClearStaleSession, parseCookies, isAdmin } from './utils';
+import { getUserFromSession, checkAndClearStaleSession, isAdmin } from './utils';
 import { Plan } from '../billing/Plan';
 import { UserProfileSchema } from '../schemas/user';
 import { DeleteCredentialSchema } from '../schemas/credential';
@@ -38,9 +38,7 @@ export async function handleMe(request: Request, env: StartupAPIEnv, cookieManag
 
     data.is_admin = isAdmin({ id: doId, profile: data.profile, credential }, env);
 
-    const cookieHeader = request.headers.get('Cookie') || '';
-    const cookies = parseCookies(cookieHeader);
-    data.is_impersonated = !!cookies['backup_session_id'];
+    data.is_impersonated = !!user.impersonator;
 
     // Fetch credentials
     data.credentials = await userStub.listCredentials();
