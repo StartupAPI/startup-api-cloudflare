@@ -334,6 +334,11 @@
         }
       };
 
+      /** HTML-escape a value for text and attribute contexts. */
+      function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
+      }
+
       function showToast(msg) {
         const toast = document.getElementById('toast');
         toast.innerText = msg;
@@ -380,13 +385,13 @@
                   </div>
                   <div>
                     <div style="font-weight: 600;">
-                      ${providerLabel(c.provider)}
+                      ${escapeHtml(providerLabel(c.provider))}
                       ${isCurrent ? '<span class="current-badge">logged in</span>' : ''}
                     </div>
                     <div style="font-size: 0.8rem; color: var(--text-faint);">${credentialIdentifier(c)}</div>
                   </div>
                 </div>
-                <button class="remove-btn" onclick="removeCredential('${c.provider}')" ${isCurrent || credentials.length === 1 ? 'disabled title="' + (isCurrent ? 'Cannot remove the method you are currently logged in with' : 'Cannot remove your last login method') + '"' : ''}>
+                <button class="remove-btn" data-provider="${escapeHtml(c.provider)}" onclick="removeCredential(this.dataset.provider)" ${isCurrent || credentials.length === 1 ? 'disabled title="' + (isCurrent ? 'Cannot remove the method you are currently logged in with' : 'Cannot remove your last login method') + '"' : ''}>
                   Remove
                 </button>
               </div>
@@ -394,7 +399,7 @@
             })
             .join('');
         } catch (e) {
-          list.innerHTML = `<p style="color: red;">${e.message}</p>`;
+          list.innerHTML = `<p style="color: red;">${escapeHtml(e.message)}</p>`;
         }
       }
 
@@ -451,10 +456,10 @@
       }
       function credentialIdentifier(c) {
         if (c.provider === 'atproto') {
-          if (!c.handle) return c.subject_id;
-          return `<span style="font-size: 1.05rem; font-weight: 600;">@${c.handle}</span> <span style="opacity: 0.6;">(${c.subject_id})</span>`;
+          if (!c.handle) return escapeHtml(c.subject_id);
+          return `<span style="font-size: 1.05rem; font-weight: 600;">@${escapeHtml(c.handle)}</span> <span style="opacity: 0.6;">(${escapeHtml(c.subject_id)})</span>`;
         }
-        return c.email || c.subject_id;
+        return escapeHtml(c.email || c.subject_id);
       }
 
       loadProfile();
