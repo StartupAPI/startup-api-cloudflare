@@ -789,6 +789,9 @@ const PROVIDER_NAMES = { google: 'Google', twitch: 'Twitch', patreon: 'Patreon',
 // control shows: no email, accounts or roles.
 const CACHE_PREFIX = 'startupapi:power-strip:v1:';
 
+/** A primary-button click with no modifier keys: one we may handle in place of following the link. */
+const isPlainClick = (e) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+
 // Both variants build their markup from strings, so everything that comes
 // from a user (names, emails, account names, pictures) is escaped.
 // HTML-escape a value for element text and quoted attribute values. Not for URLs, inline JavaScript
@@ -1238,6 +1241,21 @@ class PowerStrip extends HTMLElement {
     return `${this.basePath}/logout?return_url=${encodeURIComponent(window.location.href)}`;
   }
 
+  /**
+   * Log out with a POST: the server only logs out on POST, so other sites can't log users out by
+   * loading the URL. The logout controls stay real links to `/logout`, so a modified click (new tab) or
+   * a page without JavaScript gets the server's confirmation page instead. Submitting a form, rather
+   * than fetch(), lets the browser follow the server's redirect back to this page.
+   */
+  logout() {
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = this._logoutHref();
+    form.hidden = true;
+    document.body.appendChild(form);
+    form.submit();
+  }
+
   _initials(name) {
     const words = String(name || '')
       .replace(/^@/, '')
@@ -1405,10 +1423,7 @@ class PowerStrip extends HTMLElement {
         );
       }
     }
-    parts.push(
-      '<hr class="separator" role="separator">',
-      item(`data-action="logout" href="${escapeHtml(this._logoutHref())}"`, 'Log out'),
-    );
+    parts.push('<hr class="separator" role="separator">', item(`data-action="logout" href="${escapeHtml(this._logoutHref())}"`, 'Log out'));
     return parts.join('');
   }
 
@@ -1540,7 +1555,11 @@ class PowerStrip extends HTMLElement {
         break;
       case 'logout':
         el.href = this._logoutHref();
-        this._writeCache({ state: 'signed-out' });
+        if (isPlainClick(e)) {
+          e.preventDefault();
+          this._writeCache({ state: 'signed-out' });
+          this.logout();
+        }
         break;
       case 'switch':
         if (el.getAttribute('aria-checked') !== 'true') this.switchAccount(el.dataset.id);
@@ -1831,6 +1850,16 @@ ${THEME_CSS}${FULL_CSS}${DIALOG_CSS}${ACCOUNT_DIALOG_CSS}      </style>
         if (!isInDialog) {
           loginDialog.close();
         }
+      });
+    }
+
+    // Logout: POST on a plain click; the link itself is the fallback (see logout()).
+    const logoutTrigger = this.shadowRoot.querySelector('.logout-btn');
+    if (logoutTrigger) {
+      logoutTrigger.addEventListener('click', (e) => {
+        if (!isPlainClick(e)) return;
+        e.preventDefault();
+        this.logout();
       });
     }
 
