@@ -143,6 +143,7 @@ describe('impersonation', () => {
     const { admin, target, impCookie, backupCookie, impSessionId } = await startImpersonation();
 
     const res = await SELF.fetch('http://example.com/users/logout', {
+      method: 'POST', // logging out is a POST (GET only shows a confirmation page)
       headers: { Cookie: `${impCookie}; ${backupCookie}` },
       redirect: 'manual',
     });

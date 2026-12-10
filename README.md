@@ -248,6 +248,10 @@ const api = createStartupAPI({
 3. **Proxying:** All other requests are proxied to the origin: the `ORIGIN` service binding when one is configured, otherwise the URL from the `origin` option or `ORIGIN_URL`
 4. **Injection:** For `text/html` responses, the worker injects a `<script>` tag and a `<power-strip>` custom element before serving the content to the user
 
+### Logging out
+
+Logging out is a `POST` to `/users/logout` (with an optional same-origin `return_url`), and it's refused from other sites like every state-changing `/users/` request. The power strip's Log out controls send that POST themselves. They stay ordinary links to `/users/logout`, so opening one in a new tab, or a page without JavaScript, gets a small "Log out?" page whose button sends the POST. To add your own logout control, link to `/users/logout?return_url=…` (users confirm on that page), or submit a form with `method="POST"` to the same URL to log out in one click.
+
 ### Customizing the power strip
 
 By default the worker injects its own `<power-strip>` pinned to the top-right corner of the page. If that overlaps your own menu or you simply want it somewhere else, **place a `<power-strip>` element in your own HTML**. When the worker sees one, it injects only `power-strip.js` (which defines the custom element) and leaves your element exactly where you put it — so you control placement and styling:
