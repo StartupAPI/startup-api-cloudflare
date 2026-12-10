@@ -2,7 +2,7 @@ import { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
 import { getUserFromSession, checkAndClearStaleSession, isAdmin } from './utils';
 import { AccountDO } from '../storage/AccountDO';
-import { AccountInfoSchema, MemberSchema, SwitchAccountSchema } from '../schemas/account';
+import { AccountSelfUpdateSchema, MemberSchema, SwitchAccountSchema } from '../schemas/account';
 
 export async function handleMyAccounts(request: Request, env: StartupAPIEnv, cookieManager: CookieManager): Promise<Response> {
   const user = await getUserFromSession(request, env, cookieManager);
@@ -91,20 +91,15 @@ export async function handleAccountDetails(
   if (request.method === 'POST') {
     try {
       const data = await request.json();
-      const validatedData = AccountInfoSchema.partial().parse(data);
+      const validatedData = AccountSelfUpdateSchema.parse(data);
       const result = await accountStub.updateInfo(validatedData);
 
-      // Sync with SystemDO index if name or plan changed
-      if (validatedData.name || validatedData.plan) {
-        try {
-          const systemStub = env.SYSTEM.get(env.SYSTEM.idFromName('global'));
-          const updates: any = {};
-          if (validatedData.name) updates.name = validatedData.name;
-          if (validatedData.plan) updates.plan = validatedData.plan;
-          await systemStub.updateAccount(accountId, updates);
-        } catch (_e) {
-          console.error('Failed to sync account updates to SystemDO', _e);
-        }
+      // Keep the SystemDO index in sync with the new name
+      try {
+        const systemStub = env.SYSTEM.get(env.SYSTEM.idFromName('global'));
+        await systemStub.updateAccount(accountId, { name: validatedData.name });
+      } catch (_e) {
+        console.error('Failed to sync account updates to SystemDO', _e);
       }
       return Response.json(result);
     } catch (e) {

@@ -10,6 +10,17 @@ export const AccountInfoSchema = z.object({
 
 export type AccountInfo = z.infer<typeof AccountInfoSchema>;
 
+/**
+ * What an account admin may change about their own account. The plan, billing and `personal` flag are
+ * deliberately absent: plans change only through the payment engine or the system-admin API, so a
+ * user can't grant themselves a paid plan. Unknown keys are rejected rather than silently dropped.
+ */
+export const AccountSelfUpdateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(100),
+  })
+  .strict();
+
 export const MemberSchema = z.object({
   user_id: z.string(),
   role: z.number(),
