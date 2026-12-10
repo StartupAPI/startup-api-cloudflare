@@ -124,7 +124,6 @@ export async function handleAdmin(
   if (path === '/' || path === '' || ADMIN_PAGE_PATH.test(path)) {
     url.pathname = '/users/admin/';
     const newRequest = new Request(url.toString(), request);
-    newRequest.headers.set('x-skip-worker', 'true');
     const response = await env.ASSETS.fetch(newRequest);
     if (!response.ok) return response;
 
@@ -285,6 +284,5 @@ export async function handleAdmin(
 
   url.pathname = '/users/admin' + path;
   const newRequest = new Request(url.toString(), request);
-  newRequest.headers.set('x-skip-worker', 'true');
   return env.ASSETS.fetch(newRequest);
 }
