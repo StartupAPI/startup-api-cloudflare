@@ -27,9 +27,9 @@ import {
   handleUserImage,
 } from './handlers/user';
 import { handleMyAccounts, handleSwitchAccount, handleAccountDetails, handleAccountImage, handleAccountMembers } from './handlers/account';
-import { handleLogout } from './handlers/auth';
 import { handleSSR } from './handlers/ssr';
 import { rejectCrossOrigin } from './handlers/csrf';
+import { handleLogoutRoute } from './handlers/logoutPage';
 
 import type { StartupAPIEnv } from './StartupAPIEnv';
 import { StartupAPIConfigSchema, DEFAULT_SESSION_TTL_MS, durationToMs } from './schemas/config';
@@ -387,7 +387,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
     }
 
     if (url.pathname === usersPath + 'logout') {
-      return handleLogout(request, env, url, usersPath, cookieManager);
+      return handleLogoutRoute(request, env, url, usersPath, cookieManager);
     }
 
     // Admin Routes

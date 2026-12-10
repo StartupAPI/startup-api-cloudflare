@@ -193,6 +193,7 @@ describe('Integration Tests', () => {
     // 2. Call /logout with the cookie
     const encryptedCookie = await cookieManager.encrypt(`${sessionId}:${doId}`);
     const logoutRes = await SELF.fetch('http://example.com/users/logout', {
+      method: 'POST', // GET only shows a confirmation page (see logout.spec.ts)
       headers: {
         Cookie: `session_id=${encryptedCookie}`,
       },
