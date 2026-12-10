@@ -1,6 +1,14 @@
 import { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
-import { getUserFromSession, checkAndClearStaleSession, isAdmin, parseCookies, getActiveProviders, sessionSetCookie } from './utils';
+import {
+  getUserFromSession,
+  checkAndClearStaleSession,
+  isAdmin,
+  getActiveProviders,
+  sessionSetCookie,
+  BACKUP_SESSION_COOKIE,
+  IMPERSONATION_TTL_MS,
+} from './utils';
 import type { ProviderConfigs } from '../auth/providers';
 import { DEFAULT_SESSION_TTL_MS } from '../schemas/config';
 import { Plan } from '../billing/Plan';
@@ -109,7 +117,8 @@ export async function handleAdmin(
   usersPath: string,
   cookieManager: CookieManager,
   providerConfigs: ProviderConfigs = {},
-  sessionTtlMs: number = DEFAULT_SESSION_TTL_MS,
+  // Kept for signature compatibility; impersonation sessions use IMPERSONATION_TTL_MS instead.
+  _sessionTtlMs: number = DEFAULT_SESSION_TTL_MS,
 ): Promise<Response> {
   const user = await getUserFromSession(request, env, cookieManager);
   if (!user || !isAdmin(user, env)) {
@@ -253,25 +262,28 @@ export async function handleAdmin(
         if (user_id === user.id) {
           return new Response('Cannot impersonate yourself', { status: 400 });
         }
+        // One level only: the backup cookie must always hold the admin's own session.
+        if (user.impersonator) {
+          return new Response('Stop impersonating before impersonating someone else', { status: 400 });
+        }
 
         const userDOId = env.USER.idFromString(user_id);
         const userStub = env.USER.get(userDOId);
-        const session = await userStub.createSession({ provider: 'admin-impersonation', impersonator: user.id }, sessionTtlMs);
+        // A short, non-renewing session that records which admin session to return to.
+        const session = await userStub.createSession(
+          { provider: 'admin-impersonation', impersonator: user.id, impersonator_session: user.sessionId },
+          IMPERSONATION_TTL_MS,
+        );
 
-        const cookieHeader = request.headers.get('Cookie');
-        const cookies = parseCookies(cookieHeader || '');
-        const currentSessionEncrypted = cookies['session_id'];
-
+        const maxAge = Math.floor(IMPERSONATION_TTL_MS / 1000);
         const headers = new Headers();
         const newSessionIdEncrypted = await cookieManager.encrypt(`${session.sessionId}:${user_id}`);
-        headers.set('Set-Cookie', sessionSetCookie(newSessionIdEncrypted, Math.floor(sessionTtlMs / 1000)));
-        if (currentSessionEncrypted) {
-          const backupSession = await cookieManager.decrypt(currentSessionEncrypted);
-          if (backupSession) {
-            const backupSessionEncrypted = await cookieManager.encrypt(backupSession);
-            headers.append('Set-Cookie', `backup_session_id=${backupSessionEncrypted}; Path=/; HttpOnly; Secure; SameSite=Lax`);
-          }
-        }
+        headers.set('Set-Cookie', sessionSetCookie(newSessionIdEncrypted, maxAge));
+        const backupSessionEncrypted = await cookieManager.encrypt(`${user.sessionId}:${user.id}`);
+        headers.append(
+          'Set-Cookie',
+          `${BACKUP_SESSION_COOKIE}=${backupSessionEncrypted}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`,
+        );
 
         return Response.json({ success: true }, { headers });
       }
