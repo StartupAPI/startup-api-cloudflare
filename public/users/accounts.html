@@ -122,6 +122,29 @@
           <h2>Team Members</h2>
           <div id="members-list">{{ssr:account_members_list_html}}</div>
         </section>
+
+        <section id="invitations-section" hidden>
+          <h2>Invite People</h2>
+          <p style="margin: 0 0 1rem 0; color: var(--text-faint)">
+            Create a single-use link and send it to the person you want to add. They join after they open it and confirm. Links expire after
+            7 days.
+          </p>
+          <div class="form-group">
+            <label for="invite-role">Role</label>
+            <select id="invite-role" class="role-select">
+              <option value="0">Member</option>
+              <option value="1">Admin</option>
+            </select>
+          </div>
+          <button type="button" id="create-invite-btn">Create invite link</button>
+          <div id="new-invite" class="form-group" style="margin-top: 1rem" hidden>
+            <label for="new-invite-url">Invite link (shown once)</label>
+            <input type="text" id="new-invite-url" readonly />
+            <button type="button" id="copy-invite-btn" style="margin-top: 0.5rem">Copy link</button>
+          </div>
+          <h3>Pending invitations</h3>
+          <ul id="pending-invites" style="list-style: none; padding: 0; margin: 0"></ul>
+        </section>
       </div>
     </div>
 
@@ -177,6 +200,7 @@
           if (data.valid && data.account) {
             currentAccountId = data.account.id;
             currentUserRole = data.account.role;
+            document.body.dataset.isAdmin = String(!!data.is_admin);
             currentUserId = data.profile.id;
 
             document.getElementById('account-name-heading').textContent = data.account.name || 'Account';
@@ -348,6 +372,7 @@
 
             const planSlug = data.billing?.state?.plan_slug || data.plan;
             const plan = availablePlans.find((p) => p.slug === planSlug);
+            setupInvitations(plan);
             const planName = plan ? plan.name : planSlug || 'Free';
 
             document.getElementById('account-plan-display').value = planName;
@@ -451,6 +476,77 @@
             .join('');
         } catch (e) {
           list.innerHTML = `<p style="color: red;">${escapeHtml(e.message)}</p>`;
+        }
+      }
+
+      /** Invitations: shown to account admins when the plan allows more than one member. */
+      function setupInvitations(plan) {
+        const section = document.getElementById('invitations-section');
+        const canManage = currentUserRole === 1 || document.body.dataset.isAdmin === 'true';
+        section.hidden = !(canManage && plan && plan.max_members > 1);
+        if (section.hidden) return;
+
+        document.getElementById('create-invite-btn').onclick = async () => {
+          try {
+            const res = await fetch(`${API_BASE}/me/accounts/${currentAccountId}/invitations`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ role: parseInt(document.getElementById('invite-role').value) }),
+            });
+            if (!res.ok) throw new Error((await res.text()) || 'Failed to create invitation');
+            const invite = await res.json();
+            document.getElementById('new-invite-url').value = invite.url;
+            document.getElementById('new-invite').hidden = false;
+            loadInvitations();
+          } catch (e) {
+            showToast(e.message);
+          }
+        };
+        document.getElementById('copy-invite-btn').onclick = () => {
+          navigator.clipboard.writeText(document.getElementById('new-invite-url').value).then(() => showToast('Invite link copied'));
+        };
+        loadInvitations();
+      }
+
+      async function loadInvitations() {
+        const list = document.getElementById('pending-invites');
+        try {
+          const res = await fetch(`${API_BASE}/me/accounts/${currentAccountId}/invitations`);
+          if (!res.ok) throw new Error('Failed to load invitations');
+          const invites = await res.json();
+          list.replaceChildren();
+          if (invites.length === 0) {
+            const empty = document.createElement('li');
+            empty.textContent = 'No pending invitations.';
+            empty.style.color = 'var(--text-faint)';
+            list.append(empty);
+            return;
+          }
+          for (const invite of invites) {
+            const item = document.createElement('li');
+            item.className = 'member-item';
+            const label = document.createElement('span');
+            label.textContent = `${invite.role === 1 ? 'Admin' : 'Member'} · expires ${new Date(invite.expires_at).toLocaleDateString()}`;
+            const revoke = document.createElement('button');
+            revoke.type = 'button';
+            revoke.className = 'remove-btn';
+            revoke.textContent = 'Revoke';
+            revoke.onclick = async () => {
+              const res = await fetch(`${API_BASE}/me/accounts/${currentAccountId}/invitations/${encodeURIComponent(invite.id)}`, {
+                method: 'DELETE',
+              });
+              if (res.ok) {
+                showToast('Invitation revoked');
+                loadInvitations();
+              } else {
+                showToast('Failed to revoke invitation');
+              }
+            };
+            item.append(label, revoke);
+            list.append(item);
+          }
+        } catch (e) {
+          list.textContent = e.message;
         }
       }
 

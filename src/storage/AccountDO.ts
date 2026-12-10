@@ -8,6 +8,20 @@ import { BillingStateSchema } from '../schemas/billing';
 import type { AccountInfo, Member } from '../schemas/account';
 import type { BillingState } from '../schemas/billing';
 
+/** Cryptographically random base64url token. */
+function randomToken(byteLength: number): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /**
  * A Durable Object representing an Account (Tenant).
  * This class handles account-specific data, settings, and memberships.
@@ -48,6 +62,17 @@ export class AccountDO extends DurableObject {
       CREATE TABLE IF NOT EXISTS account_features (
         feature_id TEXT PRIMARY KEY,
         enabled_at INTEGER
+      );
+
+      CREATE TABLE IF NOT EXISTS invitations (
+        id TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        role INTEGER NOT NULL,
+        created_by TEXT,
+        created_at INTEGER,
+        expires_at INTEGER,
+        used_by TEXT,
+        used_at INTEGER
       );
     `);
 
@@ -172,7 +197,12 @@ export class AccountDO extends DurableObject {
 
     // Update Account DO
     this.sql.exec('INSERT OR REPLACE INTO members (user_id, role, joined_at) VALUES (?, ?, ?)', user_id, role, now);
+    await this.afterMemberAdded(user_id, role);
+    return { success: true };
+  }
 
+  /** Sync a newly added member to the SystemDO count and the member's UserDO. */
+  private async afterMemberAdded(user_id: string, role: number): Promise<void> {
     // Update SystemDO index
     await this.syncMemberCount();
 
@@ -183,8 +213,91 @@ export class AccountDO extends DurableObject {
     } catch (_e) {
       console.error('Failed to sync membership to UserDO', _e);
     }
+  }
 
+  async getMemberCount(): Promise<number> {
+    const row = this.sql.exec('SELECT COUNT(*) AS count FROM members').next().value as any;
+    return row ? Number(row.count) : 0;
+  }
+
+  // Invitations: a single-use secret link an account admin hands to someone. Only a hash of the secret
+  // is stored, so the stored rows can't be turned back into working links.
+
+  /** Create an invitation; returns the secret token, which is shown once and never stored. */
+  async createInvitation(
+    role: number,
+    createdBy: string,
+    ttlMs: number,
+  ): Promise<{ id: string; token: string; role: number; expires_at: number }> {
+    const token = randomToken(32);
+    const id = randomToken(9);
+    const now = Date.now();
+    const expiresAt = now + ttlMs;
+    this.sql.exec(
+      'INSERT INTO invitations (id, token_hash, role, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+      id,
+      await sha256Hex(token),
+      role,
+      createdBy,
+      now,
+      expiresAt,
+    );
+    return { id, token, role, expires_at: expiresAt };
+  }
+
+  /** Pending (unused, unexpired) invitations, without their secrets. */
+  async listInvitations(): Promise<{ id: string; role: number; created_by: string; created_at: number; expires_at: number }[]> {
+    return Array.from(
+      this.sql.exec(
+        'SELECT id, role, created_by, created_at, expires_at FROM invitations WHERE used_at IS NULL AND expires_at > ? ORDER BY created_at',
+        Date.now(),
+      ),
+    ) as any[];
+  }
+
+  async revokeInvitation(id: string): Promise<{ success: boolean }> {
+    this.sql.exec('DELETE FROM invitations WHERE id = ? AND used_at IS NULL', id);
     return { success: true };
+  }
+
+  /** The pending invitation for a token, or null when it is unknown, used, revoked or expired. */
+  async getInvitation(token: string): Promise<{ id: string; role: number; expires_at: number } | null> {
+    const row = this.sql
+      .exec(
+        'SELECT id, role, expires_at FROM invitations WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?',
+        await sha256Hex(token),
+        Date.now(),
+      )
+      .next().value as any;
+    return row ? { id: row.id, role: row.role, expires_at: row.expires_at } : null;
+  }
+
+  /**
+   * Accept an invitation for `userId`. The checks and the insert run without awaiting in between, so
+   * concurrent acceptances can't push the account past `maxMembers` or use one invitation twice.
+   */
+  async acceptInvitation(
+    token: string,
+    userId: string,
+    maxMembers: number,
+  ): Promise<{ status: 'joined' | 'already_member' | 'invalid' | 'full'; role?: number }> {
+    const tokenHash = await sha256Hex(token);
+    const now = Date.now();
+    const invite = this.sql
+      .exec('SELECT id, role FROM invitations WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?', tokenHash, now)
+      .next().value as any;
+    if (!invite) return { status: 'invalid' };
+
+    const existing = this.sql.exec('SELECT role FROM members WHERE user_id = ?', userId).next().value as any;
+    if (existing) return { status: 'already_member', role: existing.role };
+
+    const count = (this.sql.exec('SELECT COUNT(*) AS count FROM members').next().value as any).count as number;
+    if (count >= maxMembers) return { status: 'full' };
+
+    this.sql.exec('INSERT INTO members (user_id, role, joined_at) VALUES (?, ?, ?)', userId, invite.role, now);
+    this.sql.exec('UPDATE invitations SET used_by = ?, used_at = ? WHERE id = ?', userId, now, invite.id);
+    await this.afterMemberAdded(userId, invite.role);
+    return { status: 'joined', role: invite.role };
   }
 
   async updateMemberRole(userId: string, role: number): Promise<{ success: boolean }> {
