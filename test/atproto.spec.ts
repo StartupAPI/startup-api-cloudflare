@@ -124,7 +124,7 @@ async function completeLogin(api: ReturnType<typeof createStartupAPI>): Promise<
   const startRes = await api.fetch(new Request('http://example.com/users/auth/atproto?handle=alice.test'), env, startCtx);
   await waitOnExecutionContext(startCtx);
   const flowCookie = (startRes.headers.get('Set-Cookie') ?? '').split('atproto_flow=')[1].split(';')[0];
-  const flow = JSON.parse((await cm.decrypt(flowCookie))!);
+  const flow = JSON.parse((await cm.forPurpose('atproto-flow').decrypt(flowCookie))!);
 
   const cbCtx = createExecutionContext();
   const cbRes = await api.fetch(
@@ -300,7 +300,7 @@ describe('atproto provider', () => {
     const setCookie = res.headers.get('Set-Cookie') ?? '';
     expect(setCookie).toContain('atproto_flow=');
     const cookieValue = setCookie.split('atproto_flow=')[1].split(';')[0];
-    const flow = JSON.parse((await new CookieManager('dev-secret').decrypt(cookieValue))!);
+    const flow = JSON.parse((await new CookieManager('dev-secret', 'atproto-flow').decrypt(cookieValue))!);
     expect(flow.did).toBe('did:plc:alicedid');
     expect(flow.tokenEndpoint).toBe('https://auth.test/token');
     expect(flow.returnUrl).toBe('/dashboard');
@@ -332,7 +332,7 @@ describe('atproto provider', () => {
     const startRes = await api.fetch(new Request('http://example.com/users/auth/atproto?handle=alice.test'), env, startCtx);
     await waitOnExecutionContext(startCtx);
     const flowCookie = (startRes.headers.get('Set-Cookie') ?? '').split('atproto_flow=')[1].split(';')[0];
-    const flow = JSON.parse((await cm.decrypt(flowCookie))!);
+    const flow = JSON.parse((await cm.forPurpose('atproto-flow').decrypt(flowCookie))!);
 
     // 2. Hit the callback with the matching state + issuer and the flow cookie.
     const cbCtx = createExecutionContext();
@@ -371,7 +371,10 @@ describe('atproto provider', () => {
     const credentialStub = env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto'));
     const cred = await credentialStub.get('did:plc:alicedid');
     expect(cred).not.toBeNull();
-    expect(cred.access_token).toBe('atproto-access-token');
+    // Without apiAccess the tokens were only needed to read the profile: nothing is stored.
+    expect(cred.access_token).toBeNull();
+    expect(cred.refresh_token).toBeNull();
+    expect(cred.dpop_key).toBeNull();
     expect(cred.profile_data.name).toBe('Alice in AT');
     // The handle is stored alongside the DID so the credentials UI can show "handle (did)".
     expect(cred.profile_data.handle).toBe('alice.test');
@@ -379,6 +382,18 @@ describe('atproto provider', () => {
     // the classic OAuth providers.
     expect(cred.profile_data.email).toBe('alice@example.com');
     expect(cred.profile_data.verified_email).toBe(true);
+  });
+
+  it('with apiAccess, keeps the tokens and the DPoP key they are bound to', async () => {
+    installAtprotoMocks();
+    const cbRes = await completeLogin(createStartupAPI({ providers: { atproto: { apiAccess: true } } }));
+    expect(cbRes.status).toBe(302);
+
+    const cred = await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid');
+    expect(cred.access_token).toBe('atproto-access-token');
+    const jwk = JSON.parse(cred.dpop_key);
+    expect(jwk).toMatchObject({ kty: 'EC', crv: 'P-256' });
+    expect(jwk.d).toBeDefined(); // the private part, needed to sign DPoP proofs later
   });
 
   it('logs in without an email when the PDS omits it (no account:email grant)', async () => {
@@ -556,7 +571,7 @@ describe('atproto provider', () => {
       const startRes = await api.fetch(new Request('http://example.com/users/auth/atproto?handle=alice.test'), env, startCtx);
       await waitOnExecutionContext(startCtx);
       const flowCookie = (startRes.headers.get('Set-Cookie') ?? '').split('atproto_flow=')[1].split(';')[0];
-      const flow = JSON.parse((await cm.decrypt(flowCookie))!);
+      const flow = JSON.parse((await cm.forPurpose('atproto-flow').decrypt(flowCookie))!);
 
       const cbCtx = createExecutionContext();
       const res = await api.fetch(
@@ -686,7 +701,7 @@ describe('atproto provider', () => {
       const startRes = await api.fetch(new Request('http://127.0.0.1:8273/users/auth/atproto?handle=alice.test'), env, startCtx);
       await waitOnExecutionContext(startCtx);
       const flowCookie = (startRes.headers.get('Set-Cookie') ?? '').split('atproto_flow=')[1].split(';')[0];
-      const flow = JSON.parse((await cm.decrypt(flowCookie))!);
+      const flow = JSON.parse((await cm.forPurpose('atproto-flow').decrypt(flowCookie))!);
 
       const cbCtx = createExecutionContext();
       const cbRes = await api.fetch(

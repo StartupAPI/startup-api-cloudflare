@@ -46,6 +46,13 @@ export const ProviderOptionsObjectSchema = z.object({
   enabled: z.boolean().optional(),
   /** Extra OAuth scopes to request, on top of the provider's required base scopes. */
   scopes: z.union([z.string(), z.array(z.string())]).optional(),
+  /**
+   * Keep this provider's OAuth tokens after login (encrypted at rest) so the app can call the provider's
+   * API on the user's behalf. Off by default: tokens are used once to read the profile and discarded.
+   * Entitlement providers (Patreon) always keep theirs. For Google this also requests offline access
+   * (a refresh token); for atproto it stores the DPoP key the tokens are bound to.
+   */
+  apiAccess: z.boolean().optional(),
   /** Patreon only: restrict entitlements to a single campaign id. */
   campaignId: z.string().optional(),
   /** atproto only: display name advertised in the client-metadata document. Default: "StartupAPI". */

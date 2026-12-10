@@ -28,6 +28,15 @@ export class TwitchProvider extends OAuthProvider {
     </svg>`;
   }
 
+  async revokeToken(token: string): Promise<void> {
+    const res = await fetch('https://id.twitch.tv/oauth2/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: this.clientId, token }),
+    });
+    if (!res.ok && res.status !== 400) throw new Error(`Twitch token revocation failed: ${res.status}`);
+  }
+
   async getToken(code: string): Promise<OAuthTokenResponse> {
     const params = new URLSearchParams({
       code,
