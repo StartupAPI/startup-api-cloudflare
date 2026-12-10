@@ -197,6 +197,11 @@ export async function handleAccountMembers(
       return Response.json(await accountStub.getMembers());
     }
     if (request.method === 'POST') {
+      // Adding someone directly skips their consent, so only system admins may; account admins invite
+      // people instead (POST .../invitations), and the invitee chooses to join.
+      if (!isSysAdmin) {
+        return new Response('Account admins add people by invitation (POST .../invitations)', { status: 403 });
+      }
       try {
         const data = await request.json();
         const { user_id, role } = MemberSchema.partial().parse(data);

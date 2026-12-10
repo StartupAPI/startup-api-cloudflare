@@ -43,13 +43,15 @@ describe('Permission Enforcement', () => {
     });
     expect(listRes.status).toBe(200);
 
-    // 2. Can add members
+    // 2. Cannot add members directly (that needs the person's consent: invitations), so add one as the
+    // invitee would have joined.
     const addRes = await SELF.fetch(`http://example.com/users/api/me/accounts/${accIdStr}/members`, {
       method: 'POST',
       headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: otherUserId, role: 0 }),
     });
-    expect(addRes.status).toBe(200);
+    expect(addRes.status).toBe(403);
+    await env.ACCOUNT.get(env.ACCOUNT.idFromString(accIdStr)).addMember(otherUserId, 0);
 
     // 3. Can update roles
     const patchRes = await SELF.fetch(`http://example.com/users/api/me/accounts/${accIdStr}/members/${otherUserId}`, {
