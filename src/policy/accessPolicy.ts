@@ -10,6 +10,49 @@ import { Feature } from '../features/Feature';
  * - `/foo/*`   → `/foo` and anything under `/foo/`
  * - `/foo`     → exact match
  */
+/**
+ * The form of a request path that access-policy rules are matched against. Origins disagree about how
+ * to read a path (percent-decoding, `;` parameters, repeated slashes, `%2F`, letter case), so the
+ * path is reduced to the most general reading any of them might take before matching: if *some*
+ * origin could treat the request as `/premium/report`, the `/premium/*` rule applies to it.
+ *
+ * - percent-escapes are decoded (`/%70remium` → `/premium`), including `%2F`/`%5C` as slashes;
+ * - `;`-parameters are dropped from each segment (`/premium;x/report` → `/premium/report`);
+ * - dot segments are resolved and repeated slashes collapsed (`//premium` → `/premium`);
+ * - letters are lower-cased (patterns are lower-cased too, so matching is case-insensitive).
+ *
+ * The request is still forwarded to the origin unchanged; this only decides which rule applies.
+ */
+/** Decode a run of percent-escapes as UTF-8, or byte by byte when it isn't valid UTF-8. */
+function decodeEscapes(run: string): string {
+  try {
+    return decodeURIComponent(run);
+  } catch {
+    return run.replace(/%([0-9a-f]{2})/gi, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  }
+}
+
+export function policyPath(pathname: string): string {
+  let path = pathname;
+  // Decode repeatedly so double-encoding (`%2570`) can't hide a character either.
+  for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(path); i++) {
+    path = path.replace(/(?:%[0-9a-f]{2})+/gi, decodeEscapes);
+  }
+  path = path.replace(/\\/g, '/');
+  path = path
+    .split('/')
+    .map((segment) => segment.split(';')[0])
+    .join('/');
+  path = path.replace(/\/{2,}/g, '/');
+  // Resolve `.` / `..` segments with the URL parser (re-encoding is undone by decodeURI below).
+  try {
+    path = decodeURI(new URL(path.startsWith('/') ? path : `/${path}`, 'http://policy.invalid').pathname);
+  } catch {
+    // Malformed input: keep what we have; the remaining steps still apply.
+  }
+  return path.replace(/\/{2,}/g, '/').toLowerCase();
+}
+
 export function matchPattern(pattern: string, path: string): boolean {
   if (pattern === '/') return path === '/';
   if (pattern.endsWith('/*')) {
@@ -104,8 +147,9 @@ export class AccessPolicy {
     const cfg = AccessPolicy.config;
     if (!cfg) throw new Error('AccessPolicy not initialized');
 
+    const normalized = policyPath(path);
     for (const rule of cfg.rules) {
-      if (matchPattern(rule.pattern, path)) return rule;
+      if (matchPattern(policyPath(rule.pattern), normalized)) return rule;
     }
 
     return {
