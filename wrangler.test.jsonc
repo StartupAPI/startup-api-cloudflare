@@ -8,6 +8,9 @@
     "run_worker_first": true,
     "binding": "ASSETS",
   },
+  "images": {
+    "binding": "IMAGES",
+  },
   "r2_buckets": [
     {
       "binding": "IMAGE_STORAGE",
