@@ -3,6 +3,7 @@ import { CookieManager } from '../CookieManager';
 import { getUserFromSession, checkAndClearStaleSession, isAdmin } from './utils';
 import { AccountDO } from '../storage/AccountDO';
 import { AccountSelfUpdateSchema, MemberSchema, SwitchAccountSchema } from '../schemas/account';
+import { avatarErrorResponse, avatarResponse, processAvatar, readAvatarUpload } from '../images/avatar';
 
 export async function handleMyAccounts(request: Request, env: StartupAPIEnv, cookieManager: CookieManager): Promise<Response> {
   const user = await getUserFromSession(request, env, cookieManager);
@@ -138,17 +139,12 @@ export async function handleAccountImage(
         return new Response('Forbidden', { status: 403 });
       }
 
-      const contentType = request.headers.get('Content-Type');
-      if (!contentType || !contentType.startsWith('image/')) {
-        return new Response('Invalid image type', { status: 400 });
+      try {
+        const avatar = await processAvatar(env, await readAvatarUpload(request));
+        await accountStub.storeImage(type, avatar.bytes, avatar.contentType);
+      } catch (e) {
+        return avatarErrorResponse(e);
       }
-
-      const blob = await request.arrayBuffer();
-      if (blob.byteLength > 1024 * 1024) {
-        return new Response('Image too large (max 1MB)', { status: 400 });
-      }
-
-      await accountStub.storeImage(type, blob, contentType);
       return Response.json({ success: true });
     }
 
@@ -164,7 +160,7 @@ export async function handleAccountImage(
 
     const image = await accountStub.getImage(type);
     if (!image) return new Response('Not Found', { status: 404 });
-    return new Response(image.value, { headers: { 'Content-Type': image.mime_type } });
+    return avatarResponse(image);
   } catch (e) {
     console.error('[handleAccountImage] Error:', e instanceof Error ? e.message : String(e), e instanceof Error ? e.stack : '');
     return new Response(`Error handling account image: ${e instanceof Error ? e.message : String(e)}`, { status: 500 });
