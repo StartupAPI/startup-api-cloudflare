@@ -1,6 +1,6 @@
 import { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
-import { parseCookies } from './utils';
+import { parseCookies, BACKUP_SESSION_COOKIE, CLEAR_BACKUP_SESSION_COOKIE } from './utils';
 
 export async function handleLogout(
   request: Request,
@@ -9,29 +9,27 @@ export async function handleLogout(
   usersPath: string,
   cookieManager: CookieManager,
 ): Promise<Response> {
-  const cookieHeader = request.headers.get('Cookie');
-  if (cookieHeader) {
-    const cookies = parseCookies(cookieHeader);
-    const sessionCookieEncrypted = cookies['session_id'];
-
-    if (sessionCookieEncrypted) {
-      const sessionCookie = await cookieManager.decrypt(sessionCookieEncrypted);
-      if (sessionCookie && sessionCookie.includes(':')) {
-        const [sessionId, doId] = sessionCookie.split(':');
-        try {
-          const id = env.USER.idFromString(doId);
-          const stub = env.USER.get(id);
-          await stub.deleteSession(sessionId);
-        } catch (_e) {
-          console.error('Error deleting session:', _e);
-          // Continue to clear cookie even if DO call fails
-        }
+  const cookies = parseCookies(request.headers.get('Cookie') || '');
+  // End the current session and, when impersonating, the admin session saved in the backup cookie too:
+  // logging out must not leave a way back into the admin account on this browser.
+  for (const name of ['session_id', BACKUP_SESSION_COOKIE]) {
+    const encrypted = cookies[name];
+    if (!encrypted) continue;
+    const sessionCookie = await cookieManager.decrypt(encrypted);
+    if (sessionCookie && sessionCookie.includes(':')) {
+      const [sessionId, doId] = sessionCookie.split(':');
+      try {
+        await env.USER.get(env.USER.idFromString(doId)).deleteSession(sessionId);
+      } catch (_e) {
+        console.error('Error deleting session:', _e);
+        // Continue to clear cookies even if DO call fails
       }
     }
   }
 
   const headers = new Headers();
   headers.set('Set-Cookie', 'session_id=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
+  headers.append('Set-Cookie', CLEAR_BACKUP_SESSION_COOKIE);
 
   let redirectUrl = '/';
   const returnUrl = url.searchParams.get('return_url');

@@ -7,7 +7,16 @@ import { CredentialDO } from './storage/CredentialDO';
 import { CookieManager } from './CookieManager';
 import { initPlans } from './billing/plansConfig';
 import { Plan } from './billing/Plan';
-import { getActiveProviders, parseCookies, getUserFromSession, isAdmin, applySessionRenewal, sessionSetCookie } from './handlers/utils';
+import {
+  getActiveProviders,
+  parseCookies,
+  getUserFromSession,
+  isAdmin,
+  applySessionRenewal,
+  sessionSetCookie,
+  BACKUP_SESSION_COOKIE,
+  CLEAR_BACKUP_SESSION_COOKIE,
+} from './handlers/utils';
 import { handleAdmin } from './handlers/admin';
 import {
   handleMe,
@@ -196,6 +205,53 @@ function denyResponse(
 }
 
 /**
+ * End an admin impersonation and restore the admin's own session. Only works from a live impersonation
+ * session, and only back to the exact admin session that started it (recorded server-side in the
+ * impersonation session and matched against the backup cookie), which must itself still be valid. The
+ * impersonation session is deleted either way.
+ */
+async function handleStopImpersonation(
+  request: Request,
+  env: StartupAPIEnv,
+  cookieManager: CookieManager,
+  sessionTtlMs: number,
+): Promise<Response> {
+  const user = await getUserFromSession(request, env, cookieManager);
+  if (!user?.impersonator) {
+    return new Response('No impersonation session found', { status: 400, headers: { 'Set-Cookie': CLEAR_BACKUP_SESSION_COOKIE } });
+  }
+
+  // The impersonation session ends no matter what happens next.
+  await env.USER.get(env.USER.idFromString(user.id)).deleteSession(user.sessionId);
+
+  const backupEncrypted = parseCookies(request.headers.get('Cookie') || '')[BACKUP_SESSION_COOKIE];
+  const backup = backupEncrypted ? await cookieManager.decrypt(backupEncrypted) : null;
+  const [backupSessionId, backupUserId] = backup?.split(':') ?? [];
+  let restored = false;
+  if (backupUserId === user.impersonator && backupSessionId === user.impersonatorSession) {
+    try {
+      const adminStub = env.USER.get(env.USER.idFromString(backupUserId));
+      restored = (await adminStub.validateSession(backupSessionId)).valid;
+    } catch (_e) {
+      restored = false;
+    }
+  }
+
+  const headers = new Headers();
+  headers.append('Set-Cookie', CLEAR_BACKUP_SESSION_COOKIE);
+  if (!restored) {
+    // Nothing safe to return to: log out completely.
+    headers.append('Set-Cookie', sessionSetCookie('', 0));
+    return new Response('Your admin session has ended. Please log in again.', { status: 401, headers });
+  }
+  headers.append(
+    'Set-Cookie',
+    sessionSetCookie(await cookieManager.encrypt(`${backupSessionId}:${backupUserId}`), Math.floor(sessionTtlMs / 1000)),
+  );
+  return Response.json({ success: true }, { headers });
+}
+
+/**
  * Build a configured StartupAPI instance: the Worker handler ({ fetch, scheduled? }) plus the Durable
  * Object classes for re-export. `scheduled` is attached ONLY when at least one provider enables cron.
  *
@@ -298,25 +354,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
       }
 
       if (apiPath === '/stop-impersonation' && request.method === 'POST') {
-        const cookieHeader = request.headers.get('Cookie');
-        const cookies = parseCookies(cookieHeader || '');
-        const backupSessionEncrypted = cookies['backup_session_id'];
-
-        if (!backupSessionEncrypted) {
-          return new Response('No impersonation session found', { status: 400 });
-        }
-
-        const backupSession = await cookieManager.decrypt(backupSessionEncrypted);
-        if (!backupSession) {
-          return new Response('Invalid backup session', { status: 400 });
-        }
-
-        const headers = new Headers();
-        const newSessionIdEncrypted = await cookieManager.encrypt(backupSession);
-        headers.set('Set-Cookie', sessionSetCookie(newSessionIdEncrypted, Math.floor(sessionTtlMs / 1000)));
-        headers.append('Set-Cookie', `backup_session_id=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
-
-        return Response.json({ success: true }, { headers });
+        return handleStopImpersonation(request, env, cookieManager, sessionTtlMs);
       }
 
       if (apiPath === '/me/accounts') {

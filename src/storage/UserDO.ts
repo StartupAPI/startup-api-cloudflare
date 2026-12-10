@@ -84,7 +84,15 @@ export class UserDO extends DurableObject {
   async validateSession(
     sessionId: string,
     ttlMs?: number,
-  ): Promise<{ valid: boolean; profile?: UserProfile; credential?: Record<string, any>; error?: string; renewedExpiresAt?: number }> {
+  ): Promise<{
+    valid: boolean;
+    profile?: UserProfile;
+    credential?: Record<string, any>;
+    error?: string;
+    renewedExpiresAt?: number;
+    impersonator?: string;
+    impersonatorSession?: string;
+  }> {
     try {
       // Check session
       const sessionResult = this.sql.exec('SELECT * FROM sessions WHERE id = ?', sessionId);
@@ -99,10 +107,14 @@ export class UserDO extends DurableObject {
         return { valid: false, error: 'Expired' };
       }
 
+      const sessionMeta = session.meta ? JSON.parse(session.meta) : {};
+      const impersonator: string | undefined = typeof sessionMeta.impersonator === 'string' ? sessionMeta.impersonator : undefined;
+
       // Sliding renewal: once less than half the window remains, push the expiry forward. A bump
       // resets "remaining" to the full window, so this writes at most once per ~half-TTL of activity.
+      // Impersonation sessions are never renewed: they keep the short lifetime they were created with.
       let renewedExpiresAt: number | undefined;
-      if (ttlMs && now > session.expires_at - ttlMs * SESSION_RENEW_THRESHOLD) {
+      if (!impersonator && ttlMs && now > session.expires_at - ttlMs * SESSION_RENEW_THRESHOLD) {
         renewedExpiresAt = now + ttlMs;
         this.sql.exec('UPDATE sessions SET expires_at = ? WHERE id = ?', renewedExpiresAt, sessionId);
       }
@@ -111,7 +123,6 @@ export class UserDO extends DurableObject {
       const profile = await this.getProfile();
 
       // Determine login context (provider and subject_id)
-      const sessionMeta = session.meta ? JSON.parse(session.meta) : {};
       const loginProvider = sessionMeta.provider;
       const credential: Record<string, any> = {};
 
@@ -135,7 +146,15 @@ export class UserDO extends DurableObject {
       // Ensure the ID is set
       profile.id = this.ctx.id.toString();
 
-      return { valid: true, profile, credential, renewedExpiresAt };
+      return {
+        valid: true,
+        profile,
+        credential,
+        renewedExpiresAt,
+        impersonator,
+        impersonatorSession:
+          impersonator && typeof sessionMeta.impersonator_session === 'string' ? sessionMeta.impersonator_session : undefined,
+      };
     } catch (_e) {
       return { valid: false };
     }

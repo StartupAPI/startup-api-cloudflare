@@ -61,12 +61,16 @@ export function sessionSetCookie(value: string, ttlSeconds: number): string {
   return `session_id=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${ttlSeconds}`;
 }
 
-export async function getUserFromSession(
-  request: Request,
-  env: StartupAPIEnv,
-  cookieManager: CookieManager,
-  ttlMs?: number,
-): Promise<any> {
+/** Name of the cookie holding the admin's own session while they impersonate someone. */
+export const BACKUP_SESSION_COOKIE = 'backup_session_id';
+
+/** Lifetime of an impersonation session (and its cookies). Not renewed by activity. */
+export const IMPERSONATION_TTL_MS = 60 * 60 * 1000;
+
+/** `Set-Cookie` value that removes the impersonation backup cookie. */
+export const CLEAR_BACKUP_SESSION_COOKIE = `${BACKUP_SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+
+export async function getUserFromSession(request: Request, env: StartupAPIEnv, cookieManager: CookieManager, ttlMs?: number): Promise<any> {
   const cookieHeader = request.headers.get('Cookie');
   if (!cookieHeader) return null;
 
@@ -84,6 +88,11 @@ export async function getUserFromSession(
     const result = await userStub.validateSession(sessionId, ttlMs);
     if (result.valid) {
       const user: any = { id: doId, sessionId, profile: result.profile, credential: result.credential };
+      if (result.impersonator) {
+        // Set only for an admin impersonation session: who is impersonating, and the session to return to.
+        user.impersonator = result.impersonator;
+        user.impersonatorSession = result.impersonatorSession;
+      }
       // If the DO extended the session, surface enough to re-issue the persistent cookie on the response.
       if (result.renewedExpiresAt && ttlMs) {
         user.renew = { encryptedValue: sessionCookieEncrypted, ttlMs };
