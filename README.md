@@ -217,6 +217,29 @@ With `apiAccess`, StartupAPI stores the provider's access and refresh tokens, en
 
 When a deployment first runs this version, it clears stored tokens for providers that no longer keep them and encrypts the rest. Nobody is logged out.
 
+### Rotating keys
+
+Rotate a key when it may have leaked, or on a schedule. Both keys can be rotated without logging anyone out.
+
+**`TOKEN_ENCRYPTION_KEY`** (stored provider tokens):
+
+1. Set the current value as `TOKEN_ENCRYPTION_KEY_PREVIOUS` and a new random value as `TOKEN_ENCRYPTION_KEY`, then deploy. Tokens under either key keep working.
+2. Re-encrypt stored tokens under the new key:
+   ```sh
+   STARTUPAPI_MAINTENANCE_TOKEN=… npx startup-api-reencrypt --url https://your.app
+   ```
+3. When it reports nothing left to re-encrypt and nothing undecryptable, delete `TOKEN_ENCRYPTION_KEY_PREVIOUS`.
+
+Moving from the default (tokens encrypted with a key derived from `SESSION_SECRET`) to a dedicated key is the same, minus the `_PREVIOUS` step: set `TOKEN_ENCRYPTION_KEY`, deploy, run the script.
+
+**`SESSION_SECRET`** (cookies, and stored tokens when there is no `TOKEN_ENCRYPTION_KEY`):
+
+1. Set the current value as `SESSION_SECRET_PREVIOUS` and a new random value as `SESSION_SECRET`, then deploy. Cookies under either secret keep working, and each user's session cookie is re-issued under the new secret the next time they load a page.
+2. If you don't use `TOKEN_ENCRYPTION_KEY`, run the script as above to re-encrypt stored tokens.
+3. Delete `SESSION_SECRET_PREVIOUS` once the session lifetime (30 days by default) has passed. Users who haven't visited since step 1 will need to log in again.
+
+**The script** calls the deployed worker's maintenance API, so keys never leave Cloudflare. It authenticates with a `MAINTENANCE_TOKEN` worker secret (at least 32 characters; `npx wrangler secret put MAINTENANCE_TOKEN`), which you pass in `STARTUPAPI_MAINTENANCE_TOKEN`. Options: `--dry-run` only counts, `--batch <n>` sets rows per request, `--users-path` if `USERS_PATH` isn't `/users/`, and `--clear-undecryptable` clears tokens no configured key can decrypt (for example after a key was lost; affected users just log in again). System admins can also call the API from their browser session: `GET /users/admin/api/maintenance/keys` shows which key settings are in place (never their values), and `POST /users/admin/api/maintenance/reencrypt` processes one batch per call.
+
 ### Example `wrangler.jsonc` snippet:
 
 ```json

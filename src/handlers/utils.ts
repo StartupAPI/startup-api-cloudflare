@@ -78,7 +78,8 @@ export async function getUserFromSession(request: Request, env: StartupAPIEnv, c
   const sessionCookieEncrypted = cookies['session_id'];
   if (!sessionCookieEncrypted) return null;
 
-  const sessionCookie = await cookieManager.decrypt(sessionCookieEncrypted);
+  const decrypted = await cookieManager.decryptWithKeyInfo(sessionCookieEncrypted);
+  const sessionCookie = decrypted?.value;
   if (!sessionCookie || !sessionCookie.includes(':')) return null;
 
   const [sessionId, doId] = sessionCookie.split(':');
@@ -96,6 +97,11 @@ export async function getUserFromSession(request: Request, env: StartupAPIEnv, c
       // If the DO extended the session, surface enough to re-issue the persistent cookie on the response.
       if (result.renewedExpiresAt && ttlMs) {
         user.renew = { encryptedValue: sessionCookieEncrypted, ttlMs };
+      }
+      // A cookie still under a previous key (rotation, or the pre-upgrade key): re-issue it under the
+      // current one, so users move to the new key just by using the site.
+      if (!decrypted.current && ttlMs && !result.impersonator) {
+        user.renew = { encryptedValue: await cookieManager.encrypt(sessionCookie), ttlMs };
       }
       return user;
     }

@@ -10,6 +10,9 @@
     "url": "https://github.com/StartupAPI/startup-api-cloudflare.git"
   },
   "main": "src/index.ts",
+  "bin": {
+    "startup-api-reencrypt": "scripts/reencrypt-stored-data.mjs"
+  },
   "types": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",
@@ -21,7 +24,8 @@
     "src",
     "public",
     "worker-configuration.d.ts",
-    "wrangler.template.jsonc"
+    "wrangler.template.jsonc",
+    "scripts"
   ],
   "scripts": {
     "deploy": "wrangler deploy",
@@ -33,7 +37,8 @@
     "cf-typegen": "wrangler types",
     "format": "npx prettier . --write",
     "lint": "eslint .",
-    "lint:fix": "eslint . --fix"
+    "lint:fix": "eslint . --fix",
+    "reencrypt": "node scripts/reencrypt-stored-data.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.12.4",

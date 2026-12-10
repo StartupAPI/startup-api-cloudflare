@@ -62,7 +62,7 @@ This package handles login, sessions, accounts and billing for every app built o
 
 - Check permissions in the handler for the specific resource ID in the path (membership and role in _that_ account), not just "is logged in".
 - Users must never be able to change their own plan, billing state, roles they don't already administer, or fields a login provider vouches for (email, `verified_email`, provider). Plans change only through the payment engine or the system-admin API.
-- Admin routes go through `handleAdmin` and `isAdmin`. Don't add admin capabilities elsewhere.
+- Admin routes go through `handleAdmin` and `isAdmin`. Don't add admin capabilities elsewhere. The one exception is the maintenance API (`src/handlers/maintenance.ts`), which also accepts the `MAINTENANCE_TOKEN` bearer token for scripts; keep it limited to maintenance that can't leak data.
 - Access-policy rules match paths: make sure encoded, doubled-slash or differently-cased variants can't skip a rule.
 
 ### Output and XSS
