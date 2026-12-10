@@ -53,16 +53,60 @@ export interface ExchangeResult {
   setCookies?: string[];
 }
 
-/** Decode the base64url state param used by the standard flow back into its return_url. */
-function parseReturnUrl(stateBase64: string | null): string | null {
-  if (!stateBase64) return null;
+/** Cookie holding the encrypted, browser-bound state for the classic OAuth2 flow (one per provider). */
+export const STATE_COOKIE = 'oauth_state';
+/** The state only needs to survive the round-trip to the provider and back. */
+const STATE_TTL_SECONDS = 600;
+
+/** Encrypted contents of the {@link STATE_COOKIE}: which flow it belongs to and where to go afterwards. */
+interface OAuthStateCookie {
+  provider: string;
+  state: string;
+  returnUrl: string | null;
+}
+
+/** Read a single cookie value from a Cookie header, or undefined. */
+function readCookie(header: string | null, name: string): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(';')) {
+    const [key, ...rest] = part.split('=');
+    if (key.trim() === name) return rest.join('=').trim();
+  }
+  return undefined;
+}
+
+/** Cryptographically random base64url token. */
+function randomState(byteLength = 32): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
+/** Constant-time string comparison. */
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/** Parse the decrypted state cookie, or null when it is missing or malformed. */
+function parseStateCookie(decrypted: string | null): OAuthStateCookie | null {
+  if (!decrypted) return null;
   try {
-    const base64 = stateBase64.replace(/-/g, '+').replace(/_/g, '/');
-    const stateJson = decodeURIComponent(escape(atob(base64)));
-    return JSON.parse(stateJson).return_url ?? null;
+    return JSON.parse(decrypted) as OAuthStateCookie;
   } catch {
     return null;
   }
+}
+
+/** An Error carrying an HTTP status for the auth error page. */
+function httpError(message: string, status: number): Error & { status: number } {
+  const err = new Error(message) as Error & { status: number };
+  err.status = status;
+  return err;
 }
 
 export abstract class OAuthProvider {
@@ -126,37 +170,57 @@ export abstract class OAuthProvider {
     throw new Error(`${this.name}: getUserProfile is not implemented`);
   }
 
-  /**
-   * Begin the authorization flow. Default: build a base64url `state` (nonce + return_url) and redirect
-   * to {@link getAuthUrl}. Providers needing async setup, server-side flow state, or custom request
-   * shapes override this and return their own Response.
-   */
-  async authorize(ctx: AuthContext): Promise<Response> {
-    const returnUrl = ctx.url.searchParams.get('return_url');
-    const stateObj = { nonce: Math.random().toString(36).substring(2), return_url: returnUrl };
-    const state = btoa(unescape(encodeURIComponent(JSON.stringify(stateObj))))
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/, '');
-    return Response.redirect(this.getAuthUrl(state), 302);
+  /** Cookie path scoping the state cookie to this provider's start and callback routes. */
+  protected stateCookiePath(ctx: AuthContext): string {
+    return `${ctx.authPath}/${this.name}`;
   }
 
   /**
-   * Exchange a callback for a token and resolved profile. Default: read `code`, recover the return_url
-   * from `state`, then {@link getToken} + {@link getUserProfile}. Providers override this for custom
-   * token exchanges (PKCE/DPoP, dynamic endpoints, etc.).
+   * Begin the authorization flow. Default: generate a random `state`, bind it to this browser in an
+   * encrypted, HttpOnly cookie (together with the return_url), and redirect to {@link getAuthUrl}. The
+   * callback only completes when the `state` it receives matches the cookie, so an attacker cannot make
+   * a victim's browser complete a login (or link a credential) with the attacker's authorization code.
+   * Providers needing async setup or custom request shapes override this and return their own Response.
+   */
+  async authorize(ctx: AuthContext): Promise<Response> {
+    const state = randomState();
+    const cookie: OAuthStateCookie = { provider: this.name, state, returnUrl: ctx.url.searchParams.get('return_url') };
+    const encrypted = await ctx.cookieManager.encrypt(JSON.stringify(cookie));
+    const headers = new Headers({ Location: this.getAuthUrl(state) });
+    headers.append(
+      'Set-Cookie',
+      `${STATE_COOKIE}=${encrypted}; Path=${this.stateCookiePath(ctx)}; HttpOnly; Secure; SameSite=Lax; Max-Age=${STATE_TTL_SECONDS}`,
+    );
+    return new Response(null, { status: 302, headers });
+  }
+
+  /**
+   * Exchange a callback for a token and resolved profile. Default: verify `state` against the cookie set
+   * by {@link authorize}, then {@link getToken} + {@link getUserProfile}. The return_url comes from the
+   * cookie, never from the query string. Providers override this for custom token exchanges.
    */
   async exchange(ctx: AuthContext): Promise<ExchangeResult> {
     const code = ctx.url.searchParams.get('code');
-    if (!code) {
-      const err = new Error('Missing code') as Error & { status?: number };
-      err.status = 400;
-      throw err;
+    if (!code) throw httpError('Missing code', 400);
+
+    const stateParam = ctx.url.searchParams.get('state');
+    const encrypted = readCookie(ctx.request.headers.get('Cookie'), STATE_COOKIE);
+    const decrypted = encrypted ? await ctx.cookieManager.decrypt(encrypted) : null;
+    const saved = parseStateCookie(decrypted);
+    if (
+      !stateParam ||
+      !saved ||
+      saved.provider !== this.name ||
+      typeof saved.state !== 'string' ||
+      !timingSafeEqual(saved.state, stateParam)
+    ) {
+      throw httpError('Login could not be verified (state mismatch or expired). Please try logging in again.', 400);
     }
-    const returnUrl = parseReturnUrl(ctx.url.searchParams.get('state'));
+
     const token = await this.getToken(code);
     const profile = await this.getUserProfile(token.access_token);
-    return { token, profile, returnUrl };
+    const clearCookie = `${STATE_COOKIE}=; Path=${this.stateCookiePath(ctx)}; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+    return { token, profile, returnUrl: saved.returnUrl ?? null, setCookies: [clearCookie] };
   }
 
   /**
