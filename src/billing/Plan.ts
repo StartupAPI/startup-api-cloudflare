@@ -22,6 +22,11 @@ export interface PlanConfig {
   capabilities?: Record<string, boolean>;
   /** Ids of feature flags this plan grants (see specs/features.md). Kept separate from capabilities. */
   features?: string[];
+  /**
+   * Most members an account on this plan can have. Defaults to 1 (a single-user account): account
+   * admins can invite others only on plans that allow more. System admins can always add members.
+   */
+  max_members?: number;
   downgrade_to_slug?: string;
   grace_period?: number;
   schedules?: PaymentScheduleConfig[];
@@ -34,6 +39,7 @@ export class Plan {
   name: string;
   capabilities: Record<string, boolean>;
   features: string[];
+  max_members: number;
   downgrade_to_slug?: string;
   grace_period: number;
   schedules: PaymentSchedule[];
@@ -45,6 +51,7 @@ export class Plan {
     this.name = config.name;
     this.capabilities = config.capabilities || {};
     this.features = config.features || [];
+    this.max_members = config.max_members && config.max_members > 0 ? config.max_members : 1;
     this.downgrade_to_slug = config.downgrade_to_slug;
     this.grace_period = config.grace_period || 0;
     this.schedules = (config.schedules || []).map((s) => new PaymentSchedule(s));

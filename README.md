@@ -566,6 +566,30 @@ Manage overrides in the admin dashboard (`/users/admin/`): the **Features** sect
 | `GET`            | `users/:id/features`                                                | Each feature with `active` (through the current account), `override`, and the user's `accounts` that have it      |
 | `PUT` / `DELETE` | `accounts/:id/features/:featureId`, `users/:id/features/:featureId` | Enable or remove an override                                                                                      |
 
+## Teams and invitations
+
+Every user gets a personal account at signup. Whether an account can have more members comes from its plan's `max_members` (default `1`, a single-user account):
+
+```ts
+createStartupAPI({
+  plans: [
+    { slug: 'free', name: 'Free' }, // max_members: 1
+    { slug: 'team', name: 'Team', max_members: 10 },
+  ],
+});
+```
+
+On a plan that allows more than one member, account admins invite people from the accounts page (`/users/accounts`). An invitation is a single-use link that expires after 7 days. The person opens it, logs in if needed, and confirms **Join**; following the link alone never adds anyone, and joining stops at the plan's limit. Only a hash of the link's secret is stored. Account admins can't add people directly; system admins (`ADMIN_IDS`) can, through the admin dashboard or API, regardless of the plan limit.
+
+| Method   | Path (under `/users/api/`)                    | Who                         | Does                                                                      |
+| -------- | --------------------------------------------- | --------------------------- | ------------------------------------------------------------------------- |
+| `POST`   | `me/accounts/:id/invitations` `{ role? }`     | Account admin, system admin | Create a link (`role` 0 member, 1 admin): `{ id, url, role, expires_at }` |
+| `GET`    | `me/accounts/:id/invitations`                 | Account admin, system admin | Pending invitations (no links)                                            |
+| `DELETE` | `me/accounts/:id/invitations/:inviteId`       | Account admin, system admin | Revoke                                                                    |
+| `POST`   | `me/accounts/:id/members` `{ user_id, role }` | System admin                | Add a member directly                                                     |
+
+The link itself is `/users/invite/:accountId/:token`: `GET` shows the confirmation, `POST` joins and switches to the account.
+
 ## Contributing
 
 Contributions are welcome! See [CONTRIBUTING.md](./CONTRIBUTING.md) for how to clone, run, test, and submit changes to the framework.

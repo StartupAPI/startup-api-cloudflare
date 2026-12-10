@@ -31,6 +31,7 @@ import { handleSSR } from './handlers/ssr';
 import { rejectCrossOrigin } from './handlers/csrf';
 import { handleLogoutRoute } from './handlers/logoutPage';
 import { handleUsersHome } from './handlers/home';
+import { handleAccountInvitations, handleInvitePage } from './handlers/invitations';
 
 import type { StartupAPIEnv } from './StartupAPIEnv';
 import { StartupAPIConfigSchema, DEFAULT_SESSION_TTL_MS, durationToMs } from './schemas/config';
@@ -387,6 +388,9 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
         if (parts.length >= 5 && parts[4] === 'members') {
           return handleAccountMembers(request, env, parts[3], parts.slice(5), cookieManager);
         }
+        if (parts.length >= 5 && parts[4] === 'invitations') {
+          return handleAccountInvitations(request, env, url, usersPath, parts[3], parts.slice(5), cookieManager);
+        }
       }
 
       if (apiPath.startsWith('/users/')) {
@@ -395,6 +399,10 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
           return handleUserImage(request, env, parts[2], 'avatar', cookieManager);
         }
       }
+    }
+
+    if (url.pathname.startsWith(usersPath + 'invite/')) {
+      return handleInvitePage(request, env, url, usersPath, cookieManager, providerConfigs);
     }
 
     if (url.pathname === usersPath + 'logout') {
