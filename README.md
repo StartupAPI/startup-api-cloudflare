@@ -248,6 +248,16 @@ const api = createStartupAPI({
 3. **Proxying:** All other requests are proxied to the origin: the `ORIGIN` service binding when one is configured, otherwise the URL from the `origin` option or `ORIGIN_URL`
 4. **Injection:** For `text/html` responses, the worker injects a `<script>` tag and a `<power-strip>` custom element before serving the content to the user
 
+### The `/users/` page
+
+`USERS_PATH` itself (`/users/`) is the framework's front door, so people can log in even before your site shows the power strip:
+
+- **Logged out:** a **Log in** page with a button for each configured login method. Add `?return_url=/some/page` (same-origin only) to come back there afterwards; otherwise users return to your home page.
+- **Logged in:** it sends people on to `return_url`, or to the admin dashboard (admins) or their profile (everyone else).
+- **Nothing configured yet:** it says which settings are missing.
+
+When a page requires login and several login methods are configured, the access policy sends visitors to `/users/?return_url=…` (with a single method, straight to that provider). A plain link to `/users/` works as a "Log in" link anywhere on your site.
+
 ### Logging out
 
 Logging out is a `POST` to `/users/logout` (with an optional same-origin `return_url`), and it's refused from other sites like every state-changing `/users/` request. The power strip's Log out controls send that POST themselves. They stay ordinary links to `/users/logout`, so opening one in a new tab, or a page without JavaScript, gets a small "Log out?" page whose button sends the POST. To add your own logout control, link to `/users/logout?return_url=…` (users confirm on that page), or submit a form with `method="POST"` to the same URL to log out in one click.
