@@ -63,7 +63,7 @@ describe('OAuth state binding (Google/Twitch/Patreon flow)', () => {
     expect(a.setCookie).toContain('Secure');
     expect(a.setCookie).toContain('SameSite=Lax');
 
-    const saved = JSON.parse((await new CookieManager('dev-secret').decrypt(a.cookie))!);
+    const saved = JSON.parse((await new CookieManager('dev-secret', 'oauth-state').decrypt(a.cookie))!);
     expect(saved).toMatchObject({ provider: 'google', state: a.state });
   });
 

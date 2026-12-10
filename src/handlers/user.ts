@@ -1,5 +1,7 @@
 import { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
+import type { ProviderConfigs } from '../auth/providers';
+import { revokeCredentialTokens } from '../auth/revoke';
 import { getUserFromSession, checkAndClearStaleSession, isAdmin } from './utils';
 import { Plan } from '../billing/Plan';
 import { ProfileSelfUpdateSchema } from '../schemas/user';
@@ -98,7 +100,13 @@ export async function handleListCredentials(request: Request, env: StartupAPIEnv
   return Response.json(await userStub.listCredentials());
 }
 
-export async function handleDeleteCredential(request: Request, env: StartupAPIEnv, cookieManager: CookieManager): Promise<Response> {
+export async function handleDeleteCredential(
+  request: Request,
+  env: StartupAPIEnv,
+  cookieManager: CookieManager,
+  providerConfigs: ProviderConfigs = {},
+  usersPath = '/users/',
+): Promise<Response> {
   const user = await getUserFromSession(request, env, cookieManager);
   if (!user) {
     return checkAndClearStaleSession(request, env, cookieManager, new Response('Unauthorized', { status: 401 }));
@@ -108,6 +116,15 @@ export async function handleDeleteCredential(request: Request, env: StartupAPIEn
     const data = await request.json();
     const { provider } = DeleteCredentialSchema.parse(data);
     const userStub = env.USER.get(env.USER.idFromString(user.id));
+
+    // Revoke at the provider before forgetting the tokens (not if this is the last login method,
+    // which deleteCredential refuses to remove).
+    const credentials: { provider: string; subject_id: string }[] = await userStub.listCredentials();
+    const target = credentials.find((c) => c.provider === provider);
+    if (target && credentials.length > 1) {
+      const origin = env.AUTH_ORIGIN ? new URL(env.AUTH_ORIGIN).origin : new URL(request.url).origin;
+      await revokeCredentialTokens(env, providerConfigs, origin, usersPath, provider, String(target.subject_id));
+    }
 
     return Response.json(await userStub.deleteCredential(provider));
   } catch (e) {

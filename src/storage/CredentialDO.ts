@@ -3,6 +3,13 @@ import { StartupAPIEnv } from '../StartupAPIEnv';
 import { OAuthCredentialSchema } from '../schemas/credential';
 import type { OAuthCredential, OAuthCredentialOutput } from '../schemas/credential';
 import { EntitlementsSchema } from '../schemas/entitlement';
+import { TokenCipher } from '../crypto/tokenCipher';
+
+/** Columns holding secrets: encrypted at rest, never returned by list(). */
+const SECRET_COLUMNS = ['access_token', 'refresh_token', 'dpop_key'] as const;
+type SecretColumn = (typeof SECRET_COLUMNS)[number];
+
+const aad = (subjectId: string, column: SecretColumn) => `credential:${subjectId}:${column}`;
 
 /**
  * A Durable Object representing all OAuth credentials for a specific provider.
@@ -10,10 +17,12 @@ import { EntitlementsSchema } from '../schemas/entitlement';
  */
 export class CredentialDO extends DurableObject {
   sql: SqlStorage;
+  cipher: TokenCipher;
 
   constructor(state: DurableObjectState, env: StartupAPIEnv) {
     super(state, env);
     this.sql = state.storage.sql;
+    this.cipher = new TokenCipher(env);
 
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS credentials (
@@ -32,13 +41,72 @@ export class CredentialDO extends DurableObject {
 
     // Entitlement columns were added after the initial schema. SQLite has no
     // "ADD COLUMN IF NOT EXISTS", so guard each ALTER and ignore the duplicate-column error.
-    for (const column of ['entitlements TEXT', 'entitlements_checked_at INTEGER']) {
+    for (const column of ['entitlements TEXT', 'entitlements_checked_at INTEGER', 'dpop_key TEXT']) {
       try {
         this.sql.exec(`ALTER TABLE credentials ADD COLUMN ${column}`);
       } catch (_e) {
         // Column already exists.
       }
     }
+    this.sql.exec('CREATE TABLE IF NOT EXISTS credential_meta (key TEXT PRIMARY KEY, value TEXT)');
+  }
+
+  /** Decrypt the secret columns of a row in place (legacy plaintext passes through). */
+  private async decryptRow(row: any): Promise<any> {
+    for (const column of SECRET_COLUMNS) {
+      row[column] = await this.cipher.decrypt(row[column], aad(row.subject_id, column));
+    }
+    return row;
+  }
+
+  private async encryptValue(value: string | null | undefined, subjectId: string, column: SecretColumn): Promise<string | null> {
+    if (value === null || value === undefined || value === '') return null;
+    return this.cipher.encrypt(value, aad(subjectId, column));
+  }
+
+  /**
+   * Bring stored rows in line with whether this provider keeps tokens (the worker decides, from the
+   * factory config, and calls this once per isolate). Discard: clear every stored token. Keep: encrypt
+   * any still in plaintext. A marker makes repeat calls with the same policy a single read.
+   */
+  async applyTokenPolicy(keep: boolean): Promise<{ changed: number }> {
+    const policy = keep ? 'keep:v1' : 'discard:v1';
+    const current = (this.sql.exec("SELECT value FROM credential_meta WHERE key = 'token_policy'").next().value as any)?.value;
+    if (current === policy) return { changed: 0 };
+
+    let changed = 0;
+    if (!keep) {
+      changed = this.sql.exec(
+        `UPDATE credentials SET access_token = NULL, refresh_token = NULL, dpop_key = NULL, expires_at = NULL
+         WHERE access_token IS NOT NULL OR refresh_token IS NOT NULL OR dpop_key IS NOT NULL`,
+      ).rowsWritten;
+    } else {
+      const rows = Array.from(
+        this.sql.exec(
+          `SELECT subject_id, access_token, refresh_token, dpop_key FROM credentials
+           WHERE (access_token IS NOT NULL AND access_token NOT LIKE 'enc:v1:%')
+              OR (refresh_token IS NOT NULL AND refresh_token NOT LIKE 'enc:v1:%')
+              OR (dpop_key IS NOT NULL AND dpop_key NOT LIKE 'enc:v1:%')`,
+        ),
+      ) as any[];
+      for (const row of rows) {
+        const values: Record<SecretColumn, string | null> = { access_token: null, refresh_token: null, dpop_key: null };
+        for (const column of SECRET_COLUMNS) {
+          const value = row[column] as string | null;
+          values[column] = TokenCipher.isEncrypted(value) ? value : await this.encryptValue(value, row.subject_id, column);
+        }
+        this.sql.exec(
+          'UPDATE credentials SET access_token = ?, refresh_token = ?, dpop_key = ? WHERE subject_id = ?',
+          values.access_token,
+          values.refresh_token,
+          values.dpop_key,
+          row.subject_id,
+        );
+        changed++;
+      }
+    }
+    this.sql.exec("INSERT OR REPLACE INTO credential_meta (key, value) VALUES ('token_policy', ?)", policy);
+    return { changed };
   }
 
   /** Parse the JSON columns (profile_data, entitlements) of a credential row in place. */
@@ -53,14 +121,17 @@ export class CredentialDO extends DurableObject {
     const row = result.next().value as any;
     if (!row) return null;
 
-    return this.hydrate(row);
+    return this.decryptRow(this.hydrate(row));
   }
 
   async list(userId: string): Promise<any[]> {
     const result = this.sql.exec('SELECT * FROM credentials WHERE user_id = ?', userId);
     const credentials = [];
     for (const row of result) {
-      credentials.push(this.hydrate(row as any));
+      // Listing is for display and bookkeeping: tokens never leave this object through it.
+      const hydrated = this.hydrate(row as any);
+      for (const column of SECRET_COLUMNS) delete hydrated[column];
+      credentials.push(hydrated);
     }
     return credentials;
   }
@@ -76,7 +147,7 @@ export class CredentialDO extends DurableObject {
 
     const rows: any[] = [];
     for (const row of result) {
-      rows.push(this.hydrate(row as any));
+      rows.push(await this.decryptRow(this.hydrate(row as any)));
     }
     const cursor = rows.length === limit ? (rows[rows.length - 1].subject_id as string) : null;
     return { rows, cursor };
@@ -96,22 +167,20 @@ export class CredentialDO extends DurableObject {
   }
 
   async put(data: OAuthCredential): Promise<{ success: boolean }> {
-    console.log('[auth] Parsing Cred', data);
-
+    // Never log `data`: it carries the provider's access and refresh tokens.
     const validatedData: OAuthCredentialOutput = OAuthCredentialSchema.parse(data);
-
-    console.log('[auth] Validated Cred', validatedData);
-
+    const subjectId = validatedData.subject_id;
     const now = Date.now();
 
     this.sql.exec(
       `INSERT OR REPLACE INTO credentials 
-      (subject_id, user_id, access_token, refresh_token, expires_at, scope, profile_data, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      validatedData.subject_id,
+      (subject_id, user_id, access_token, refresh_token, dpop_key, expires_at, scope, profile_data, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      subjectId,
       validatedData.user_id,
-      validatedData.access_token,
-      validatedData.refresh_token,
+      await this.encryptValue(validatedData.access_token, subjectId, 'access_token'),
+      await this.encryptValue(validatedData.refresh_token, subjectId, 'refresh_token'),
+      await this.encryptValue(validatedData.dpop_key, subjectId, 'dpop_key'),
       validatedData.expires_at,
       validatedData.scope,
       JSON.stringify(validatedData.profile_data),

@@ -196,6 +196,27 @@ atproto: { scopes: 'account:email' },
 
 The consent screen then additionally asks for email access, and the email is stored on the user's profile and credential like for the other providers. Without the scope — or if the PDS declines to share it — login still works and the email is simply absent.
 
+#### Provider tokens and API access
+
+By default, a provider's OAuth tokens are used once at login, to read the user's profile, and are **not stored**. Patreon is the exception: it keeps its tokens to refresh entitlements. To call a provider's API on users' behalf, opt that provider in with `apiAccess`:
+
+```ts
+providers: {
+  google: { apiAccess: true, scopes: ['https://www.googleapis.com/auth/calendar.readonly'] },
+},
+```
+
+With `apiAccess`, StartupAPI stores the provider's access and refresh tokens, encrypted. For Google it also requests offline access (a refresh token), and for atproto it stores the DPoP key the tokens are bound to. When a user removes a login method or an admin deletes a user, StartupAPI revokes that provider's tokens where the provider supports it (Google, Twitch) and then deletes them. Turning `apiAccess` off later clears the stored tokens on the next deploy.
+
+### What is stored, and how it's protected
+
+- **Provider tokens** (only for providers that keep them, see above) are encrypted with AES-256-GCM. Each value is bound to its credential, so it can't be copied to another row. The key derives from `TOKEN_ENCRYPTION_KEY` if you set one (`npx wrangler secret put TOKEN_ENCRYPTION_KEY`), otherwise from `SESSION_SECRET`. You can add `TOKEN_ENCRYPTION_KEY` later; tokens encrypted before still decrypt.
+- **Session IDs** are stored as SHA-256 hashes. The session cookie holds the ID itself, encrypted, so a copy of the database isn't enough to log in as anyone, even together with `SESSION_SECRET`.
+- **Cookies** (sessions, OAuth `state`, the atproto login flow) are encrypted with keys derived from `SESSION_SECRET`, a different key for each kind. Use a long random `SESSION_SECRET` (at least 32 characters, e.g. `openssl rand -base64 32`); the worker logs a warning when it's shorter.
+- **Profiles** (name, email, picture, the provider's profile data) and entitlements are stored as-is: they're shown in your app and the admin dashboard.
+
+When a deployment first runs this version, it clears stored tokens for providers that no longer keep them and encrypts the rest. Nobody is logged out.
+
 ### Example `wrangler.jsonc` snippet:
 
 ```json

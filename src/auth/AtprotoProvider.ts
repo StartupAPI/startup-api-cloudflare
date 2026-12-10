@@ -252,7 +252,7 @@ export class AtprotoProvider extends OAuthProvider {
       handle: identity.handle,
       returnUrl,
     };
-    const encrypted = await ctx.cookieManager.encrypt(JSON.stringify(flow));
+    const encrypted = await ctx.cookieManager.forPurpose('atproto-flow').encrypt(JSON.stringify(flow));
 
     const authUrl = new URL(identity.authServer.authorization_endpoint);
     authUrl.searchParams.set('client_id', this.clientMetadataUrl);
@@ -286,7 +286,7 @@ export class AtprotoProvider extends OAuthProvider {
 
     const encrypted = readCookie(ctx.request.headers.get('Cookie'), FLOW_COOKIE);
     if (!encrypted) throw new Error('Missing atproto flow state (cookie expired or blocked)');
-    const decrypted = await ctx.cookieManager.decrypt(encrypted);
+    const decrypted = await ctx.cookieManager.forPurpose('atproto-flow').decrypt(encrypted);
     const flow = decrypted ? (JSON.parse(decrypted) as AtprotoFlowState) : null;
     if (!flow) throw new Error('Invalid atproto flow state');
 
@@ -336,6 +336,8 @@ export class AtprotoProvider extends OAuthProvider {
       expires_in: tokenData.expires_in,
       scope: tokenData.scope,
       token_type: tokenData.token_type,
+      // The tokens are DPoP-bound: useless without this key, which is stored only with apiAccess.
+      dpop_key: JSON.stringify(flow.dpopKey),
     };
 
     const clearCookie = `${FLOW_COOKIE}=; Path=${ctx.authPath}/atproto; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
