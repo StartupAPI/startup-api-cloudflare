@@ -190,6 +190,65 @@ export class CredentialDO extends DurableObject {
     return { success: true };
   }
 
+  /**
+   * Key rotation: move one batch of stored secrets (in subject_id order, after `after`) to the current
+   * key. Values under a previous key are re-encrypted, legacy plaintext is encrypted, and values no
+   * configured key can decrypt are counted (and cleared with `clearUndecryptable`, e.g. after a key was
+   * lost). `dryRun` only counts. Returns the cursor for the next batch, or null when done.
+   */
+  async reencrypt(
+    opts: { after?: string; limit?: number; dryRun?: boolean; clearUndecryptable?: boolean } = {},
+  ): Promise<{
+    scanned: number;
+    current: number;
+    reencrypted: number;
+    encrypted: number;
+    undecryptable: number;
+    cleared: number;
+    cursor: string | null;
+  }> {
+    const limit = Math.min(Math.max(opts.limit ?? 200, 1), 1000);
+    const rows = Array.from(
+      opts.after
+        ? this.sql.exec(
+            'SELECT subject_id, access_token, refresh_token, dpop_key FROM credentials WHERE subject_id > ? ORDER BY subject_id LIMIT ?',
+            opts.after,
+            limit,
+          )
+        : this.sql.exec('SELECT subject_id, access_token, refresh_token, dpop_key FROM credentials ORDER BY subject_id LIMIT ?', limit),
+    ) as any[];
+
+    const counts = { scanned: rows.length, current: 0, reencrypted: 0, encrypted: 0, undecryptable: 0, cleared: 0 };
+    for (const row of rows) {
+      const updates: Partial<Record<SecretColumn, string | null>> = {};
+      for (const column of SECRET_COLUMNS) {
+        const { state, value } = await this.cipher.inspect(row[column], aad(row.subject_id, column));
+        if (state === 'current') counts.current++;
+        else if (state === 'previous' || state === 'plaintext') {
+          if (state === 'previous') counts.reencrypted++;
+          else counts.encrypted++;
+          if (!opts.dryRun) updates[column] = await this.encryptValue(value, row.subject_id, column);
+        } else if (state === 'undecryptable') {
+          counts.undecryptable++;
+          if (opts.clearUndecryptable && !opts.dryRun) {
+            updates[column] = null;
+            counts.cleared++;
+          }
+        }
+      }
+      const columns = Object.keys(updates) as SecretColumn[];
+      if (columns.length) {
+        this.sql.exec(
+          `UPDATE credentials SET ${columns.map((c) => `${c} = ?`).join(', ')} WHERE subject_id = ?`,
+          ...columns.map((c) => updates[c] ?? null),
+          row.subject_id,
+        );
+      }
+    }
+    const cursor = rows.length === limit ? (rows[rows.length - 1].subject_id as string) : null;
+    return { ...counts, cursor };
+  }
+
   async delete(subjectId: string): Promise<{ success: boolean }> {
     this.sql.exec('DELETE FROM credentials WHERE subject_id = ?', subjectId);
     return { success: true };
