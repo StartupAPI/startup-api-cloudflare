@@ -412,8 +412,10 @@
             .map((m) => {
               const isAdmin = m.role === 1;
               const isSelf = m.user_id === currentUserId;
+              const name = escapeHtml(m.name);
+              const userId = escapeHtml(m.user_id);
               const avatarContent = m.picture
-                ? `<img src="${m.picture}" class="member-avatar" alt="${m.name}" />`
+                ? `<img src="${escapeHtml(m.picture)}" class="member-avatar" alt="${name}" />`
                 : `<div class="member-avatar">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
@@ -426,16 +428,16 @@
                 <div class="member-info">
                   ${avatarContent}
                   <div class="member-details">
-                    <div class="member-name" title="${m.name}${isSelf ? ' (You)' : ''}">${m.name} ${isSelf ? '(You)' : ''}</div>
+                    <div class="member-name" title="${name}${isSelf ? ' (You)' : ''}">${name} ${isSelf ? '(You)' : ''}</div>
                     <div class="member-role">
-                      <select onchange="updateRole('${m.user_id}', this.value)" ${isSelf ? 'disabled title="You cannot change your own role"' : ''} class="role-select">
+                      <select data-user-id="${userId}" onchange="updateRole(this.dataset.userId, this.value)" ${isSelf ? 'disabled title="You cannot change your own role"' : ''} class="role-select">
                         <option value="0" ${m.role === 0 ? 'selected' : ''}>Member</option>
                         <option value="1" ${m.role === 1 ? 'selected' : ''}>Admin</option>
                       </select>
                     </div>
                   </div>
                 </div>
-                <button class="remove-btn" onclick="removeMember('${m.user_id}')" ${isSelf ? 'disabled title="You cannot remove yourself"' : ''}>
+                <button class="remove-btn" data-user-id="${userId}" onclick="removeMember(this.dataset.userId)" ${isSelf ? 'disabled title="You cannot remove yourself"' : ''}>
                   Remove
                 </button>
               </div>
@@ -443,7 +445,7 @@
             })
             .join('');
         } catch (e) {
-          list.innerHTML = `<p style="color: red;">${e.message}</p>`;
+          list.innerHTML = `<p style="color: red;">${escapeHtml(e.message)}</p>`;
         }
       }
 
@@ -486,6 +488,11 @@
         } catch (e) {
           showToast(e.message);
         }
+      }
+
+      /** HTML-escape a value for text and attribute contexts. */
+      function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
       }
 
       function showToast(msg) {

@@ -1,3 +1,5 @@
+import { escape as escapeHtml } from 'he';
+
 import { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
 import { getUserFromSession, checkAndClearStaleSession, isAdmin, getActiveProviders } from './utils';
@@ -90,10 +92,10 @@ export async function handleSSR(
 
     // Prepare SSR values
     const replacements: Record<string, string> = {
-      plans_json: JSON.stringify(Plan.getAll()).replace(/"/g, '&quot;'),
+      plans_json: JSON.stringify(Plan.getAll()),
       providers: getActiveProviders(env, providerConfigs).join(','),
-      profile_json: JSON.stringify(data).replace(/"/g, '&quot;'),
-      credentials_json: JSON.stringify(credentials).replace(/"/g, '&quot;'),
+      profile_json: JSON.stringify(data),
+      credentials_json: JSON.stringify(credentials),
       profile_name: data.profile.name || 'Anonymous',
       profile_id: doId,
       profile_email: data.profile.email || '',
@@ -110,7 +112,7 @@ export async function handleSSR(
     };
 
     if (account) {
-      replacements['account_json'] = JSON.stringify(account).replace(/"/g, '&quot;');
+      replacements['account_json'] = JSON.stringify(account);
       replacements['account_name'] = account.name || 'Account';
       replacements['account_id'] = account.id;
 
@@ -135,7 +137,7 @@ export async function handleSSR(
       replacements['account_members_section_display'] = isAccountAdmin ? 'display: block;' : 'display: none;';
 
       if (accountMembers) {
-        replacements['account_members_json'] = JSON.stringify(accountMembers).replace(/"/g, '&quot;');
+        replacements['account_members_json'] = JSON.stringify(accountMembers);
         replacements['account_members_list_html'] = renderAccountMembersList(accountMembers, doId);
       } else {
         replacements['account_members_json'] = '[]';
@@ -169,9 +171,16 @@ export async function handleSSR(
   }
 }
 
-function renderSSR(html: string, replacements: Record<string, string>): string {
-  return html.replace(/\{\{ssr:([a-z0-9_]+)\}\}/g, (match, key) => {
-    return replacements[key] !== undefined ? replacements[key] : match;
+/**
+ * Fill `{{ssr:key}}` placeholders. Every value is HTML-escaped (names, emails, account names and JSON
+ * blobs are user-controlled and land in text and attribute contexts) except keys ending in `_html`,
+ * which are markup built by the render functions below — those must escape their own inputs.
+ */
+export function renderSSR(html: string, replacements: Record<string, string>): string {
+  return html.replace(/\{\{ssr:([a-z0-9_]+)\}\}/g, (match, key: string) => {
+    const value = replacements[key];
+    if (value === undefined) return match;
+    return key.endsWith('_html') ? value : escapeHtml(value);
   });
 }
 
@@ -191,13 +200,13 @@ function renderCredentialsList(credentials: any[], currentProvider?: string): st
           </div>
           <div>
             <div style="font-weight: 600;">
-              ${providerLabel(c.provider)}
+              ${escapeHtml(providerLabel(c.provider))}
               ${isCurrent ? '<span class="current-badge">logged in</span>' : ''}
             </div>
             <div style="font-size: 0.8rem; color: #666;">${credentialIdentifier(c)}</div>
           </div>
         </div>
-        <button class="remove-btn" onclick="removeCredential('${c.provider}')" ${isCurrent || credentials.length === 1 ? 'disabled title="' + (isCurrent ? 'Cannot remove the method you are currently logged in with' : 'Cannot remove your last login method') + '"' : ''}>
+        <button class="remove-btn" data-provider="${escapeHtml(c.provider)}" onclick="removeCredential(this.dataset.provider)" ${isCurrent || credentials.length === 1 ? 'disabled title="' + (isCurrent ? 'Cannot remove the method you are currently logged in with' : 'Cannot remove your last login method') + '"' : ''}>
           Remove
         </button>
       </div>
@@ -218,10 +227,10 @@ function providerLabel(provider: string): string {
  */
 function credentialIdentifier(c: any): string {
   if (c.provider === 'atproto') {
-    if (!c.handle) return c.subject_id;
-    return `<span style="font-size: 1.05rem; font-weight: 600;">@${c.handle}</span> <span style="opacity: 0.6;">(${c.subject_id})</span>`;
+    if (!c.handle) return escapeHtml(String(c.subject_id));
+    return `<span style="font-size: 1.05rem; font-weight: 600;">@${escapeHtml(c.handle)}</span> <span style="opacity: 0.6;">(${escapeHtml(String(c.subject_id))})</span>`;
   }
-  return c.email || c.subject_id;
+  return escapeHtml(String(c.email || c.subject_id));
 }
 
 function getProviderIcon(provider: string): string {
@@ -264,8 +273,10 @@ function renderAccountMembersList(members: any[], currentUserId: string): string
   return members
     .map((m) => {
       const isSelf = m.user_id === currentUserId;
+      const name = escapeHtml(String(m.name ?? ''));
+      const userId = escapeHtml(String(m.user_id));
       const avatarContent = m.picture
-        ? `<img src="${m.picture}" class="member-avatar" alt="${m.name}" />`
+        ? `<img src="${escapeHtml(m.picture)}" class="member-avatar" alt="${name}" />`
         : `<div class="member-avatar">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
@@ -278,16 +289,16 @@ function renderAccountMembersList(members: any[], currentUserId: string): string
         <div class="member-info">
           ${avatarContent}
           <div class="member-details">
-            <div class="member-name" title="${m.name}${isSelf ? ' (You)' : ''}">${m.name} ${isSelf ? '(You)' : ''}</div>
+            <div class="member-name" title="${name}${isSelf ? ' (You)' : ''}">${name} ${isSelf ? '(You)' : ''}</div>
             <div class="member-role">
-              <select onchange="updateRole('${m.user_id}', this.value)" ${isSelf ? 'disabled title="You cannot change your own role"' : ''} class="role-select">
+              <select data-user-id="${userId}" onchange="updateRole(this.dataset.userId, this.value)" ${isSelf ? 'disabled title="You cannot change your own role"' : ''} class="role-select">
                 <option value="0" ${m.role === 0 ? 'selected' : ''}>Member</option>
                 <option value="1" ${m.role === 1 ? 'selected' : ''}>Admin</option>
               </select>
             </div>
           </div>
         </div>
-        <button class="remove-btn" onclick="removeMember('${m.user_id}')" ${isSelf ? 'disabled title="You cannot remove yourself"' : ''}>
+        <button class="remove-btn" data-user-id="${userId}" onclick="removeMember(this.dataset.userId)" ${isSelf ? 'disabled title="You cannot remove yourself"' : ''}>
           Remove
         </button>
       </div>
