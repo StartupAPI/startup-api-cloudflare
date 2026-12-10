@@ -1,5 +1,6 @@
 import { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
+import { revokeUserTokens } from '../auth/revoke';
 import {
   getUserFromSession,
   checkAndClearStaleSession,
@@ -194,7 +195,11 @@ export async function handleAdmin(
             const setFields = Object.fromEntries(Object.entries(profile ?? {}).filter(([, v]) => v !== null && v !== undefined));
             return Response.json({ ...row, ...setFields, id: userId, credentials });
           }
-          if (request.method === 'DELETE') return Response.json(await systemStub.deleteUser(userId));
+          if (request.method === 'DELETE') {
+            const origin = env.AUTH_ORIGIN ? new URL(env.AUTH_ORIGIN).origin : new URL(request.url).origin;
+            await revokeUserTokens(env, providerConfigs, origin, usersPath, userId);
+            return Response.json(await systemStub.deleteUser(userId));
+          }
           if (request.method === 'PATCH' || request.method === 'PUT') {
             const data = await request.json();
             const validatedData = UserProfileSchema.partial().parse(data);

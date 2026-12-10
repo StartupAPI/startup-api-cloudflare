@@ -6,6 +6,7 @@ import { CLEAR_BACKUP_SESSION_COOKIE, getUserFromSession, sessionSetCookie } fro
 import { refreshEntitlements } from '../entitlements/service';
 import { renderAuthError } from './errorPage';
 import { fetchAvatar, processAvatar } from '../images/avatar';
+import { keepsTokens } from './tokenPolicy';
 import { computeRedirectBase, createProviders } from './providers';
 import type { ProviderConfigs } from './providers';
 import type { AuthContext, ExchangeResult, OAuthProvider } from './OAuthProvider';
@@ -81,7 +82,7 @@ export async function handleAuth(
       console.log(`[Auth] Callback received for ${provider.name}`);
       try {
         const result = await provider.exchange(ctx);
-        return await finishLogin(provider, result, ctx);
+        return await finishLogin(provider, result, ctx, keepsTokens(provider, providerConfigs));
       } catch (e) {
         const status = (e as { status?: number })?.status ?? 500;
         return renderAuthError(e instanceof Error ? e.message : String(e), status, usersPath);
@@ -98,7 +99,7 @@ export async function handleAuth(
  * the session cookie. `result.setCookies` lets a provider emit additional cookies (e.g. clearing
  * transient flow state).
  */
-async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx: AuthContext): Promise<Response> {
+async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx: AuthContext, keepTokens: boolean): Promise<Response> {
   const { env, request, usersPath, origin, cookieManager, sessionTtlMs } = ctx;
   const { token, profile, returnUrl } = result;
 
@@ -150,13 +151,15 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
     }
   }
 
-  // Register credential in provider-specific CredentialDO
+  // Register credential in provider-specific CredentialDO. Tokens are stored (encrypted) only when
+  // something will use them (see keepsTokens); otherwise they were only needed to read the profile.
   await credentialStub.put({
     user_id: userIdStr,
     subject_id: profile.id,
-    access_token: token.access_token,
-    refresh_token: token.refresh_token,
-    expires_at: token.expires_in ? Date.now() + token.expires_in * 1000 : undefined,
+    access_token: keepTokens ? token.access_token : null,
+    refresh_token: keepTokens ? token.refresh_token : null,
+    dpop_key: keepTokens ? token.dpop_key : null,
+    expires_at: keepTokens && token.expires_in ? Date.now() + token.expires_in * 1000 : undefined,
     scope: token.scope,
     profile_data: profile,
   });

@@ -19,6 +19,8 @@ export const OAuthCredentialSchema = z.object({
   user_id: z.coerce.string(),
   access_token: z.string().nullable().optional(),
   refresh_token: z.string().nullable().optional(),
+  /** atproto only: the DPoP private key (JWK JSON) the tokens are bound to; kept only with apiAccess. */
+  dpop_key: z.string().nullable().optional(),
   expires_at: z.coerce.number().nullable().optional(),
   scope: z
     .union([z.string(), z.array(z.string())])

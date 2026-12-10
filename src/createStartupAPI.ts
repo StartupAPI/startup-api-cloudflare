@@ -42,6 +42,8 @@ import type { PolicyDecision } from './policy/accessPolicy';
 import { loadEntitlements, entitlementHeaders } from './entitlements/service';
 import type { Entitlements } from './entitlements/types';
 import { computeRedirectBase, getProvider } from './auth/providers';
+import { applyTokenPolicies } from './auth/tokenPolicy';
+import { MIN_SECRET_LENGTH } from './crypto/keys';
 import { runEntitlementResync } from './entitlements/cron';
 import { handlePatreonWebhook } from './webhooks/patreon';
 import { Feature } from './features/Feature';
@@ -275,6 +277,9 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
   const patreonWebhookEnabled = providerConfigs.patreon?.entitlementWebhook === true;
   // Taken from the raw config: a function passes through zod's custom check unchanged.
   const originResolver = config.origin;
+  // Once per isolate: bring stored provider tokens in line with which providers keep them.
+  let tokenPoliciesStarted = false;
+  let weakSecretWarned = false;
 
   const fetch = async (request: Request, env: StartupAPIEnv, ctx: ExecutionContext): Promise<Response> => {
     // Features first: plans and the access policy are validated against them.
@@ -298,6 +303,23 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
     const usersPath = env.USERS_PATH || DEFAULT_USERS_PATH;
 
     const cookieManager = new CookieManager(env.SESSION_SECRET);
+
+    if (!weakSecretWarned && env.SESSION_SECRET.length < MIN_SECRET_LENGTH) {
+      weakSecretWarned = true;
+      console.warn(
+        `[security] SESSION_SECRET is shorter than ${MIN_SECRET_LENGTH} characters; cookies encrypted with it can be brute-forced. ` +
+          'Set a long random value, e.g. `openssl rand -base64 32`.',
+      );
+    }
+    if (!tokenPoliciesStarted) {
+      tokenPoliciesStarted = true;
+      ctx.waitUntil(
+        applyTokenPolicies(env, computeRedirectBase(env, url.origin, usersPath), providerConfigs).catch((e) => {
+          tokenPoliciesStarted = false; // retry on a later request
+          console.error('[tokens] Applying the token storage policy failed', e);
+        }),
+      );
+    }
 
     // Provider auxiliary documents that may live outside USERS_PATH (e.g. the atproto client-metadata
     // document at the conventional /oauth-client-metadata.json root path). Checked first so a provider
@@ -361,7 +383,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
         if (request.method === 'GET') {
           return handleListCredentials(request, env, cookieManager);
         } else if (request.method === 'DELETE') {
-          return handleDeleteCredential(request, env, cookieManager);
+          return handleDeleteCredential(request, env, cookieManager, providerConfigs, usersPath);
         }
       }
 

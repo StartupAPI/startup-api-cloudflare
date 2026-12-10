@@ -17,6 +17,9 @@ export type StartupAPIEnv = {
   PATREON_WEBHOOK_SECRET?: string;
   ADMIN_IDS: string;
   SESSION_SECRET: string;
+  // Optional dedicated secret for encrypting stored provider tokens. Without it, the token key derives
+  // from SESSION_SECRET. Adding it later is safe: tokens encrypted under SESSION_SECRET still decrypt.
+  TOKEN_ENCRYPTION_KEY?: string;
   ENVIRONMENT?: string;
   // atproto has no credentials; this per-deployment flag enables it without touching the factory
   // config (truthy = "true"/"1"/"yes"/"on"). A factory `atproto: { enabled: false }` still overrides it.
