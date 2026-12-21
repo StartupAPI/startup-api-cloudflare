@@ -146,7 +146,6 @@ async function serveGatePage(
   if ('asset' in source) {
     // Serve a local file from ASSETS, mirroring the existing user-asset path.
     const assetReq = new Request(new URL(source.asset, reqUrl).toString(), { method: 'GET' });
-    assetReq.headers.set('x-skip-worker', 'true');
     res = await env.ASSETS.fetch(assetReq);
   } else {
     // Proxy a path from the origin (swap host, set Host), like the main origin proxy. With only a
@@ -227,11 +226,6 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
     }
     if (!AccessPolicy.isInitialized()) {
       AccessPolicy.init(resolveAccessPolicy(parsed.accessPolicy));
-    }
-
-    // Prevent infinite loops when serving assets
-    if (request.headers.has('x-skip-worker')) {
-      return env.ASSETS.fetch(request);
     }
 
     if (!hasOrigin(env, originResolver) || !env.SESSION_SECRET) {
@@ -359,7 +353,6 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
     if (url.pathname.startsWith(usersPath)) {
       url.pathname = url.pathname.replace(usersPath, '/users/');
       const newRequest = new Request(url.toString(), request);
-      newRequest.headers.set('x-skip-worker', 'true');
       return env.ASSETS.fetch(newRequest);
     }
 

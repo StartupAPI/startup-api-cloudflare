@@ -28,7 +28,6 @@ export async function handleSSR(
     const assetUrl = new URL(url.toString());
     assetUrl.pathname = url.pathname.replace(usersPath, '/users/');
     const assetRequest = new Request(assetUrl.toString(), request);
-    assetRequest.headers.set('x-skip-worker', 'true');
     let assetResponse = await env.ASSETS.fetch(assetRequest);
 
     // Follow one level of redirect if needed (e.g. for canonical URLs)
@@ -37,7 +36,6 @@ export async function handleSSR(
       if (location) {
         const followUrl = new URL(location, assetUrl.toString());
         const followRequest = new Request(followUrl.toString(), request);
-        followRequest.headers.set('x-skip-worker', 'true');
         assetResponse = await env.ASSETS.fetch(followRequest);
       }
     }
