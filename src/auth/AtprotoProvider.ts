@@ -291,8 +291,8 @@ export class AtprotoProvider extends OAuthProvider {
     if (!flow) throw new Error('Invalid atproto flow state');
 
     if (flow.state !== ctx.url.searchParams.get('state')) throw new Error('State mismatch');
-    const iss = ctx.url.searchParams.get('iss');
-    if (iss && iss !== flow.issuer) throw new Error('Issuer mismatch');
+    // atproto authorization servers always send `iss` (RFC 9207); a missing one is treated as a mismatch.
+    if (ctx.url.searchParams.get('iss') !== flow.issuer) throw new Error('Issuer mismatch');
 
     const body = new URLSearchParams({
       grant_type: 'authorization_code',
@@ -313,22 +313,22 @@ export class AtprotoProvider extends OAuthProvider {
     }
 
     const tokenData = (await res.json()) as OAuthTokenResponse & { sub?: string };
-    const did = tokenData.sub || flow.did;
+    const { did, pds, handle } = await this.verifySubject(tokenData.sub, flow);
     // Public profile (display name/avatar) and authenticated session info in parallel. The session
     // carries the account email only when the `account:email` permission was granted; both calls are
     // best-effort and never fail the login.
     const [{ name, picture }, session] = await Promise.all([
-      fetchProfile(flow.pds, did, flow.handle),
-      fetchSession(flow.pds, tokenData.access_token, flow.dpopKey),
+      fetchProfile(pds, did, handle),
+      fetchSession(pds, tokenData.access_token, flow.dpopKey),
     ]);
 
     const profile: UserProfile = {
       id: did,
       email: session.email,
       verified_email: session.emailConfirmed,
-      name: name || flow.handle || did,
+      name: name || handle || did,
       picture,
-      handle: session.handle ?? flow.handle,
+      handle: session.handle ?? handle,
     };
     const token: OAuthTokenResponse = {
       access_token: tokenData.access_token,
@@ -340,6 +340,35 @@ export class AtprotoProvider extends OAuthProvider {
 
     const clearCookie = `${FLOW_COOKIE}=; Path=${ctx.authPath}/atproto; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
     return { token, profile, returnUrl: flow.returnUrl ?? null, setCookies: [clearCookie] };
+  }
+
+  /**
+   * The token response's `sub` is the account the user actually authenticated as, but it comes from an
+   * authorization server we discovered from user input, so it must not be trusted on its own: a
+   * malicious server could return any DID (including a victim's). Per the atproto OAuth spec, accept
+   * `sub` only if that DID's own PDS names this same authorization server as its issuer.
+   *
+   * When `sub` is the DID resolved at the start of the flow, that resolution already established the
+   * issuer. Otherwise (the user picked a different account on the authorization server) the DID is
+   * resolved again and its PDS/handle are used from then on.
+   */
+  private async verifySubject(
+    sub: string | undefined,
+    flow: AtprotoFlowState,
+  ): Promise<{ did: string; pds: string; handle: string | undefined }> {
+    if (!sub || !sub.startsWith('did:')) throw new Error('Token response is missing the account DID (sub)');
+    if (sub === flow.did) return { did: flow.did, pds: flow.pds, handle: flow.handle };
+
+    let identity;
+    try {
+      identity = await resolveIdentity(sub, this.resolverOptions);
+    } catch (e) {
+      throw new Error(`Could not verify the account returned by the authorization server: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (identity.authServer.issuer !== flow.issuer) {
+      throw new Error('The authorization server is not authoritative for the account it returned');
+    }
+    return { did: identity.did, pds: identity.pds, handle: identity.handle };
   }
 
   /**
