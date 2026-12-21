@@ -84,6 +84,31 @@ export function readPath(pathname: string, allow: AmbiguousPathOptions = {}): Pa
 }
 
 /**
+ * Why a configured pattern could never match, or null when it can. Patterns are compared with paths
+ * as `readPath` returns them, so a pattern may only contain what such a path can contain: a form that
+ * is refused in requests is an error in a pattern too, unless the same `allow` flag lets it through.
+ */
+export function unmatchablePattern(pattern: string, allow: AmbiguousPathOptions = {}): string | null {
+  if (pattern.includes('%') && !allow.allow_encoded_percent) {
+    return "contains '%'. Write the decoded character (patterns are matched against decoded paths), or set ambiguous_paths.allow_encoded_percent if paths really contain a literal '%'";
+  }
+  if (pattern.includes(';') && !allow.allow_semicolon) {
+    return "contains ';', which is refused in request paths unless ambiguous_paths.allow_semicolon is set";
+  }
+  if (pattern.includes('\\') && !allow.allow_backslash) {
+    return 'contains a backslash, which is refused in request paths unless ambiguous_paths.allow_backslash is set';
+  }
+  if (pattern.includes('//')) {
+    return "contains '//'. Repeated slashes are refused in request paths, and matched as a single '/' when ambiguous_paths.allow_double_slash is set";
+  }
+  if (hasControlCharacter(pattern)) return 'contains a control character, which is always refused in request paths';
+  if (pattern.split('/').some((segment) => segment === '.' || segment === '..')) {
+    return "contains a '.' or '..' segment, which request paths never contain";
+  }
+  return null;
+}
+
+/**
  * Match a single path pattern against a request path.
  * - `/`        → the homepage only
  * - `/foo/*`   → `/foo` and anything under `/foo/`
@@ -164,6 +189,12 @@ export class AccessPolicy {
       if (req.mode === 'feature' && !Feature.get(req.feature)) {
         throw new Error(`Access policy references unknown feature '${req.feature}'`);
       }
+    }
+
+    // A pattern that no request path can match would silently leave its paths to the default rule.
+    for (const rule of parsed.rules) {
+      const problem = unmatchablePattern(rule.pattern, parsed.ambiguous_paths);
+      if (problem) throw new Error(`Access policy pattern '${rule.pattern}' can never match: it ${problem}`);
     }
 
     AccessPolicy.config = parsed;

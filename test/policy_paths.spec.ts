@@ -1,6 +1,6 @@
 import { env, createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { describe, it, expect, beforeEach, afterAll, afterEach, vi } from 'vitest';
-import { AccessPolicy, readPath } from '../src/policy/accessPolicy';
+import { AccessPolicy, readPath, unmatchablePattern } from '../src/policy/accessPolicy';
 import { createStartupAPI } from '../src/createStartupAPI';
 
 beforeEach(() => AccessPolicy.reset());
@@ -114,6 +114,60 @@ describe('AccessPolicy.resolve', () => {
     expect(slash.ok && slash.rule.pattern).toBe('/premium/*');
     expect(AccessPolicy.resolve('/about;x').ok).toBe(true);
     expect(AccessPolicy.resolve('/premium//report')).toEqual({ ok: false, reason: 'double_slash' });
+  });
+});
+
+describe('pattern validation at startup', () => {
+  const rule = (pattern: string) => ({ pattern, requirement: { mode: 'authenticated' as const } });
+
+  it('accepts patterns a request path can match', () => {
+    for (const pattern of ['/', '/app', '/app/*', '/café/*', '/a b/c?d', '/.well-known/*', '/a/..b']) {
+      expect(unmatchablePattern(pattern), pattern).toBeNull();
+    }
+    expect(() => AccessPolicy.init({ rules: [rule('/app/*'), rule('/café/*')] })).not.toThrow();
+  });
+
+  it('rejects patterns no request path can match, naming the pattern', () => {
+    for (const pattern of ['/caf%C3%A9/*', '/a%2Fb', '/a;v=1/*', '/a\\b', '/a//b', '/a/../b', '/a/./b', '/a\nb']) {
+      AccessPolicy.reset();
+      expect(() => AccessPolicy.init({ rules: [rule(pattern)] }), pattern).toThrow(`Access policy pattern '${pattern}' can never match`);
+      expect(AccessPolicy.isInitialized(), pattern).toBe(false);
+    }
+  });
+
+  it('accepts a form in a pattern when the policy allows it in requests', () => {
+    AccessPolicy.init({ rules: [rule('/list;page=2')], ambiguous_paths: { allow_semicolon: true } });
+    const semicolon = AccessPolicy.resolve('/list;page=2');
+    expect(semicolon.ok && semicolon.rule.pattern).toBe('/list;page=2');
+
+    AccessPolicy.reset();
+    AccessPolicy.init({ rules: [rule('/sale/100%')], ambiguous_paths: { allow_encoded_percent: true } });
+    const percent = AccessPolicy.resolve('/sale/100%25');
+    expect(percent.ok && percent.rule.pattern).toBe('/sale/100%');
+
+    AccessPolicy.reset();
+    AccessPolicy.init({ rules: [rule('/a\\b')], ambiguous_paths: { allow_backslash: true } });
+    const backslash = AccessPolicy.resolve('/a%5Cb');
+    expect(backslash.ok && backslash.rule.pattern).toBe('/a\\b');
+  });
+
+  it('keeps one flag from excusing another form', () => {
+    expect(() => AccessPolicy.init({ rules: [rule('/a;b')], ambiguous_paths: { allow_encoded_slash: true } })).toThrow('can never match');
+  });
+
+  it('rejects doubled slashes and dot segments whatever is allowed', () => {
+    const allowAll = {
+      allow_semicolon: true,
+      allow_encoded_slash: true,
+      allow_double_slash: true,
+      allow_backslash: true,
+      allow_encoded_percent: true,
+      allow_encoded_period: true,
+    };
+    for (const pattern of ['/a//b', '/a/../b']) {
+      AccessPolicy.reset();
+      expect(() => AccessPolicy.init({ rules: [rule(pattern)], ambiguous_paths: allowAll }), pattern).toThrow('can never match');
+    }
   });
 });
 

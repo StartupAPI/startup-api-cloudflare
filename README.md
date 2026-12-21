@@ -356,6 +356,8 @@ const accessPolicy = {
 };
 ```
 
+Patterns are checked the same way at startup. A pattern containing a refused form, such as `/caf%C3%A9/*` or `/a;b`, could never match a request, so the worker fails with an error naming it. Write patterns decoded (`/café/*`); a form you have allowed in `ambiguous_paths` is accepted in patterns too.
+
 #### Serving a gate page in place (`on_unauthorized: 'gate'`)
 
 Instead of redirecting, a denied request can serve an explainer page **at the requested URL** (no redirect, status `200` by default). The page shown depends on login state, so anonymous and logged-in-but-unentitled visitors can see different copy:
