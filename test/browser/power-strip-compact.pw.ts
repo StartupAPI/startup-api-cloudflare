@@ -158,15 +158,34 @@ test.describe('signed in', () => {
     await expect(menu(page)).toBeHidden();
   });
 
-  test('Log out remembers the visitor as signed out', async ({ page }) => {
+  test('Log out posts the logout and remembers the visitor as signed out', async ({ page }) => {
     await mount(page);
     await ready(page);
     expect((await cache(page)).state).toBe('signed-in');
     await avatarButton(page).click();
     const logout = page.waitForRequest((r) => r.url().includes('/users/logout'));
     await menuItems(page).last().click();
-    await logout;
+    const request = await logout;
+    expect(request.method()).toBe('POST');
+    expect(request.url()).toBe(`${ORIGIN}/users/logout?return_url=${encodeURIComponent(`${ORIGIN}/`)}`);
     expect(await cache(page)).toEqual({ state: 'signed-out' });
+  });
+
+  test('a modified click on Log out follows the link (GET confirmation) and keeps the visitor signed in', async ({ page, context }) => {
+    await mount(page);
+    await ready(page);
+    await avatarButton(page).click();
+    const posts: string[] = [];
+    page.on('request', (r) => {
+      if (r.url().includes('/users/logout') && r.method() === 'POST') posts.push(r.url());
+    });
+    const popup = context.waitForEvent('request', (r) => r.url().includes('/users/logout'));
+    await menuItems(page)
+      .last()
+      .click({ modifiers: ['ControlOrMeta'] });
+    expect((await popup).method()).toBe('GET');
+    expect(posts).toEqual([]);
+    expect((await cache(page)).state).toBe('signed-in');
   });
 });
 
@@ -317,5 +336,14 @@ test.describe('full variant', () => {
     await mount(page, { element: '<power-strip providers="patreon"></power-strip>' });
     await expect(page.locator('power-strip .user-name')).toHaveText('Jane Doe');
     await expect(page.locator('power-strip .logout-btn')).toHaveText('Logout');
+  });
+
+  test('Logout posts the logout; the link stays as the fallback', async ({ page }) => {
+    await mount(page, { element: '<power-strip providers="patreon"></power-strip>' });
+    const link = page.locator('power-strip .logout-btn');
+    await expect(link).toHaveAttribute('href', `/users/logout?return_url=${encodeURIComponent(`${ORIGIN}/`)}`);
+    const logout = page.waitForRequest((r) => r.url().includes('/users/logout'));
+    await link.click();
+    expect((await logout).method()).toBe('POST');
   });
 });
