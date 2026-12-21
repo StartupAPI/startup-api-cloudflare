@@ -6,6 +6,7 @@ import { personalAccountName } from '../schemas/account';
 import { CLEAR_BACKUP_SESSION_COOKIE, getUserFromSession, sessionSetCookie } from '../handlers/utils';
 import { refreshEntitlements } from '../entitlements/service';
 import { renderAuthError } from './errorPage';
+import { fetchAvatar, processAvatar } from '../images/avatar';
 import { computeRedirectBase, createProviders } from './providers';
 import type { ProviderConfigs } from './providers';
 import type { AuthContext, ExchangeResult, OAuthProvider } from './OAuthProvider';
@@ -136,10 +137,12 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
   // Fetch and Store Avatar (Only for new users)
   if (isNewUser && profile.picture) {
     try {
-      const picRes = await fetch(profile.picture);
-      if (picRes.ok) {
-        const picBlob = await picRes.arrayBuffer();
-        await userStub.storeImage('avatar', picBlob, picRes.headers.get('Content-Type') || 'image/jpeg');
+      // The picture URL and its bytes come from the provider (for atproto, the user's own PDS), so
+      // they go through the same checks and conversion as an upload; the provider's Content-Type is ignored.
+      const source = await fetchAvatar(profile.picture);
+      if (source) {
+        const avatar = await processAvatar(env, source);
+        await userStub.storeImage('avatar', avatar.bytes, avatar.contentType);
         // Update profile.picture to point to our worker
         profile.picture = usersPath + 'me/avatar';
       }

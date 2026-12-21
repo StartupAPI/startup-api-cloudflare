@@ -16,6 +16,11 @@
   "observability": {
     "enabled": true,
   },
+  // Avatar resizing is opt-in: with an Images binding named IMAGES, avatars are cropped to 256px and
+  // converted to AVIF by Cloudflare Images (billed per image). Without it they are stored as uploaded.
+  // "images": {
+  //   "binding": "IMAGES",
+  // },
   "r2_buckets": [
     {
       "binding": "IMAGE_STORAGE",
@@ -71,6 +76,10 @@
   //   npx wrangler preview base-config secret put SESSION_SECRET
   //   npx wrangler preview base-config secret put ORIGIN_URL
   "previews": {
+    // This project's own previews resize avatars with Cloudflare Images, so the pipeline can be tested.
+    "images": {
+      "binding": "IMAGES",
+    },
     "r2_buckets": [
       {
         "binding": "IMAGE_STORAGE",

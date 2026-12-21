@@ -241,6 +241,25 @@ const api = createStartupAPI({
 - Returning `null` or `undefined` means this request has no origin: the visitor gets a 404 and nothing is forwarded. Only return URLs you trust; never build one from unchecked parts of the request.
 - With an `ORIGIN` service binding as well, requests still go through the binding, addressed to the returned URL. Origin-sourced gate pages use the returned origin too.
 
+### Avatars and Cloudflare Images
+
+Uploaded avatars, and the pictures fetched from login providers at first login, are identified by their content, not by the type the client or provider claims. SVG, HTML and anything that is not a raster image are refused, and avatars are served with headers that stop them from ever running script.
+
+Resizing is optional and uses [Cloudflare Images](https://developers.cloudflare.com/images/). Add a binding named `IMAGES` to your Wrangler config to turn it on; nothing else is needed:
+
+```jsonc
+"images": { "binding": "IMAGES" }
+```
+
+|                  | With the `IMAGES` binding              | Without it                 |
+| ---------------- | -------------------------------------- | -------------------------- |
+| Stored avatar    | Cropped to 256×256, converted to AVIF  | The file as uploaded       |
+| Accepted formats | JPEG, PNG, GIF, WebP, AVIF, HEIC, TIFF | JPEG, PNG, GIF, WebP, AVIF |
+| Largest upload   | 10 MB, 50 megapixels                   | 1 MB                       |
+| Cost             | Billed by Cloudflare per image         | None                       |
+
+If you upgrade an existing deployment and do not add the binding, avatars keep working but are stored unresized, with the 1 MB limit.
+
 ## How It Works
 
 1. **Request Interception:** The worker receives all incoming requests
