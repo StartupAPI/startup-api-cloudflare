@@ -7,6 +7,9 @@ name: Publish
 # the same commit. If the version is already published, it does nothing. So a release is: bump the
 # version in a pull request and merge it.
 #
+# After a publish it comments on the pull request whose merge brought the version in, with links to
+# the npm package and the GitHub Release.
+#
 # It can also be started by hand (Actions → Publish → Run workflow) to publish the version currently
 # on main, and it still runs when a GitHub Release is published by hand, as before.
 #
@@ -24,6 +27,7 @@ on:
 
 permissions:
   contents: write # create the tag and the GitHub Release
+  pull-requests: write # comment on the merged pull request with the npm link
   id-token: write # required for npm Trusted Publishing (OIDC) + provenance
 
 jobs:
@@ -80,6 +84,11 @@ jobs:
         if: steps.version.outputs.published == 'false'
         run: npm publish --access public
 
+      - name: Mark the version as published by this run
+        id: publish
+        if: steps.version.outputs.published == 'false'
+        run: echo "done=true" >> "$GITHUB_OUTPUT"
+
       # After publishing, so a tag never exists for a version that failed to publish. A release made
       # with the workflow's own token does not start this workflow again.
       - name: Create the tag and GitHub Release
@@ -93,3 +102,24 @@ jobs:
           else
             gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
           fi
+
+      # Tell the pull request that brought this version in where to find it. Only after a publish made
+      # by this run; a failure here must not fail a release that has already gone out.
+      - name: Comment on the merged pull request
+        if: steps.publish.outputs.done == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          NAME="$(node -p "require('./package.json').name")"
+          PRS="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[] | select(.merged_at != null) | .number')"
+          if [ -z "$PRS" ]; then
+            echo "No merged pull request found for $GITHUB_SHA; nothing to comment on."
+            exit 0
+          fi
+          BODY="Published to npm as [\`$NAME@$VERSION\`](https://www.npmjs.com/package/$NAME/v/$VERSION). Release notes: [$TAG]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG)."
+          for PR in $PRS; do
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$BODY"
+          done
