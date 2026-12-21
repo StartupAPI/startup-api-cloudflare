@@ -522,6 +522,37 @@ if (!timingSafeEqual(sent, env.ORIGIN_SECRET)) return new Response('Forbidden', 
 
 Visitors can't forge or read it: like every `X-StartupAPI-*` header, a copy sent by the visitor is removed before the worker sets its own, and the worker never sends it back. It's worth setting even with a service binding, in case the origin's public URL is ever switched back on.
 
+#### Forged cross-origin requests (CSRF)
+
+A page on another origin can make a visitor's browser send a request to your site. If that request carried the visitor's session, your origin would receive it with their identity headers and could act on it. So the worker refuses state-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`) that come from a page on another origin **and** carry a logged-in session, with a `403`, before they reach the origin. The framework's own routes under `/users/` are protected the same way.
+
+| Request                                                      | Result                 |
+| ------------------------------------------------------------ | ---------------------- |
+| From your own pages                                          | Forwarded              |
+| From another origin, visitor logged in                       | `403`                  |
+| From another origin, no session (a public form, for example) | Forwarded as anonymous |
+| No browser headers (webhooks, server-to-server, `curl`)      | Forwarded              |
+| `GET` and `HEAD`                                             | Not checked            |
+
+"Another origin" includes sibling subdomains: `blog.example.com` is not `app.example.com`. The worker decides using the browser's `Sec-Fetch-Site` header, falling back to `Origin`; a page cannot set either one. Reads are not checked, so make sure your origin never changes state on a `GET`.
+
+Adjust it with `csrf` in the [factory config](#configuring-via-the-factory):
+
+```ts
+createStartupAPI({
+  csrf: {
+    // Other origins whose pages may act as the logged-in visitor (also applies to the /users/ routes).
+    trusted_origins: ['https://www.example.com'],
+    // Origin paths that expect a browser to post to them from another site. Same syntax as policy patterns.
+    exempt_paths: ['/pay/return', '/hooks/*'],
+    // Set to false to stop checking requests to the origin. The /users/ routes stay protected.
+    protect_origin: true,
+  },
+});
+```
+
+This covers forged requests only. It does not replace input validation or authorization in your origin, and it cannot help if a script is injected into your own pages.
+
 ### Keeping entitlements fresh
 
 Entitlements are fetched at login and then kept fresh per-provider via three mechanisms. **Durations** below are a named-unit object (`{ days: 1 }`, `{ minutes: 15 }` — units are summed) or a plain number of milliseconds.

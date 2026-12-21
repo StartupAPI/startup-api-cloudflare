@@ -28,16 +28,16 @@ import {
 } from './handlers/user';
 import { handleMyAccounts, handleSwitchAccount, handleAccountDetails, handleAccountImage, handleAccountMembers } from './handlers/account';
 import { handleSSR } from './handlers/ssr';
-import { rejectCrossOrigin } from './handlers/csrf';
+import { rejectCrossOrigin, isCrossOrigin, isExemptPath, crossOriginRefused } from './handlers/csrf';
 import { handleLogoutRoute } from './handlers/logoutPage';
 import { handleUsersHome } from './handlers/home';
 import { handleAccountInvitations, handleInvitePage } from './handlers/invitations';
 
 import type { StartupAPIEnv } from './StartupAPIEnv';
-import { StartupAPIConfigSchema, DEFAULT_SESSION_TTL_MS, durationToMs } from './schemas/config';
+import { StartupAPIConfigSchema, CsrfConfigSchema, DEFAULT_SESSION_TTL_MS, durationToMs } from './schemas/config';
 import type { StartupAPIConfig, ProviderOptions, ResolvedFreshness, OriginResolver } from './schemas/config';
 import type { AccessPolicyConfig, PageSource } from './schemas/policy';
-import { AccessPolicy, evaluateAccess } from './policy/accessPolicy';
+import { AccessPolicy, evaluateAccess, unmatchablePattern } from './policy/accessPolicy';
 import type { PolicyDecision } from './policy/accessPolicy';
 import { loadEntitlements, entitlementHeaders } from './entitlements/service';
 import type { Entitlements } from './entitlements/types';
@@ -272,6 +272,12 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
   const providerConfigs = parsed.providers ?? {};
   const sessionTtlMs = resolveSessionTtlMs(parsed.session);
   const featureDelivery = FeatureDeliverySchema.parse(parsed.featureDelivery ?? {});
+  const csrf = CsrfConfigSchema.parse(parsed.csrf ?? {});
+  const ambiguousPaths = parsed.accessPolicy?.ambiguous_paths ?? {};
+  for (const pattern of csrf.exempt_paths) {
+    const problem = unmatchablePattern(pattern, ambiguousPaths);
+    if (problem) throw new Error(`csrf.exempt_paths pattern '${pattern}' can never match: it ${problem}`);
+  }
   const cronProviders = Object.entries(providerConfigs)
     .filter(([, options]) => isCronEnabled(options))
     .map(([name]) => name);
@@ -356,7 +362,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
     // Every other state-changing framework route must come from our own pages (CSRF). The webhook above
     // is server-to-server and authenticated by its signature instead.
     if (url.pathname.startsWith(usersPathNormalized)) {
-      const crossOrigin = rejectCrossOrigin(request, url, env);
+      const crossOrigin = rejectCrossOrigin(request, url, env, csrf.trusted_origins);
       if (crossOrigin) return crossOrigin;
     }
 
@@ -464,6 +470,8 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
       const rule = resolvedPolicy.rule;
       const requestOrigin = env.AUTH_ORIGIN && env.AUTH_ORIGIN !== '' ? env.AUTH_ORIGIN : url.origin;
       const returnUrl = url.pathname + url.search;
+      // `url` is pointed at the origin below; keep the URL the visitor actually requested.
+      const requestUrl = new URL(url);
 
       // Point the request at the origin URL when there is one. With only a service binding, the origin
       // receives the request at its public URL (the binding decides where it goes, not the host).
@@ -486,6 +494,19 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
       }
 
       const user = await getUserFromSession(request, env, cookieManager, sessionTtlMs);
+
+      // The origin is about to receive this request with the visitor's identity headers. A page on
+      // another origin must not be able to trigger that for a state change (CSRF). Without a session
+      // nothing is attached, so the request goes through as before.
+      if (
+        user &&
+        csrf.protect_origin &&
+        isCrossOrigin(request, requestUrl, env, csrf.trusted_origins) &&
+        !isExemptPath(requestUrl.pathname, csrf.exempt_paths, ambiguousPaths)
+      ) {
+        return crossOriginRefused();
+      }
+
       const authenticated = !!user;
       const userIsAdmin = user ? isAdmin(user, env) : false;
       let entitlements: Entitlements | null = null;
