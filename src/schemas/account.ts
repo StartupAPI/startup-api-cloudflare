@@ -1,4 +1,24 @@
 import { z } from 'zod';
+import { USER_NAME_MAX_LENGTH } from './user';
+
+/** What follows the owner's name in the name of the personal account created for a new user. */
+const PERSONAL_ACCOUNT_SUFFIX = "'s Account";
+
+/**
+ * Longest account name, in characters. Derived from the user name limit so the personal account of a
+ * user with the longest allowed name ("<name>'s Account") always fits. The single source for every
+ * place that limits it: the API schemas below, the stored value in AccountDO and the `maxlength` of
+ * the account forms.
+ */
+export const ACCOUNT_NAME_MAX_LENGTH = USER_NAME_MAX_LENGTH + PERSONAL_ACCOUNT_SUFFIX.length;
+
+/**
+ * Name of the personal account created for a new user. A name within the user limit is kept whole;
+ * a longer one (login providers can send any length) is cut so the result still fits.
+ */
+export function personalAccountName(owner: string): string {
+  return owner.slice(0, USER_NAME_MAX_LENGTH) + PERSONAL_ACCOUNT_SUFFIX;
+}
 
 export const AccountInfoSchema = z.object({
   id: z.string().optional(),
@@ -9,6 +29,17 @@ export const AccountInfoSchema = z.object({
 });
 
 export type AccountInfo = z.infer<typeof AccountInfoSchema>;
+
+/**
+ * What an account admin may change about their own account. The plan, billing and `personal` flag are
+ * deliberately absent: plans change only through the payment engine or the system-admin API, so a
+ * user can't grant themselves a paid plan. Unknown keys are rejected rather than silently dropped.
+ */
+export const AccountSelfUpdateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(ACCOUNT_NAME_MAX_LENGTH),
+  })
+  .strict();
 
 export const MemberSchema = z.object({
   user_id: z.string(),
@@ -22,7 +53,7 @@ export type Member = z.infer<typeof MemberSchema>;
 
 export const SystemAccountSchema = z.object({
   id: z.string().optional(),
-  name: z.string().max(100),
+  name: z.string().max(ACCOUNT_NAME_MAX_LENGTH),
   status: z.string().optional(),
   plan: z.string().optional(),
   member_count: z.number().optional(),

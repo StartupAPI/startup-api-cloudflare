@@ -433,7 +433,7 @@
         >
           <div class="form-group">
             <label for="edit-user-name">Name</label>
-            <input type="text" id="edit-user-name" />
+            <input type="text" id="edit-user-name" maxlength="{{ssr:profile_name_max_length}}" />
           </div>
           <div class="form-group">
             <label for="edit-user-email">Email</label>
@@ -500,7 +500,7 @@
         >
           <div class="form-group">
             <label for="edit-account-name">Name</label>
-            <input type="text" id="edit-account-name" />
+            <input type="text" id="edit-account-name" maxlength="{{ssr:account_name_max_length}}" />
           </div>
           <div class="form-group">
             <label for="edit-account-status">Status</label>
@@ -572,7 +572,7 @@
       <h3>Create New Account</h3>
       <div class="form-group">
         <label for="create-account-name">Account Name</label>
-        <input type="text" id="create-account-name" placeholder="e.g. Acme Corp" />
+        <input type="text" id="create-account-name" placeholder="e.g. Acme Corp" maxlength="{{ssr:account_name_max_length}}" />
       </div>
       <div class="form-group">
         <label for="create-account-owner">Initial Owner (Optional)</label>

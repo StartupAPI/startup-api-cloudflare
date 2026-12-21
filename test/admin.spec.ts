@@ -1,4 +1,6 @@
 import { env, SELF } from 'cloudflare:test';
+import { ACCOUNT_NAME_MAX_LENGTH } from '../src/schemas/account';
+import { USER_NAME_MAX_LENGTH } from '../src/schemas/user';
 import { describe, it, expect, beforeAll } from 'vitest';
 import { CookieManager } from '../src/CookieManager';
 import { Plan } from '../src/billing/Plan';
@@ -706,6 +708,30 @@ describe('Admin Administration', () => {
         expect(html).toContain('<title>Admin Dashboard</title>');
         expect(html).not.toContain('{{ssr:plans_json}}');
       }
+    });
+
+    it('puts the shared name limits on the admin forms', async () => {
+      const res = await SELF.fetch('http://example.com/users/admin/', { headers: { Cookie: await adminCookie() } });
+      const html = await res.text();
+      expect(html).toContain(`id="edit-user-name" maxlength="${USER_NAME_MAX_LENGTH}"`);
+      expect(html).toContain(`id="edit-account-name" maxlength="${ACCOUNT_NAME_MAX_LENGTH}"`);
+      expect(html).toContain(`maxlength="${ACCOUNT_NAME_MAX_LENGTH}"`);
+      expect(html).not.toContain('_max_length}}');
+    });
+
+    it('refuses names over the limits through the admin API', async () => {
+      const cookie = await adminCookie();
+      const { userIdStr, accountId } = await userInAccount(cookie);
+      const longAccount = JSON.stringify({ name: 'a'.repeat(ACCOUNT_NAME_MAX_LENGTH + 1) });
+
+      expect((await api('/accounts', cookie, { method: 'POST', body: longAccount })).status).not.toBe(200);
+      expect((await api(`/accounts/${accountId}`, cookie, { method: 'PUT', body: longAccount })).status).not.toBe(200);
+      const longUser = JSON.stringify({ name: 'u'.repeat(USER_NAME_MAX_LENGTH + 1) });
+      expect((await api(`/users/${userIdStr}`, cookie, { method: 'PUT', body: longUser })).status).not.toBe(200);
+
+      const atLimit = JSON.stringify({ name: 'u'.repeat(USER_NAME_MAX_LENGTH) });
+      expect((await api(`/users/${userIdStr}`, cookie, { method: 'PUT', body: atLimit })).status).toBe(200);
+      expect(((await (await api(`/accounts/${accountId}`, cookie)).json()) as any).name).toBe('Page Account');
     });
 
     it('keeps the user and account pages admin-only', async () => {

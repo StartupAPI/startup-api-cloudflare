@@ -12,8 +12,8 @@ import {
 import type { ProviderConfigs } from '../auth/providers';
 import { DEFAULT_SESSION_TTL_MS } from '../schemas/config';
 import { Plan } from '../billing/Plan';
-import { UserProfileSchema } from '../schemas/user';
-import { SystemAccountSchema, MemberSchema } from '../schemas/account';
+import { AdminUserUpdateSchema, USER_NAME_MAX_LENGTH } from '../schemas/user';
+import { ACCOUNT_NAME_MAX_LENGTH, SystemAccountSchema, MemberSchema } from '../schemas/account';
 import { ImpersonateSchema } from '../schemas/admin';
 import { Feature } from '../features/Feature';
 import { resolveAccountFeatures, resolveUserFeatures } from '../features/resolve';
@@ -141,6 +141,8 @@ export async function handleAdmin(
       const replacements: Record<string, string> = {
         plans_json: JSON.stringify(Plan.getAll()).replace(/"/g, '&quot;'),
         providers: getActiveProviders(env, providerConfigs).join(','),
+        profile_name_max_length: String(USER_NAME_MAX_LENGTH),
+        account_name_max_length: String(ACCOUNT_NAME_MAX_LENGTH),
       };
       return replacements[key] !== undefined ? replacements[key] : match;
     });
@@ -197,7 +199,7 @@ export async function handleAdmin(
           if (request.method === 'DELETE') return Response.json(await systemStub.deleteUser(userId));
           if (request.method === 'PATCH' || request.method === 'PUT') {
             const data = await request.json();
-            const validatedData = UserProfileSchema.partial().parse(data);
+            const validatedData = AdminUserUpdateSchema.parse(data);
             return Response.json(await systemStub.updateUser(userId, validatedData));
           }
         }

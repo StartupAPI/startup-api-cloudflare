@@ -1,4 +1,6 @@
 import { StartupAPIEnv } from '../StartupAPIEnv';
+import { ACCOUNT_NAME_MAX_LENGTH } from '../schemas/account';
+import { USER_NAME_MAX_LENGTH } from '../schemas/user';
 import { CookieManager } from '../CookieManager';
 import { getUserFromSession, checkAndClearStaleSession, isAdmin, getActiveProviders } from './utils';
 import type { ProviderConfigs } from '../auth/providers';
@@ -95,6 +97,8 @@ export async function handleSSR(
       profile_json: JSON.stringify(data).replace(/"/g, '&quot;'),
       credentials_json: JSON.stringify(credentials).replace(/"/g, '&quot;'),
       profile_name: data.profile.name || 'Anonymous',
+      profile_name_max_length: String(USER_NAME_MAX_LENGTH),
+      account_name_max_length: String(ACCOUNT_NAME_MAX_LENGTH),
       profile_id: doId,
       profile_email: data.profile.email || '',
       profile_picture: data.profile.picture || '',
