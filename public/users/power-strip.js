@@ -1792,11 +1792,12 @@ ${THEME_CSS}${FULL_CSS}${DIALOG_CSS}${ACCOUNT_DIALOG_CSS}      </style>
       const res = await fetch(`${this.basePath}/api/stop-impersonation`, {
         method: 'POST',
       });
-      if (res.ok) {
-        window.location.reload();
-      } else {
+      if (!res.ok) {
         console.error('Failed to stop impersonation');
       }
+      // Reload either way: when the server refuses (the admin session is gone or the impersonation
+      // expired) it has already cleared the cookies, so the page must catch up with the new state.
+      window.location.reload();
     } catch (e) {
       console.error('Error stopping impersonation', e);
     }
