@@ -1,20 +1,29 @@
 name: Publish
 
-# Publishes @startup-api/cloudflare to npm when a GitHub Release is published.
-# Create a release whose tag matches the package version (e.g. v0.0.1) — the
-# workflow verifies the two agree before publishing. Can also be run manually.
+# Publishes @startup-api/cloudflare to npm and creates the matching GitHub Release.
+#
+# Runs when a change to package.json reaches main. If the version in package.json is not on npm yet,
+# it runs the tests, publishes that version, and then creates the tag and GitHub Release (vX.Y.Z) at
+# the same commit. If the version is already published, it does nothing. So a release is: bump the
+# version in a pull request and merge it.
+#
+# It can also be started by hand (Actions → Publish → Run workflow) to publish the version currently
+# on main, and it still runs when a GitHub Release is published by hand, as before.
 #
 # Authentication uses npm Trusted Publishing (OIDC) — no NPM_TOKEN secret needed.
 # This requires a one-time setup on npmjs.com: the package's Settings → Trusted
 # Publisher → GitHub Actions, pointing at this repo and this workflow file
-# (publish.yml). Provenance is generated automatically.
+# (publish.yml), so keep this file name. Provenance is generated automatically.
 on:
+  push:
+    branches: [main]
+    paths: [package.json]
   release:
     types: [published]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # create the tag and the GitHub Release
   id-token: write # required for npm Trusted Publishing (OIDC) + provenance
 
 jobs:
@@ -30,24 +39,57 @@ jobs:
           cache: 'npm'
           registry-url: 'https://registry.npmjs.org'
 
-      # Trusted Publishing (OIDC) requires npm >= 11.5.1, and npm@latest (12+) needs Node 22+.
-      - name: Update npm
-        run: npm install -g npm@latest
-
-      - run: npm ci
-
-      - name: Test
-        run: npm test
+      - name: Read the package version and check npm
+        id: version
+        run: |
+          NAME="$(node -p "require('./package.json').name")"
+          VERSION="$(node -p "require('./package.json').version")"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          if [ -n "$(npm view "$NAME@$VERSION" version 2>/dev/null)" ]; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$NAME@$VERSION is already on npm; nothing to publish."
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Verify tag matches package version
         if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.ref_name }}
+          PKG_TAG: ${{ steps.version.outputs.tag }}
         run: |
-          PKG_VERSION="v$(node -p "require('./package.json').version")"
-          TAG="${GITHUB_REF_NAME}"
-          if [ "$PKG_VERSION" != "$TAG" ]; then
-            echo "::error::Release tag ($TAG) does not match package version ($PKG_VERSION)."
+          if [ "$PKG_TAG" != "$TAG" ]; then
+            echo "::error::Release tag ($TAG) does not match package version ($PKG_TAG)."
             exit 1
           fi
 
+      # Trusted Publishing (OIDC) requires npm >= 11.5.1, and npm@latest (12+) needs Node 22+.
+      - name: Update npm
+        if: steps.version.outputs.published == 'false'
+        run: npm install -g npm@latest
+
+      - if: steps.version.outputs.published == 'false'
+        run: npm ci
+
+      - name: Test
+        if: steps.version.outputs.published == 'false'
+        run: npm test
+
       - name: Publish to npm
+        if: steps.version.outputs.published == 'false'
         run: npm publish --access public
+
+      # After publishing, so a tag never exists for a version that failed to publish. A release made
+      # with the workflow's own token does not start this workflow again.
+      - name: Create the tag and GitHub Release
+        if: github.event_name != 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists."
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+          fi
