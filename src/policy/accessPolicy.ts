@@ -1,8 +1,87 @@
 import { AccessPolicySchema } from '../schemas/policy';
-import type { AccessPolicyConfig, AccessPolicyResolved, AccessRule, Gate, Requirement, UnauthorizedAction } from '../schemas/policy';
+import type {
+  AccessPolicyConfig,
+  AccessPolicyResolved,
+  AccessRule,
+  AmbiguousPathOptions,
+  Gate,
+  Requirement,
+  UnauthorizedAction,
+} from '../schemas/policy';
 import type { Entitlements } from '../entitlements/types';
 import { providerEntitlementCheckers, providerSupportsEntitlements } from './entitlementCheckers';
 import { Feature } from '../features/Feature';
+
+/** Why a request path was refused before any rule was matched. */
+export type PathRejection =
+  | 'malformed_escape'
+  | 'invalid_encoding'
+  | 'encoded_percent'
+  | 'semicolon'
+  | 'encoded_slash'
+  | 'double_slash'
+  | 'backslash'
+  | 'encoded_period'
+  | 'control_character'
+  | 'dot_segment';
+
+export type PathReading = { ok: true; path: string } | { ok: false; reason: PathRejection };
+
+/** A `%` that does not start a two-digit hex escape. */
+const MALFORMED_ESCAPE = /%(?![0-9a-f]{2})/i;
+/** C0 controls, DEL and the Unicode line/paragraph separators. */
+function hasControlCharacter(path: string): boolean {
+  for (let i = 0; i < path.length; i++) {
+    const code = path.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f || code === 0x2028 || code === 0x2029) return true;
+  }
+  return false;
+}
+
+/**
+ * Read a request path the one way every origin reads it, or refuse it.
+ *
+ * Servers disagree about encoded slashes, `;` path parameters, backslashes, doubled slashes and
+ * double-encoding, so a path that uses them can mean one resource to this worker and another to the
+ * origin behind it. Guessing a "most general" reading is what lets rules be bypassed; the established
+ * practice is to refuse such paths instead. The rules here follow Spring Security's StrictHttpFirewall
+ * (the same idea as Jakarta Servlet 6 URI canonicalization, Jetty's UriCompliance, Envoy's
+ * `path_with_escaped_slashes_action` and Apache httpd's `AllowEncodedSlashes`):
+ *
+ * 1. On the path as received, refuse `%25`, `;` / `%3B`, `%2F`, `//`, `\` / `%5C`, `%2E`, and any `%`
+ *    that is not a valid escape. Refusing `%25` is what rules out double-encoding: nothing that
+ *    survives can decode twice.
+ * 2. Decode once. Refuse invalid UTF-8, control characters, and `.` / `..` segments.
+ *
+ * `pathname` is expected to come from `new URL(request.url)`, which has already resolved plain and
+ * `%2e` dot segments and turned `\` into `/`; the same URL is what gets forwarded to the origin.
+ *
+ * Each `allow` flag stops one kind of refusal for origins that really use that form. An allowed form is
+ * then matched as it decodes (`%2F` as `/`, `//` as `/`), and it is on the site to make sure its origin
+ * reads it the same way.
+ */
+export function readPath(pathname: string, allow: AmbiguousPathOptions = {}): PathReading {
+  const refuse = (reason: PathRejection): PathReading => ({ ok: false, reason });
+
+  if (MALFORMED_ESCAPE.test(pathname)) return refuse('malformed_escape');
+  if (!allow.allow_encoded_percent && /%25/.test(pathname)) return refuse('encoded_percent');
+  if (!allow.allow_semicolon && /;|%3b/i.test(pathname)) return refuse('semicolon');
+  if (!allow.allow_encoded_slash && /%2f/i.test(pathname)) return refuse('encoded_slash');
+  if (!allow.allow_double_slash && pathname.includes('//')) return refuse('double_slash');
+  if (!allow.allow_backslash && /\\|%5c/i.test(pathname)) return refuse('backslash');
+  if (!allow.allow_encoded_period && /%2e/i.test(pathname)) return refuse('encoded_period');
+
+  let path: string;
+  try {
+    path = decodeURIComponent(pathname);
+  } catch {
+    return refuse('invalid_encoding');
+  }
+  if (hasControlCharacter(path)) return refuse('control_character');
+  if (path.split('/').some((segment) => segment === '.' || segment === '..')) return refuse('dot_segment');
+
+  return { ok: true, path: path.replace(/\/{2,}/g, '/') };
+}
 
 /**
  * Match a single path pattern against a request path.
@@ -10,49 +89,6 @@ import { Feature } from '../features/Feature';
  * - `/foo/*`   → `/foo` and anything under `/foo/`
  * - `/foo`     → exact match
  */
-/**
- * The form of a request path that access-policy rules are matched against. Origins disagree about how
- * to read a path (percent-decoding, `;` parameters, repeated slashes, `%2F`, letter case), so the
- * path is reduced to the most general reading any of them might take before matching: if *some*
- * origin could treat the request as `/premium/report`, the `/premium/*` rule applies to it.
- *
- * - percent-escapes are decoded (`/%70remium` → `/premium`), including `%2F`/`%5C` as slashes;
- * - `;`-parameters are dropped from each segment (`/premium;x/report` → `/premium/report`);
- * - dot segments are resolved and repeated slashes collapsed (`//premium` → `/premium`);
- * - letters are lower-cased (patterns are lower-cased too, so matching is case-insensitive).
- *
- * The request is still forwarded to the origin unchanged; this only decides which rule applies.
- */
-/** Decode a run of percent-escapes as UTF-8, or byte by byte when it isn't valid UTF-8. */
-function decodeEscapes(run: string): string {
-  try {
-    return decodeURIComponent(run);
-  } catch {
-    return run.replace(/%([0-9a-f]{2})/gi, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-  }
-}
-
-export function policyPath(pathname: string): string {
-  let path = pathname;
-  // Decode repeatedly so double-encoding (`%2570`) can't hide a character either.
-  for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(path); i++) {
-    path = path.replace(/(?:%[0-9a-f]{2})+/gi, decodeEscapes);
-  }
-  path = path.replace(/\\/g, '/');
-  path = path
-    .split('/')
-    .map((segment) => segment.split(';')[0])
-    .join('/');
-  path = path.replace(/\/{2,}/g, '/');
-  // Resolve `.` / `..` segments with the URL parser (re-encoding is undone by decodeURI below).
-  try {
-    path = decodeURI(new URL(path.startsWith('/') ? path : `/${path}`, 'http://policy.invalid').pathname);
-  } catch {
-    // Malformed input: keep what we have; the remaining steps still apply.
-  }
-  return path.replace(/\/{2,}/g, '/').toLowerCase();
-}
-
 export function matchPattern(pattern: string, path: string): boolean {
   if (pattern === '/') return path === '/';
   if (pattern.endsWith('/*')) {
@@ -142,14 +178,31 @@ export class AccessPolicy {
     AccessPolicy.config = null;
   }
 
-  /** Resolve the rule that applies to a path: first matching rule, else the default. */
+  /**
+   * Resolve the rule that applies to a request path: first matching rule, else the default. Matching
+   * is case-insensitive and runs on the path as read by `readPath`; a path that can't be read one way
+   * is refused (`ok: false`) and must not be forwarded. With no rules every path gets the default, so
+   * there is nothing a different reading could change and no path is refused.
+   */
+  static resolve(pathname: string): { ok: true; rule: AccessRule } | { ok: false; reason: PathRejection } {
+    const cfg = AccessPolicy.config;
+    if (!cfg) throw new Error('AccessPolicy not initialized');
+
+    if (cfg.rules.length === 0) return { ok: true, rule: AccessPolicy.evaluate(pathname) };
+
+    const reading = readPath(pathname, cfg.ambiguous_paths);
+    if (!reading.ok) return reading;
+    return { ok: true, rule: AccessPolicy.evaluate(reading.path) };
+  }
+
+  /** The rule for an already-read path (see `resolve`): first matching rule, else the default. */
   static evaluate(path: string): AccessRule {
     const cfg = AccessPolicy.config;
     if (!cfg) throw new Error('AccessPolicy not initialized');
 
-    const normalized = policyPath(path);
+    const lowered = path.toLowerCase();
     for (const rule of cfg.rules) {
-      if (matchPattern(policyPath(rule.pattern), normalized)) return rule;
+      if (matchPattern(rule.pattern.toLowerCase(), lowered)) return rule;
     }
 
     return {

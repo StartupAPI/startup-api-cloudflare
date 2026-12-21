@@ -331,7 +331,30 @@ Configure an ordered list of rules (first match wins) mapping a path pattern to 
 - **`entitlement`** — a provider condition: Patreon `active_patron`, a specific `benefit` (perk) ID, or a `tier` ID.
 - **`feature`** — a [feature flag](#feature-flags) enabled for the visitor (`{ mode: 'feature', feature: 'new_dashboard' }`). Anonymous visitors pass only for features rolled out to everyone.
 
-Patterns are exact (`/special`), prefix (`/app/*`), or `/` (homepage only). Matching is case-insensitive and runs on a normalized form of the request path (percent-escapes decoded, `%2F` and `\` read as `/`, `;` parameters dropped, dot segments resolved, repeated slashes collapsed), so spellings like `/%70remium/x` or `//premium/x` can't slip past a `/premium/*` rule. The request still reaches your origin unchanged. Each rule's `on_unauthorized` is `login` (redirect to sign in), `forbidden` (403), `upgrade` (redirect to `upgrade_url`, e.g. a Patreon join page), or `gate` (serve an explainer page **in place**, with no redirect — see below). When no policy is configured at all, every path is treated as `public` (backward compatible).
+Patterns are exact (`/special`), prefix (`/app/*`), or `/` (homepage only). Matching is case-insensitive, and ordinary percent-escapes are decoded once first, so `/%70remium/x` and `/PREMIUM/x` are covered by a `/premium/*` rule. Each rule's `on_unauthorized` is `login` (redirect to sign in), `forbidden` (403), `upgrade` (redirect to `upgrade_url`, e.g. a Patreon join page), or `gate` (serve an explainer page **in place**, with no redirect — see below). When no policy is configured at all, every path is treated as `public` (backward compatible).
+
+#### Ambiguous paths are refused
+
+Servers disagree about how to read some path forms, so a request could mean one page to the policy and another to your origin. When the policy has rules, such requests get a `400` and never reach the origin:
+
+| Refused                                                              | Example           | Flag to allow it        |
+| -------------------------------------------------------------------- | ----------------- | ----------------------- |
+| Encoded percent (double-encoding)                                    | `/a%252Fb`        | `allow_encoded_percent` |
+| Semicolon path parameters                                            | `/a;x=1/b`, `%3B` | `allow_semicolon`       |
+| Encoded slash                                                        | `/a%2Fb`          | `allow_encoded_slash`   |
+| Doubled slash                                                        | `/a//b`           | `allow_double_slash`    |
+| Backslash                                                            | `/a%5Cb`          | `allow_backslash`       |
+| Encoded period                                                       | `/a%2Eb`          | `allow_encoded_period`  |
+| Broken or non-UTF-8 escapes, control characters, `.` / `..` segments | `/a%zz`, `/a%00`  | Always refused          |
+
+This follows the rule set of Spring Security's `StrictHttpFirewall`; Jakarta Servlet 6, Jetty, Envoy and Apache httpd refuse the same forms. If your origin really uses one of them in its URLs, allow it in the policy and make sure the origin reads it the way the policy does (`%2F` and `//` are matched as `/`):
+
+```ts
+const accessPolicy = {
+  rules: [{ pattern: '/app/*', requirement: { mode: 'authenticated' } }],
+  ambiguous_paths: { allow_semicolon: true },
+};
+```
 
 #### Serving a gate page in place (`on_unauthorized: 'gate'`)
 
