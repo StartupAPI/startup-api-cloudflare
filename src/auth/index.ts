@@ -2,7 +2,7 @@ import type { StartupAPIEnv } from '../StartupAPIEnv';
 
 import { CookieManager } from '../CookieManager';
 import { DEFAULT_SESSION_TTL_MS } from '../schemas/config';
-import { sessionSetCookie } from '../handlers/utils';
+import { CLEAR_BACKUP_SESSION_COOKIE, getUserFromSession, sessionSetCookie } from '../handlers/utils';
 import { refreshEntitlements } from '../entitlements/service';
 import { renderAuthError } from './errorPage';
 import { computeRedirectBase, createProviders } from './providers';
@@ -108,49 +108,23 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
   const resolveData = await credentialStub.get(profile.id);
 
   let userIdStr: string | null = null;
-  let staleSessionId: string | null = null;
 
   if (resolveData) {
-    userIdStr = resolveData.user_id;
+    // Verify the credential's user still exists (has a profile); otherwise start a new user.
+    const existingStub = env.USER.get(env.USER.idFromString(resolveData.user_id));
+    const profileData = await existingStub.getProfile();
+    if (Object.keys(profileData).length > 0) userIdStr = resolveData.user_id;
   } else {
-    // 2. Not found, check if user is already logged in (to link account)
-    const cookieHeader = request.headers.get('Cookie');
-    if (cookieHeader) {
-      const cookies = cookieHeader.split(';').reduce(
-        (acc, cookie) => {
-          const [key, value] = cookie.split('=').map((c) => c.trim());
-          if (key && value) acc[key] = value;
-          return acc;
-        },
-        {} as Record<string, string>,
-      );
-      const sessionCookieEncrypted = cookies['session_id'];
-      if (sessionCookieEncrypted) {
-        const sessionCookie = await cookieManager.decrypt(sessionCookieEncrypted);
-        if (sessionCookie && sessionCookie.includes(':')) {
-          const parts = sessionCookie.split(':');
-          staleSessionId = parts[0];
-          userIdStr = parts[1];
-        }
-      }
+    // 2. A credential we haven't seen: link it to the user who is logged in on this browser, if any.
+    // The session must be valid (not merely a cookie that decrypts), so a stolen cookie from a session
+    // that was logged out or expired can't be used to attach an attacker's login to the account.
+    const current = await getUserFromSession(request, env, cookieManager);
+    if (current?.impersonator) {
+      const err = new Error('Stop impersonating before linking another login method.') as Error & { status?: number };
+      err.status = 400;
+      throw err;
     }
-  }
-
-  if (userIdStr) {
-    // Verify user still exists (has a profile)
-    const userStub = env.USER.get(env.USER.idFromString(userIdStr));
-    const profileData = await userStub.getProfile();
-    if (Object.keys(profileData).length === 0) {
-      // User was deleted!
-      if (staleSessionId) {
-        try {
-          await userStub.deleteSession(staleSessionId);
-        } catch (_e) {
-          // ignore
-        }
-      }
-      userIdStr = null;
-    }
+    if (current) userIdStr = current.id;
   }
 
   const isNewUser = !userIdStr;
@@ -259,6 +233,8 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
   const encryptedSession = await cookieManager.encrypt(`${session.sessionId}:${userIdStr}`);
   const headers = new Headers();
   headers.set('Set-Cookie', sessionSetCookie(encryptedSession, Math.floor(sessionTtlMs / 1000)));
+  // A fresh login ends any impersonation that was in progress on this browser.
+  headers.append('Set-Cookie', CLEAR_BACKUP_SESSION_COOKIE);
   for (const cookie of result.setCookies ?? []) {
     headers.append('Set-Cookie', cookie);
   }
