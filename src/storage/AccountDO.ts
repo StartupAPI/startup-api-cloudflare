@@ -3,7 +3,7 @@ import { initPlans } from '../billing/plansConfig';
 import { Plan } from '../billing/Plan';
 import { MockPaymentEngine } from '../billing/PaymentEngine';
 import { StartupAPIEnv } from '../StartupAPIEnv';
-import { AccountInfoSchema, MemberSchema } from '../schemas/account';
+import { ACCOUNT_NAME_MAX_LENGTH, AccountInfoSchema, MemberSchema } from '../schemas/account';
 import { BillingStateSchema } from '../schemas/billing';
 import type { AccountInfo, Member } from '../schemas/account';
 import type { BillingState } from '../schemas/billing';
@@ -104,7 +104,7 @@ export class AccountDO extends DurableObject {
 
       if ('name' in validatedData) {
         updates.push('name = ?');
-        values.push(typeof validatedData.name === 'string' ? validatedData.name.substring(0, 50) : validatedData.name);
+        values.push(typeof validatedData.name === 'string' ? validatedData.name.substring(0, ACCOUNT_NAME_MAX_LENGTH) : validatedData.name);
       }
       if ('plan' in validatedData) {
         updates.push('plan = ?');

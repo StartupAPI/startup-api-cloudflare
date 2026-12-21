@@ -2,6 +2,7 @@ import type { StartupAPIEnv } from '../StartupAPIEnv';
 
 import { CookieManager } from '../CookieManager';
 import { DEFAULT_SESSION_TTL_MS } from '../schemas/config';
+import { personalAccountName } from '../schemas/account';
 import { CLEAR_BACKUP_SESSION_COOKIE, getUserFromSession, sessionSetCookie } from '../handlers/utils';
 import { refreshEntitlements } from '../entitlements/service';
 import { renderAuthError } from './errorPage';
@@ -207,14 +208,14 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
 
     // Initialize account info
     await accountStub.updateInfo({
-      name: `${profile.name || userIdStr}'s Account`,
+      name: personalAccountName(profile.name || userIdStr),
       personal: true,
     });
 
     // Register Account in SystemDO
     await systemStub.registerAccount({
       id: accountIdStr,
-      name: `${profile.name || profile.id}'s Account`,
+      name: personalAccountName(profile.name || profile.id),
       status: 'active',
       plan: 'free',
     });

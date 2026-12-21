@@ -1,6 +1,8 @@
 import { env, SELF } from 'cloudflare:test';
 import { describe, it, expect } from 'vitest';
 import { CookieManager } from '../src/CookieManager';
+import { ACCOUNT_NAME_MAX_LENGTH, personalAccountName } from '../src/schemas/account';
+import { USER_NAME_MAX_LENGTH } from '../src/schemas/user';
 
 const cookieManager = new CookieManager('dev-secret');
 
@@ -106,5 +108,57 @@ describe('users cannot self-assert profile fields managed by the login provider'
   it('rejects an empty name', async () => {
     const { cookie } = await userWithSession();
     expect((await post('/users/api/me/profile', cookie, { name: '   ' })).status).toBe(400);
+  });
+});
+
+describe('name length limits come from one place', () => {
+  it('refuses an account name longer than storage keeps, instead of cutting it silently', async () => {
+    const { id, cookie } = await userWithSession();
+    const accountId = await ownAccount(id);
+
+    const tooLong = await post(`/users/api/me/accounts/${accountId}`, cookie, { name: 'a'.repeat(ACCOUNT_NAME_MAX_LENGTH + 1) });
+    expect(tooLong.status).toBe(400);
+    expect((await env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId)).getInfo()).name).toBe('Mine');
+  });
+
+  it('stores the longest allowed account name whole, in the account and in the admin index', async () => {
+    const { id, cookie } = await userWithSession();
+    const accountId = await ownAccount(id);
+    const longest = 'b'.repeat(ACCOUNT_NAME_MAX_LENGTH);
+
+    const res = await post(`/users/api/me/accounts/${accountId}`, cookie, { name: longest });
+    expect(res.status).toBe(200);
+    expect((await env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId)).getInfo()).name).toBe(longest);
+    const indexed = await env.SYSTEM.get(env.SYSTEM.idFromName('global')).getAccount(accountId);
+    expect(indexed?.name).toBe(longest);
+  });
+
+  it('refuses an account name over the limit in the admin index too', async () => {
+    const systemStub = env.SYSTEM.get(env.SYSTEM.idFromName('global'));
+    await expect(systemStub.registerAccount({ name: 'c'.repeat(ACCOUNT_NAME_MAX_LENGTH + 1) })).rejects.toThrow();
+  });
+
+  it('cuts the generated personal account name to fit', () => {
+    expect(personalAccountName('Ann')).toBe("Ann's Account");
+    // The longest name a user may set still gets its account name whole.
+    const longestUser = 'n'.repeat(USER_NAME_MAX_LENGTH);
+    expect(personalAccountName(longestUser)).toBe(`${longestUser}'s Account`);
+    expect(personalAccountName(longestUser).length).toBeLessThanOrEqual(ACCOUNT_NAME_MAX_LENGTH);
+    const long = personalAccountName('d'.repeat(200));
+    expect(long).toHaveLength(ACCOUNT_NAME_MAX_LENGTH);
+    expect(long.endsWith("'s Account")).toBe(true);
+  });
+
+  it('refuses a profile name over the limit and accepts one at the limit', async () => {
+    const { cookie } = await userWithSession();
+    expect((await post('/users/api/me/profile', cookie, { name: 'e'.repeat(USER_NAME_MAX_LENGTH + 1) })).status).toBe(400);
+    expect((await post('/users/api/me/profile', cookie, { name: 'e'.repeat(USER_NAME_MAX_LENGTH) })).status).toBe(200);
+  });
+
+  it('puts the limits on the forms', async () => {
+    const { id, cookie } = await userWithSession();
+    await ownAccount(id);
+    const profile = await (await SELF.fetch('http://example.com/users/profile.html', { headers: { Cookie: cookie } })).text();
+    expect(profile).toContain(`maxlength="${USER_NAME_MAX_LENGTH}"`);
   });
 });

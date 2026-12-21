@@ -2,6 +2,7 @@ import { env, SELF, createExecutionContext } from 'cloudflare:test';
 import { describe, it, expect } from 'vitest';
 import { CookieManager } from '../src/CookieManager';
 import { createStartupAPI } from '../src/createStartupAPI';
+import { personalAccountName } from '../src/schemas/account';
 
 describe('Integration Tests', () => {
   const cookieManager = new CookieManager(env.SESSION_SECRET);
@@ -481,10 +482,11 @@ describe('Integration Tests', () => {
 
     const longName = 'Very Long Name That Exceeds Previous Fifty Character Limit To Test Robustness';
 
-    // This indirectly tests handleAuth's behavior when creating a personal account
+    // This indirectly tests handleAuth's behavior when creating a personal account: the generated name
+    // is cut to the account name limit, so a long provider name can't fail the login.
     await expect(
       systemStub.registerAccount({
-        name: `${longName}'s Account`,
+        name: personalAccountName(longName),
         status: 'active',
         plan: 'free',
       }),

@@ -103,7 +103,15 @@
           <form id="profile-form">
             <div class="form-group">
               <label for="name">Name</label>
-              <input type="text" id="name" name="name" placeholder="Your Name" value="{{ssr:profile_name}}" required />
+              <input
+                type="text"
+                id="name"
+                name="name"
+                placeholder="Your Name"
+                maxlength="{{ssr:profile_name_max_length}}"
+                value="{{ssr:profile_name}}"
+                required
+              />
             </div>
             <div class="form-group">
               <label for="email">Email {{ssr:profile_provider_label}}</label>
