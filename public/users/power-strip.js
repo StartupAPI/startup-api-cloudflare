@@ -792,12 +792,39 @@ const CACHE_PREFIX = 'startupapi:power-strip:v1:';
 /** A primary-button click with no modifier keys: one we may handle in place of following the link. */
 const isPlainClick = (e) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 
-// Both variants build their markup from strings, so everything that comes
-// from a user (names, emails, account names, pictures) is escaped.
+// Both variants build their markup with the safeHtml`` tag below, which escapes everything
+// interpolated into it (names, emails, account names, pictures), so a forgotten escape cannot happen.
 // HTML-escape a value for element text and quoted attribute values. Not for URLs, inline JavaScript
 // or CSS. Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+// The auto-escaping template tag: safeHtml`<b title="${x}">${y}</b>` escapes x and y, unless a value is
+// itself the result of safeHtml`` or rawHtml() (then it is inserted as is). Arrays are rendered item by
+// item; null, undefined and false render as nothing. rawHtml() is only for constant markup.
+// Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
+class SafeMarkup {
+  constructor(markup) {
+    this.markup = String(markup);
+  }
+  toString() {
+    return this.markup;
+  }
+}
+
+function rawHtml(markup) {
+  return new SafeMarkup(markup);
+}
+
+function safeHtml(strings, ...values) {
+  const render = (value) => {
+    if (value instanceof SafeMarkup) return value.markup;
+    if (Array.isArray(value)) return value.map(render).join('');
+    if (value === null || value === undefined || value === false) return '';
+    return escapeHtml(value);
+  };
+  return new SafeMarkup(strings.reduce((out, part, i) => out + render(values[i - 1]) + part));
 }
 
 class PowerStrip extends HTMLElement {

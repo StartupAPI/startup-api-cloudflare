@@ -183,6 +183,39 @@
     <div id="toast"></div>
 
     <script>
+      // HTML-escape a value for element text and quoted attribute values. Not for URLs, inline JavaScript
+      // or CSS. Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
+      function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
+      }
+
+      // The auto-escaping template tag: safeHtml`<b title="${x}">${y}</b>` escapes x and y, unless a value is
+      // itself the result of safeHtml`` or rawHtml() (then it is inserted as is). Arrays are rendered item by
+      // item; null, undefined and false render as nothing. rawHtml() is only for constant markup.
+      // Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
+      class SafeMarkup {
+        constructor(markup) {
+          this.markup = String(markup);
+        }
+        toString() {
+          return this.markup;
+        }
+      }
+
+      function rawHtml(markup) {
+        return new SafeMarkup(markup);
+      }
+
+      function safeHtml(strings, ...values) {
+        const render = (value) => {
+          if (value instanceof SafeMarkup) return value.markup;
+          if (Array.isArray(value)) return value.map(render).join('');
+          if (value === null || value === undefined || value === false) return '';
+          return escapeHtml(value);
+        };
+        return new SafeMarkup(strings.reduce((out, part, i) => out + render(values[i - 1]) + part));
+      }
+
       const API_BASE = '/users/api';
       let currentAccountId = null;
       let currentUserRole = 0;
@@ -736,12 +769,6 @@
         } catch (e) {
           showToast(e.message);
         }
-      }
-
-      // HTML-escape a value for element text and quoted attribute values. Not for URLs, inline JavaScript
-      // or CSS. Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
-      function escapeHtml(value) {
-        return String(value ?? '').replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
       }
 
       function showToast(msg) {
