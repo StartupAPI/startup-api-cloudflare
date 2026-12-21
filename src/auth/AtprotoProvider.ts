@@ -1,6 +1,5 @@
-import { escape as escapeHtml } from 'he';
-
 import { ATMOSPHERE_MARK_PATH } from './atmosphereMark';
+import { safeHtml } from '../safeHtml';
 import type { StartupAPIEnv } from '../StartupAPIEnv';
 import type { ProviderOptions } from '../schemas/config';
 
@@ -133,10 +132,10 @@ export class AtprotoProvider extends OAuthProvider {
 
   getIcon(): string {
     // Atmosphere (atproto) "union" logo mark, white on the brand-blue badge.
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+    return String(safeHtml`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
       <circle cx="16" cy="16" r="16" fill="#4a8ad4"/>
       <g transform="translate(3.2 3.2) scale(0.8)"><path fill-rule="evenodd" clip-rule="evenodd" d="${ATMOSPHERE_MARK_PATH}" fill="white"/></g>
-    </svg>`;
+    </svg>`);
   }
 
   /** The OAuth client metadata document (public client, DPoP-bound tokens). */
@@ -380,27 +379,26 @@ export class AtprotoProvider extends OAuthProvider {
    */
   private renderHandleForm(ctx: AuthContext, returnUrl: string | null, options: { error?: string; handle?: string } = {}): Response {
     const action = `${ctx.authPath}/atproto`;
-    const returnField = returnUrl ? `<input type="hidden" name="return_url" value="${escapeHtml(returnUrl)}" />` : '';
-    const errorBanner = options.error ? `<div class="error" id="handle-error" role="alert">${escapeHtml(options.error)}</div>` : '';
+    const returnField = returnUrl ? safeHtml`<input type="hidden" name="return_url" value="${returnUrl}" />` : '';
+    const errorBanner = options.error ? safeHtml`<div class="error" id="handle-error" role="alert">${options.error}</div>` : '';
     // The hint always describes the field; a failed attempt's error does too, and marks it invalid.
     const describedBy = options.error ? 'handle-hint handle-error' : 'handle-hint';
-    const invalidAttr = options.error ? ' aria-invalid="true"' : '';
-    const handleValue = options.handle ? ` value="${escapeHtml(options.handle)}"` : '';
+    const invalidAttr = options.error ? safeHtml` aria-invalid="true"` : '';
+    const handleValue = options.handle ? safeHtml` value="${options.handle}"` : '';
     const status = options.error ? 400 : 200;
-    const stylesheet = `${escapeHtml(ctx.usersPath)}style.css`;
     // The login script is progressive enhancement: it keeps Continue disabled until the field holds a
     // valid identifier, shows progress once submitted, and (with typeahead on) suggests accounts.
     // Without it the form works unchanged.
     const typeahead = this.typeaheadHosts.length > 0;
-    const typeaheadAttr = typeahead ? ` data-typeahead="${escapeHtml(`${action}/typeahead`)}"` : '';
-    const loginScript = `<script src="${escapeHtml(ctx.usersPath)}atproto-login.js" defer></script>`;
-    const html = `<!doctype html>
+    const typeaheadAttr = typeahead ? safeHtml` data-typeahead="${action}/typeahead"` : '';
+    const loginScript = safeHtml`<script src="${ctx.usersPath}atproto-login.js" defer></script>`;
+    const page = safeHtml`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Login with your Atmosphere account</title>
-<link rel="stylesheet" href="${stylesheet}" />
+<link rel="stylesheet" href="${ctx.usersPath}style.css" />
 <style>
   /* Anchored near the top, not centered: suggestions grow the card downward, so Continue never moves. */
   body { margin: 0; padding: max(1rem, 15vh) 1rem 1rem; box-sizing: border-box; min-height: 100vh; display: flex; align-items: flex-start; justify-content: center; background: var(--bg); color: var(--text); }
@@ -435,13 +433,13 @@ export class AtprotoProvider extends OAuthProvider {
 </style>
 </head>
 <body>
-  <form class="auth-card" method="GET" action="${escapeHtml(action)}">
+  <form class="auth-card" method="GET" action="${action}">
     <h1>Login with your Atmosphere account</h1>
     ${errorBanner}
     <label for="handle">Your handle or DID</label>
     <p class="hint" id="handle-hint">For example alice.bsky.social. Your account's own server handles the login.</p>
     <div class="handle-field">
-      <input type="text" id="handle" name="handle" placeholder="alice.bsky.social"${handleValue}${typeaheadAttr} pattern="${escapeHtml(HANDLE_OR_DID_PATTERN)}" aria-describedby="${describedBy}"${invalidAttr} autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" autofocus required />
+      <input type="text" id="handle" name="handle" placeholder="alice.bsky.social"${handleValue}${typeaheadAttr} pattern="${HANDLE_OR_DID_PATTERN}" aria-describedby="${describedBy}"${invalidAttr} autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" autofocus required />
     </div>
     ${returnField}
     <button type="submit">Continue</button>
@@ -449,7 +447,7 @@ export class AtprotoProvider extends OAuthProvider {
   ${loginScript}
 </body>
 </html>`;
-    return new Response(html, {
+    return new Response(String(page), {
       status,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',

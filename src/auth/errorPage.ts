@@ -14,7 +14,7 @@
  * page follows the user's OS / chosen theme via `prefers-color-scheme` exactly like profile.html.
  * The CSP allows `style-src 'self'` for that same-origin stylesheet; scripts remain fully blocked.
  */
-import { escape as escapeHtml } from 'he';
+import { safeHtml } from '../safeHtml';
 
 /** Hard cap on rendered detail length — external bodies can be arbitrarily large. */
 const MAX_DETAIL_LENGTH = 300;
@@ -34,15 +34,14 @@ const CONTENT_SECURITY_POLICY =
 export function renderAuthError(message: string, status = 500, usersPath = '/users/'): Response {
   const text = typeof message === 'string' ? message : String(message ?? '');
   const bounded = text.length > MAX_DETAIL_LENGTH ? `${text.slice(0, MAX_DETAIL_LENGTH - 1)}…` : text;
-  const detail = escapeHtml(bounded).trim();
-  const stylesheet = `${escapeHtml(usersPath)}style.css`;
-  const html = `<!doctype html>
+  const detail = bounded.trim();
+  const page = safeHtml`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Sign-in failed</title>
-<link rel="stylesheet" href="${stylesheet}" />
+<link rel="stylesheet" href="${usersPath}style.css" />
 <style>
   body { margin: 0; padding: 1rem; box-sizing: border-box; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--text); }
   .auth-card { background: var(--surface); border: 1px solid var(--border); padding: 2rem; border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,0.08); width: 360px; max-width: 100%; box-sizing: border-box; }
@@ -55,11 +54,11 @@ export function renderAuthError(message: string, status = 500, usersPath = '/use
   <div class="auth-card">
     <h1>Sign-in failed</h1>
     <p>We couldn't complete your sign-in. Please return to the sign-in page and try again.</p>
-    ${detail ? `<div class="detail">${detail}</div>` : ''}
+    ${detail ? safeHtml`<div class="detail">${detail}</div>` : ''}
   </div>
 </body>
 </html>`;
-  return new Response(html, {
+  return new Response(String(page), {
     status,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',

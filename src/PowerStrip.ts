@@ -1,3 +1,5 @@
+import { safeHtml } from './safeHtml';
+
 /** Set by the proxy on a `data-startupapi-feature` element whose feature is off for the visitor. */
 export const FEATURE_OFF_ATTRIBUTE = 'data-startupapi-feature-off';
 
@@ -54,7 +56,7 @@ export async function injectPowerStrip(
     const providersAttr = providers.join(',');
     const { authenticated, features } = options;
     const authState = authenticated === undefined ? null : authenticated ? 'signed-in' : 'signed-out';
-    const authStateAttr = authState ? ` auth-state="${authState}"` : '';
+    const authStateAttr = authState ? safeHtml` auth-state="${authState}"` : '';
 
     // Track whether the page author placed their own <power-strip> element.
     // If they did, we respect their placement/styling and only load the script.
@@ -98,16 +100,16 @@ export async function injectPowerStrip(
         element(element) {
           // The script is always needed to define the <power-strip> custom element.
           // It is loaded from the USERS_PATH, which is intercepted by this worker.
-          element.prepend(`<script type="module" src="${usersPath}power-strip.js" async></script>`, { html: true });
+          element.prepend(String(safeHtml`<script type="module" src="${usersPath}power-strip.js" async></script>`), { html: true });
 
           // Defer the component decision until the end of <body>, by which point
           // the streaming parser has seen any author-supplied <power-strip>.
           element.onEndTag((end) => {
             if (!hasUserPowerStrip) {
               end.before(
-                `<power-strip providers="${providersAttr}"${authStateAttr} style="position: absolute; top: 0; right: 0; z-index: 9999; border-radius: 0 0 0 0.3rem;">` +
-                  '<svg viewBox="0 0 24 24" style="width: 1rem; height: 1rem;"><path d="M7 2v11h3v9l7-12h-4l4-8z"/></svg>' +
-                  '</power-strip>',
+                String(
+                  safeHtml`<power-strip providers="${providersAttr}"${authStateAttr} style="position: absolute; top: 0; right: 0; z-index: 9999; border-radius: 0 0 0 0.3rem;"><svg viewBox="0 0 24 24" style="width: 1rem; height: 1rem;"><path d="M7 2v11h3v9l7-12h-4l4-8z"/></svg></power-strip>`,
+                ),
                 { html: true },
               );
             }
