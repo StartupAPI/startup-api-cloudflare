@@ -342,7 +342,8 @@
         }
       };
 
-      /** HTML-escape a value for text and attribute contexts. */
+      // HTML-escape a value for element text and quoted attribute values. Not for URLs, inline JavaScript
+      // or CSS. Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
       function escapeHtml(value) {
         return String(value ?? '').replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
       }

@@ -789,10 +789,13 @@ const PROVIDER_NAMES = { google: 'Google', twitch: 'Twitch', patreon: 'Patreon',
 // control shows: no email, accounts or roles.
 const CACHE_PREFIX = 'startupapi:power-strip:v1:';
 
-// The compact variant builds its markup from strings, so everything that comes
-// from a user (names, emails, account names) is escaped.
-const escapeHtml = (value) =>
-  String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// Both variants build their markup from strings, so everything that comes
+// from a user (names, emails, account names, pictures) is escaped.
+// HTML-escape a value for element text and quoted attribute values. Not for URLs, inline JavaScript
+// or CSS. Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
+}
 
 class PowerStrip extends HTMLElement {
   constructor() {
@@ -1688,7 +1691,7 @@ class PowerStrip extends HTMLElement {
 
           accountContainer = `
             <div class="account-container">
-                <span class="account-label">${accountName}</span>
+                <span class="account-label">${escapeHtml(accountName)}</span>
                 ${switchButton}
                 ${accountSettingsLink}
             </div>
@@ -1697,8 +1700,8 @@ class PowerStrip extends HTMLElement {
           const accountList = this.accounts
             .map(
               (acc) => `
-                <button class="account-item ${acc.is_current ? 'active' : ''}" data-id="${acc.account_id}">
-                    <span class="account-name">${acc.name}</span>
+                <button class="account-item ${acc.is_current ? 'active' : ''}" data-id="${escapeHtml(acc.account_id)}">
+                    <span class="account-name">${escapeHtml(acc.name)}</span>
                     ${acc.is_current ? '<span class="current-badge">Current</span>' : ''}
                 </button>
             `,
@@ -1729,7 +1732,7 @@ class PowerStrip extends HTMLElement {
           : '';
 
         const avatarContent = this.user.profile.picture
-          ? `<img src="${this.user.profile.picture}" alt="${this.user.profile.name}" title="${this.user.profile.name}" class="avatar" width="16" height="16" />`
+          ? `<img src="${escapeHtml(this.user.profile.picture)}" alt="${escapeHtml(this.user.profile.name)}" title="${escapeHtml(this.user.profile.name)}" class="avatar" width="16" height="16" />`
           : `<div class="avatar placeholder">
               <svg viewBox="0 0 24 24" style="width: 12px; height: 12px;">
                 <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/>
@@ -1743,12 +1746,12 @@ class PowerStrip extends HTMLElement {
               ${accountContainer}
               <div class="avatar-container">
                   ${avatarContent}
-                  <div class="provider-badge ${this.user.credential.provider}">
+                  <div class="provider-badge ${escapeHtml(this.user.credential.provider)}">
                       ${providerIcon}
                   </div>
               </div>
               <div class="user-info">
-                  <a href="${this.basePath}/profile.html" class="user-name" title="Edit Profile">${this.user.profile.name}</a>
+                  <a href="${this.basePath}/profile.html" class="user-name" title="Edit Profile">${escapeHtml(this.user.profile.name)}</a>
               </div>
               <a href="${logoutLink}" class="trigger logout-btn" title="Logout">Logout</a>
             </div>

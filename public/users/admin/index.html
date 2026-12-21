@@ -606,8 +606,10 @@
       const userUrl = (id) => `${ADMIN_BASE}users/${encodeURIComponent(id)}`;
       const accountUrl = (id) => `${ADMIN_BASE}accounts/${encodeURIComponent(id)}`;
 
+      // HTML-escape a value for element text and quoted attribute values. Not for URLs, inline JavaScript
+      // or CSS. Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
       function escapeHtml(value) {
-        return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+        return String(value ?? '').replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
       }
 
       function getPlans() {
@@ -911,7 +913,7 @@
               <td>${roleBadge(m.role)} ${m.is_current ? '<span class="label label-current">current</span>' : ''}</td>
               <td>${planBadge(m.account?.plan)}</td>
               <td style="text-align: right">
-                <button class="secondary-btn" onclick="removeMembership('${escapeHtml(viewId)}', '${escapeHtml(m.account_id)}')">Remove</button>
+                <button class="secondary-btn" data-user-id="${escapeHtml(viewId)}" data-account-id="${escapeHtml(m.account_id)}" onclick="removeMembership(this.dataset.userId, this.dataset.accountId)">Remove</button>
               </td>
             </tr>`,
               )
@@ -1000,8 +1002,8 @@
               <td>${roleBadge(m.role)}</td>
               <td>${m.joined_at ? escapeHtml(new Date(m.joined_at).toLocaleDateString()) : '-'}</td>
               <td style="text-align: right">
-                <button class="secondary-btn" onclick="setMemberRole('${escapeHtml(m.user_id)}', ${nextRole})">${nextRole === 1 ? 'Make admin' : 'Make user'}</button>
-                <button class="secondary-btn" onclick="removeMembership('${escapeHtml(m.user_id)}', '${escapeHtml(viewId)}')">Remove</button>
+                <button class="secondary-btn" data-user-id="${escapeHtml(m.user_id)}" data-role="${nextRole}" onclick="setMemberRole(this.dataset.userId, Number(this.dataset.role))">${nextRole === 1 ? 'Make admin' : 'Make user'}</button>
+                <button class="secondary-btn" data-user-id="${escapeHtml(m.user_id)}" data-account-id="${escapeHtml(viewId)}" onclick="removeMembership(this.dataset.userId, this.dataset.accountId)">Remove</button>
               </td>
             </tr>`;
               })
