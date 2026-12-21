@@ -192,7 +192,9 @@ function denyResponse(
     const source = ctx.authenticated ? (decision.gate.unentitled ?? decision.gate.anonymous) : decision.gate.anonymous;
     return serveGatePage(source, decision.gate.status ?? 200, ctx.request, ctx.env, ctx.url, ctx.originBase);
   }
-  if (decision.action === 'forbidden') {
+  // A logged-in visitor who fails a requirement gains nothing from logging in again: sending them to
+  // a login page would bounce them straight back here, in a loop. Refuse instead.
+  if (decision.action === 'forbidden' || (decision.action === 'login' && ctx.authenticated)) {
     return new Response('Forbidden', { status: 403 });
   }
   if (decision.action === 'upgrade' && decision.upgrade_url) {

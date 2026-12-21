@@ -364,7 +364,7 @@ Configure an ordered list of rules (first match wins) mapping a path pattern to 
 - **`entitlement`** — a provider condition: Patreon `active_patron`, a specific `benefit` (perk) ID, or a `tier` ID.
 - **`feature`** — a [feature flag](#feature-flags) enabled for the visitor (`{ mode: 'feature', feature: 'new_dashboard' }`). Anonymous visitors pass only for features rolled out to everyone.
 
-Patterns are exact (`/special`), prefix (`/app/*`), or `/` (homepage only). Matching is case-insensitive, and ordinary percent-escapes are decoded once first, so `/%70remium/x` and `/PREMIUM/x` are covered by a `/premium/*` rule. Each rule's `on_unauthorized` is `login` (redirect to sign in), `forbidden` (403), `upgrade` (redirect to `upgrade_url`, e.g. a Patreon join page), or `gate` (serve an explainer page **in place**, with no redirect — see below). When no policy is configured at all, every path is treated as `public` (backward compatible).
+Patterns are exact (`/special`), prefix (`/app/*`), or `/` (homepage only). Matching is case-insensitive, and ordinary percent-escapes are decoded once first, so `/%70remium/x` and `/PREMIUM/x` are covered by a `/premium/*` rule. Each rule's `on_unauthorized` is `login` (redirect to sign in; a visitor who is already signed in but lacks the requirement gets a 403, since signing in again cannot help), `forbidden` (403), `upgrade` (redirect to `upgrade_url`, e.g. a Patreon join page), or `gate` (serve an explainer page **in place**, with no redirect — see below). When no policy is configured at all, every path is treated as `public` (backward compatible).
 
 #### Ambiguous paths are refused
 

@@ -341,6 +341,28 @@ describe('Features over HTTP', () => {
     expect(originRequest?.headers.get('X-StartupAPI-Features')).toBe('-disabled,-shutdown,pro_reports');
   });
 
+  it('refuses a logged-in visitor without the feature when the rule would send them to log in', async () => {
+    // on_unauthorized defaults to 'login'. Redirecting a visitor who is already logged in to the login
+    // page would send them straight back to the same refused page, in a loop.
+    const api = createStartupAPI({
+      ...config,
+      accessPolicy: {
+        default: { mode: 'public' as const },
+        rules: [{ pattern: '/beta/*', requirement: { mode: 'feature' as const, feature: 'beta' } }],
+      },
+    });
+    const userId = await newUserInAccount(await newAccount('free'));
+    const { res, originRequest } = await proxy(api, '/beta/page', { Cookie: await sessionCookie(userId) });
+    expect(res.status).toBe(403);
+    expect(res.headers.get('Location')).toBeNull();
+    expect(originRequest).toBeUndefined();
+
+    // A logged-out visitor is still sent to log in.
+    const anonymous = await proxy(api, '/beta/page');
+    expect(anonymous.res.status).toBe(302);
+    expect(anonymous.res.headers.get('Location')).toContain('return_url=');
+  });
+
   it('forwards only kill switches for anonymous visitors', async () => {
     const api = createStartupAPI(config);
     const { originRequest } = await proxy(api, '/page', { 'X-StartupAPI-Features': 'beta' });
