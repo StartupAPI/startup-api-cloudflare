@@ -366,8 +366,13 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
         originBase = new URL(resolved);
       }
 
-      // Evaluate the access policy BEFORE any identity work, so bypass paths are a raw proxy.
-      const rule = AccessPolicy.evaluate(url.pathname);
+      // Evaluate the access policy BEFORE any identity work, so bypass paths are a raw proxy. A path
+      // the origin might read differently from us is refused outright, never forwarded.
+      const resolvedPolicy = AccessPolicy.resolve(url.pathname);
+      if (!resolvedPolicy.ok) {
+        return new Response(`Bad Request: ambiguous URL path (${resolvedPolicy.reason})`, { status: 400 });
+      }
+      const rule = resolvedPolicy.rule;
       const requestOrigin = env.AUTH_ORIGIN && env.AUTH_ORIGIN !== '' ? env.AUTH_ORIGIN : url.origin;
       const returnUrl = url.pathname + url.search;
 

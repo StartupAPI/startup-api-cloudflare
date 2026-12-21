@@ -70,6 +70,25 @@ export const RuleSchema = z.object({
   gate: GateSchema.optional(),
 });
 
+/**
+ * Path forms that are refused with a 400 because servers read them differently (see `readPath`). Set
+ * a flag only when the origin really uses that form in its URLs.
+ */
+export const AmbiguousPathOptionsSchema = z.object({
+  /** Let `;` and `%3B` through (path parameters such as `;jsessionid=`). */
+  allow_semicolon: z.boolean().optional(),
+  /** Let `%2F` through; it is matched as `/`. */
+  allow_encoded_slash: z.boolean().optional(),
+  /** Let `//` through; it is matched as `/`. */
+  allow_double_slash: z.boolean().optional(),
+  /** Let `\` and `%5C` through. */
+  allow_backslash: z.boolean().optional(),
+  /** Let `%25` through. This re-opens double-encoding for origins that decode twice. */
+  allow_encoded_percent: z.boolean().optional(),
+  /** Let `%2E` through. */
+  allow_encoded_period: z.boolean().optional(),
+});
+
 export const AccessPolicySchema = z.object({
   rules: z.array(RuleSchema).default([]),
   /** Requirement applied to paths that match no rule. Defaults to 'authenticated' when omitted. */
@@ -78,11 +97,14 @@ export const AccessPolicySchema = z.object({
   default_upgrade_url: z.string().optional(),
   /** Page(s) served in place for the 'gate' action on paths that match no rule. */
   default_gate: GateSchema.optional(),
+  /** Which ambiguous path forms to let through instead of refusing them. All refused by default. */
+  ambiguous_paths: AmbiguousPathOptionsSchema.default({}),
 });
 
 export type EntitlementCondition = z.infer<typeof EntitlementConditionSchema>;
 export type Requirement = z.infer<typeof RequirementSchema>;
 export type UnauthorizedAction = z.infer<typeof UnauthorizedActionSchema>;
 export type AccessRule = z.infer<typeof RuleSchema>;
+export type AmbiguousPathOptions = z.infer<typeof AmbiguousPathOptionsSchema>;
 export type AccessPolicyConfig = z.input<typeof AccessPolicySchema>;
 export type AccessPolicyResolved = z.output<typeof AccessPolicySchema>;
