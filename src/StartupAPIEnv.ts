@@ -21,4 +21,7 @@ export type StartupAPIEnv = {
   // atproto has no credentials; this per-deployment flag enables it without touching the factory
   // config (truthy = "true"/"1"/"yes"/"on"). A factory `atproto: { enabled: false }` still overrides it.
   ATPROTO_ENABLED?: string;
+  // Optional Cloudflare Images binding. When present, avatars are resized and re-encoded with it before
+  // they are stored; when absent they are stored as uploaded (checked, small, displayable types only).
+  IMAGES?: ImagesBinding;
 } & Env;

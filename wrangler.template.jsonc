@@ -26,10 +26,12 @@
   "observability": {
     "enabled": true,
   },
-  // Cloudflare Images: avatars are resized and converted to AVIF before they are stored in R2.
-  "images": {
-    "binding": "IMAGES",
-  },
+  // Optional: resize avatars with Cloudflare Images. Uncomment to crop avatars to 256px and convert
+  // them to AVIF before they are stored (billed per image by Cloudflare). Without this binding avatars
+  // are stored as uploaded: JPEG, PNG, GIF, WebP or AVIF under 1 MB, not resized.
+  // "images": {
+  //   "binding": "IMAGES",
+  // },
   "r2_buckets": [
     {
       "binding": "IMAGE_STORAGE",
