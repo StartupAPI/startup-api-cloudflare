@@ -20,6 +20,7 @@ import {
 import { handleMyAccounts, handleSwitchAccount, handleAccountDetails, handleAccountImage, handleAccountMembers } from './handlers/account';
 import { handleLogout } from './handlers/auth';
 import { handleSSR } from './handlers/ssr';
+import { rejectCrossOrigin } from './handlers/csrf';
 
 import type { StartupAPIEnv } from './StartupAPIEnv';
 import { StartupAPIConfigSchema, DEFAULT_SESSION_TTL_MS, durationToMs } from './schemas/config';
@@ -258,6 +259,13 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
     // Patreon webhook (only mounted when configured)
     if (patreonWebhookEnabled && url.pathname === usersPath + 'webhooks/patreon') {
       return handlePatreonWebhook(request, env, ctx, providerConfigs);
+    }
+
+    // Every other state-changing framework route must come from our own pages (CSRF). The webhook above
+    // is server-to-server and authenticated by its signature instead.
+    if (url.pathname.startsWith(usersPathNormalized)) {
+      const crossOrigin = rejectCrossOrigin(request, url, env);
+      if (crossOrigin) return crossOrigin;
     }
 
     // Handle OAuth Routes
