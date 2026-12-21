@@ -267,6 +267,16 @@ If you upgrade an existing deployment and do not add the binding, avatars keep w
 3. **Proxying:** All other requests are proxied to the origin: the `ORIGIN` service binding when one is configured, otherwise the URL from the `origin` option or `ORIGIN_URL`
 4. **Injection:** For `text/html` responses, the worker injects a `<script>` tag and a `<power-strip>` custom element before serving the content to the user
 
+### The `/users/` page
+
+`USERS_PATH` itself (`/users/`) is the framework's front door, so people can log in even before your site shows the power strip:
+
+- **Logged out:** a **Log in** page with a button for each configured login method. Add `?return_url=/some/page` (same-origin only) to come back there afterwards; otherwise users return to your home page.
+- **Logged in:** it sends people on to `return_url`, or to the admin dashboard (admins) or their profile (everyone else).
+- **Nothing configured yet:** it says which settings are missing.
+
+When a page requires login and several login methods are configured, the access policy sends visitors to `/users/?return_url=…` (with a single method, straight to that provider). A plain link to `/users/` works as a "Log in" link anywhere on your site.
+
 ### Logging out
 
 Logging out is a `POST` to `/users/logout` (with an optional same-origin `return_url`), and it's refused from other sites like every state-changing `/users/` request. The power strip's Log out controls send that POST themselves. They stay ordinary links to `/users/logout`, so opening one in a new tab, or a page without JavaScript, gets a small "Log out?" page whose button sends the POST. To add your own logout control, link to `/users/logout?return_url=…` (users confirm on that page), or submit a form with `method="POST"` to the same URL to log out in one click.
@@ -354,7 +364,7 @@ Configure an ordered list of rules (first match wins) mapping a path pattern to 
 - **`entitlement`** — a provider condition: Patreon `active_patron`, a specific `benefit` (perk) ID, or a `tier` ID.
 - **`feature`** — a [feature flag](#feature-flags) enabled for the visitor (`{ mode: 'feature', feature: 'new_dashboard' }`). Anonymous visitors pass only for features rolled out to everyone.
 
-Patterns are exact (`/special`), prefix (`/app/*`), or `/` (homepage only). Matching is case-insensitive, and ordinary percent-escapes are decoded once first, so `/%70remium/x` and `/PREMIUM/x` are covered by a `/premium/*` rule. Each rule's `on_unauthorized` is `login` (redirect to sign in), `forbidden` (403), `upgrade` (redirect to `upgrade_url`, e.g. a Patreon join page), or `gate` (serve an explainer page **in place**, with no redirect — see below). When no policy is configured at all, every path is treated as `public` (backward compatible).
+Patterns are exact (`/special`), prefix (`/app/*`), or `/` (homepage only). Matching is case-insensitive, and ordinary percent-escapes are decoded once first, so `/%70remium/x` and `/PREMIUM/x` are covered by a `/premium/*` rule. Each rule's `on_unauthorized` is `login` (redirect to sign in; a visitor who is already signed in but lacks the requirement gets a 403, since signing in again cannot help), `forbidden` (403), `upgrade` (redirect to `upgrade_url`, e.g. a Patreon join page), or `gate` (serve an explainer page **in place**, with no redirect — see below). When no policy is configured at all, every path is treated as `public` (backward compatible).
 
 #### Ambiguous paths are refused
 

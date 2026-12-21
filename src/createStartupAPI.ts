@@ -30,6 +30,7 @@ import { handleMyAccounts, handleSwitchAccount, handleAccountDetails, handleAcco
 import { handleSSR } from './handlers/ssr';
 import { rejectCrossOrigin } from './handlers/csrf';
 import { handleLogoutRoute } from './handlers/logoutPage';
+import { handleUsersHome } from './handlers/home';
 
 import type { StartupAPIEnv } from './StartupAPIEnv';
 import { StartupAPIConfigSchema, DEFAULT_SESSION_TTL_MS, durationToMs } from './schemas/config';
@@ -191,7 +192,9 @@ function denyResponse(
     const source = ctx.authenticated ? (decision.gate.unentitled ?? decision.gate.anonymous) : decision.gate.anonymous;
     return serveGatePage(source, decision.gate.status ?? 200, ctx.request, ctx.env, ctx.url, ctx.originBase);
   }
-  if (decision.action === 'forbidden') {
+  // A logged-in visitor who fails a requirement gains nothing from logging in again: sending them to
+  // a login page would bounce them straight back here, in a loop. Refuse instead.
+  if (decision.action === 'forbidden' || (decision.action === 'login' && ctx.authenticated)) {
     return new Response('Forbidden', { status: 403 });
   }
   if (decision.action === 'upgrade' && decision.upgrade_url) {
@@ -199,8 +202,11 @@ function denyResponse(
   }
   // 'login' (default): send the user to authenticate, preserving where they were going.
   const ret = encodeURIComponent(ctx.returnUrl);
+  // One provider: straight to it. Several: the framework's own login page lists them all.
   const target =
-    ctx.activeProviders.length === 1 ? `${ctx.usersPath}auth/${ctx.activeProviders[0]}?return_url=${ret}` : `/?return_url=${ret}`;
+    ctx.activeProviders.length === 1
+      ? `${ctx.usersPath}auth/${ctx.activeProviders[0]}?return_url=${ret}`
+      : `${ctx.usersPath}?return_url=${ret}`;
   return new Response(null, { status: 302, headers: { Location: target } });
 }
 
@@ -302,8 +308,15 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
 
     // SSR Routes
     const usersPathNormalized = usersPath.endsWith('/') ? usersPath : usersPath + '/';
+    if (url.pathname === usersPathNormalized.slice(0, -1)) {
+      return Response.redirect(new URL(usersPathNormalized + url.search, url).toString(), 301);
+    }
     if (url.pathname.startsWith(usersPathNormalized)) {
       const subPath = url.pathname.slice(usersPathNormalized.length);
+      // The framework's own front door: a login page, or on to the right place when logged in.
+      if (subPath === '' || subPath === 'index.html') {
+        return handleUsersHome(request, env, url, usersPathNormalized, cookieManager, providerConfigs);
+      }
       const isProfile = subPath === 'profile.html' || subPath === 'profile';
       const isAccounts = subPath === 'accounts.html' || subPath === 'accounts';
 
