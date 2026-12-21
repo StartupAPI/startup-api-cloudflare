@@ -65,10 +65,11 @@
     "ORIGIN_URL": "",
   },
   // Worker Previews (`npx wrangler preview`): one isolated preview per branch. Previews do not inherit
-  // the top-level vars or bindings, so everything the worker reads from `env` is repeated here. Each
-  // preview gets its own Durable Object namespaces and storage; the R2 bucket is shared.
-  // SESSION_SECRET is not a var: set it once as a preview secret with
-  // `npx wrangler preview base-config secret put SESSION_SECRET`.
+  // the top-level bindings, so the ones the worker reads from `env` are repeated here. Each preview
+  // gets its own Durable Object namespaces and storage; the R2 bucket is shared.
+  // Deployment-specific values are kept out of this file. Set them once on the preview base config:
+  //   npx wrangler preview base-config secret put SESSION_SECRET
+  //   npx wrangler preview base-config secret put ORIGIN_URL
   "previews": {
     "r2_buckets": [
       {
@@ -96,58 +97,8 @@
         },
       ],
     },
-    "vars": {
-      "ENVIRONMENT": "preview",
-      "ADMIN_IDS": "",
-      "ORIGIN_URL": "https://startup-api-demo-origin.sergeychernyshev.workers.dev/",
-      // atproto needs no client registration on an https host, so it is the login that works on
-      // every preview hostname.
-      "ATPROTO_ENABLED": "true",
-    },
   },
   "env": {
-    // preview environment used for preview site deployments in PRs and etc.
-    "preview": {
-      "assets": {
-        "directory": "./public",
-        "run_worker_first": true,
-        "binding": "ASSETS",
-      },
-      "r2_buckets": [
-        {
-          "binding": "IMAGE_STORAGE",
-          "bucket_name": "startup-api-images",
-        },
-      ],
-      "durable_objects": {
-        "bindings": [
-          {
-            "name": "USER",
-            "class_name": "UserDO",
-          },
-          {
-            "name": "ACCOUNT",
-            "class_name": "AccountDO",
-          },
-          {
-            "name": "SYSTEM",
-            "class_name": "SystemDO",
-          },
-          {
-            "name": "CREDENTIAL",
-            "class_name": "CredentialDO",
-          },
-        ],
-      },
-      "vars": {
-        "ENVIRONMENT": "preview",
-        "SESSION_SECRET": "",
-        "ADMIN_IDS": "",
-        "ORIGIN_URL": "https://startup-api-demo-origin.sergeychernyshev.workers.dev/",
-        "TWITCH_CLIENT_ID": "",
-        "TWITCH_CLIENT_SECRET": "",
-      },
-    },
     "optional": {
       "assets": {
         "directory": "./public",
