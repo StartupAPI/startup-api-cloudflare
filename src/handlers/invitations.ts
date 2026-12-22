@@ -6,14 +6,30 @@ import type { CookieManager } from '../CookieManager';
 import type { ProviderConfigs } from '../auth/providers';
 import { AccountDO } from '../storage/AccountDO';
 import { Plan } from '../billing/Plan';
+import { USER_NAME_MAX_LENGTH } from '../schemas/user';
 import { getActiveProviders, getUserFromSession, isAdmin } from './utils';
 
 /** How long an invitation link stays valid. */
 export const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** Longest email address that can be delivered to (RFC 5321). */
+export const INVITEE_EMAIL_MAX_LENGTH = 254;
+
 const CreateInvitationSchema = z
   .object({
     role: z.union([z.literal(AccountDO.ROLE_USER), z.literal(AccountDO.ROLE_ADMIN)]).default(AccountDO.ROLE_USER),
+    // Who the link is for, as the inviting admin knows them. Both are optional notes for the admin's
+    // own list: they are not checked against whoever accepts, and no mail is sent to the address.
+    name: z
+      .string()
+      .trim()
+      .max(USER_NAME_MAX_LENGTH, 'Name is too long')
+      .nullish()
+      .transform((value) => value || null),
+    email: z
+      .union([z.literal(''), z.string().trim().max(INVITEE_EMAIL_MAX_LENGTH).email('Email is not valid')])
+      .nullish()
+      .transform((value) => value || null),
   })
   .strict();
 
@@ -30,9 +46,9 @@ function inviteUrl(env: StartupAPIEnv, url: URL, usersPath: string, accountId: s
 
 /**
  * Account invitation API (account admins and system admins):
- *   GET    /api/me/accounts/:id/invitations        pending invitations (no secrets)
- *   POST   /api/me/accounts/:id/invitations        { role? } → { id, url, role, expires_at }
- *   DELETE /api/me/accounts/:id/invitations/:inviteId
+ *   GET    /api/me/accounts/:id/invitations        every invitation with its status (no secrets)
+ *   POST   /api/me/accounts/:id/invitations        { name?, email?, role? } → { id, url, name, email, role, expires_at }
+ *   DELETE /api/me/accounts/:id/invitations/:inviteId   revoke a pending one (it stays in the list as revoked)
  * Creating one requires a plan that allows more than one member.
  */
 export async function handleAccountInvitations(
@@ -60,25 +76,35 @@ export async function handleAccountInvitations(
   }
 
   if (rest.length === 0 && request.method === 'POST') {
-    let role: number;
+    let input: z.infer<typeof CreateInvitationSchema>;
     try {
       const text = await request.text();
-      ({ role } = CreateInvitationSchema.parse(text ? JSON.parse(text) : {}));
+      input = CreateInvitationSchema.parse(text ? JSON.parse(text) : {});
     } catch (e) {
-      return new Response(e instanceof Error ? e.message : String(e), { status: 400 });
+      const message = e instanceof z.ZodError ? e.issues.map((issue) => issue.message).join('; ') : 'Invalid request';
+      return new Response(message, { status: 400 });
     }
     if ((await maxMembersFor(env, accountId)) <= 1) {
       return new Response("This account's plan doesn't allow additional members", { status: 403 });
     }
-    const invite = await accountStub.createInvitation(role, user.id, INVITATION_TTL_MS);
+    const invite = await accountStub.createInvitation(input.role, user.id, INVITATION_TTL_MS, { name: input.name, email: input.email });
     return Response.json(
-      { id: invite.id, role: invite.role, expires_at: invite.expires_at, url: inviteUrl(env, url, usersPath, accountId, invite.token) },
+      {
+        id: invite.id,
+        name: input.name,
+        email: input.email,
+        role: invite.role,
+        expires_at: invite.expires_at,
+        url: inviteUrl(env, url, usersPath, accountId, invite.token),
+      },
       { headers: { 'Cache-Control': 'no-store' } },
     );
   }
 
   if (rest.length === 1 && request.method === 'DELETE') {
-    return Response.json(await accountStub.revokeInvitation(rest[0]));
+    // Only a pending invitation can be revoked, and nothing is ever deleted: the list is a log.
+    const result = await accountStub.revokeInvitation(rest[0], user.id);
+    return result.success ? Response.json(result) : new Response('This invitation is not pending', { status: 409 });
   }
 
   return new Response('Not Found', { status: 404 });
@@ -140,13 +166,49 @@ export async function handleInvitePage(
     return invitePage(usersPath, 'Invitation not valid', 'This invitation has expired, was revoked, or was already used.', null, 410);
   }
   const role = invite.role === AccountDO.ROLE_ADMIN ? 'an admin' : 'a member';
-  return invitePage(usersPath, `Join ${accountName}?`, `You've been invited to join ${accountName} as ${role}.`, url.pathname, 200);
+  return invitePage(usersPath, `Join ${accountName}?`, `You've been invited to join ${accountName} as ${role}.`, url.pathname, 200, {
+    name: String(user.profile?.name || 'Anonymous'),
+    email: user.profile?.email ? String(user.profile.email) : null,
+    provider: user.credential?.provider ? String(user.credential.provider) : null,
+  });
 }
 
-/** A small standalone page: the confirmation form when `action` is set, otherwise a message. */
-function invitePage(usersPath: string, title: string, message: string, action: string | null, status: number): Response {
+/** The user the invitation would be accepted as, shown on the confirmation page. */
+type InviteViewer = { name: string; email: string | null; provider: string | null };
+
+/**
+ * A small standalone page: the confirmation form when `action` is set, otherwise a message.
+ * The confirmation names the logged-in user (`viewer`), so a link meant for one user isn't accepted
+ * by another who happens to be logged in on this browser, and offers to log out and come back.
+ */
+function invitePage(
+  usersPath: string,
+  title: string,
+  message: string,
+  action: string | null,
+  status: number,
+  viewer?: InviteViewer,
+): Response {
+  const provider = viewer?.provider ? viewer.provider.charAt(0).toUpperCase() + viewer.provider.slice(1) : '';
+  const viewerDetails = viewer ? [viewer.email, provider].filter(Boolean).join(' · ') : '';
+  const viewerBox = viewer
+    ? `<div class="viewer">
+         <span class="viewer-label">You are logged in as</span>
+         <strong>${escapeHtml(viewer.name)}</strong>
+         ${viewerDetails ? `<span>${escapeHtml(viewerDetails)}</span>` : ''}
+       </div>`
+    : '';
+  // Logging out is a POST (CSRF-checked like the join); it comes back to this link, which then asks to log in.
+  const switchUser =
+    action && viewer
+      ? `<form method="POST" action="${escapeHtml(`${usersPath}logout?return_url=${encodeURIComponent(action)}`)}">
+           <button type="submit" class="secondary">Not you? Log in as someone else</button>
+         </form>`
+      : '';
   const form = action
-    ? `<form method="POST" action="${escapeHtml(action)}"><button type="submit">Join</button></form>
+    ? `${viewerBox}
+       <form method="POST" action="${escapeHtml(action)}"><button type="submit">${viewer ? `Join as ${escapeHtml(viewer.name)}` : 'Join'}</button></form>
+       ${switchUser}
        <p class="muted"><a href="/">Not now</a></p>`
     : `<p class="muted"><a href="/">Go to the home page</a></p>`;
   const html = `<!doctype html>
@@ -161,8 +223,17 @@ function invitePage(usersPath: string, title: string, message: string, action: s
   .card { background: var(--surface); border: 1px solid var(--border); padding: 2rem; border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,0.08); width: 360px; max-width: 100%; box-sizing: border-box; }
   .card h1 { font-size: 1.15rem; margin: 0 0 0.75rem; overflow-wrap: anywhere; }
   .card p { font-size: 0.9rem; color: var(--text-secondary); margin: 0 0 1rem; line-height: 1.45; overflow-wrap: anywhere; }
-  .card .muted { font-size: 0.85rem; margin: 0.75rem 0 0; }
-  .card button { width: 100%; padding: 0.65rem; border: 0; border-radius: 8px; background: #4a8ad4; color: #fff; font-size: 0.95rem; cursor: pointer; }
+  .card .muted { margin: 0.6rem 0 0; }
+  .card form + form { margin-top: 0.6rem; }
+  .card .viewer { display: flex; flex-direction: column; gap: 0.15rem; margin: 0 0 1rem; padding: 0.7rem 0.85rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-alt); font-size: 0.85rem; color: var(--text-secondary); overflow-wrap: anywhere; }
+  .card .viewer strong { font-size: 1rem; color: var(--text); }
+  .card .viewer-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; }
+  /* The secondary action: a quiet button the same size as Join, never the browser's link colours. */
+  .card a, .card a:visited { display: block; padding: 0.65rem; border: 1px solid var(--border); border-radius: 8px; box-sizing: border-box; color: var(--text-secondary); font-size: 0.95rem; line-height: 1.2; text-align: center; text-decoration: none; }
+  .card a:hover, .card a:focus-visible { background: var(--hover-bg); }
+  .card button.secondary { background: transparent; border-color: var(--border); color: var(--text-secondary); }
+  .card button.secondary:hover, .card button.secondary:focus-visible { background: var(--hover-bg); }
+  .card button { width: 100%; padding: 0.65rem; border: 1px solid transparent; border-radius: 8px; box-sizing: border-box; background: #4a8ad4; color: #fff; font: inherit; font-size: 0.95rem; line-height: 1.2; overflow-wrap: anywhere; cursor: pointer; }
 </style>
 </head>
 <body>

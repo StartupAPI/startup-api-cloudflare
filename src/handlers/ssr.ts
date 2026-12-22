@@ -293,13 +293,18 @@ function renderAccountMembersList(members: any[], currentUserId: string): string
         <div class="member-info">
           ${avatarContent}
           <div class="member-details">
-            <div class="member-name" title="${name}${isSelf ? ' (You)' : ''}">${name} ${isSelf ? '(You)' : ''}</div>
-            <div class="member-role">
+            <div class="member-name" title="${name}${isSelf ? ' (You)' : ''}"><span class="member-name-text">${name} ${isSelf ? '(You)' : ''}</span>${m.role === 1 ? '<span class="admin-badge">admin</span>' : ''}</div>
+            ${
+              // Your own role can't be changed, and for an admin the badge already says it: no control.
+              isSelf && m.role === 1
+                ? ''
+                : `<div class="member-role">
               <select data-user-id="${userId}" onchange="updateRole(this.dataset.userId, this.value)" ${isSelf ? 'disabled title="You cannot change your own role"' : ''} class="role-select">
                 <option value="0" ${m.role === 0 ? 'selected' : ''}>Member</option>
                 <option value="1" ${m.role === 1 ? 'selected' : ''}>Admin</option>
               </select>
-            </div>
+            </div>`
+            }
           </div>
         </div>
         <button class="remove-btn" data-user-id="${userId}" onclick="removeMember(this.dataset.userId)" ${isSelf ? 'disabled title="You cannot remove yourself"' : ''}>

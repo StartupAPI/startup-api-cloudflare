@@ -26,6 +26,23 @@ async function sha256Hex(value: string): Promise<string> {
  * A Durable Object representing an Account (Tenant).
  * This class handles account-specific data, settings, and memberships.
  */
+/** An invitation as the account's admins see it: who it was for and what became of it. Never the secret. */
+export type InvitationRecord = {
+  id: string;
+  role: number;
+  /** The invitee as the inviting admin wrote it down; null when they left it out. */
+  name: string | null;
+  email: string | null;
+  status: 'pending' | 'accepted' | 'revoked' | 'expired';
+  created_by: string;
+  created_at: number;
+  expires_at: number;
+  accepted_by: string | null;
+  accepted_at: number | null;
+  revoked_by: string | null;
+  revoked_at: number | null;
+};
+
 export class AccountDO extends DurableObject {
   static ROLE_USER = 0;
   static ROLE_ADMIN = 1;
@@ -72,9 +89,24 @@ export class AccountDO extends DurableObject {
         created_at INTEGER,
         expires_at INTEGER,
         used_by TEXT,
-        used_at INTEGER
+        used_at INTEGER,
+        invitee_name TEXT,
+        invitee_email TEXT,
+        revoked_at INTEGER,
+        revoked_by TEXT
       );
     `);
+
+    // Invitation tables created before these columns existed.
+    const invitationColumns = new Set(Array.from(this.sql.exec('PRAGMA table_info(invitations)')).map((c: any) => c.name));
+    for (const [column, type] of [
+      ['invitee_name', 'TEXT'],
+      ['invitee_email', 'TEXT'],
+      ['revoked_at', 'INTEGER'],
+      ['revoked_by', 'TEXT'],
+    ]) {
+      if (!invitationColumns.has(column)) this.sql.exec(`ALTER TABLE invitations ADD COLUMN ${column} ${type}`);
+    }
 
     // Ensure the single row exists
     this.sql.exec('INSERT OR IGNORE INTO account_info (id, plan) VALUES (1, "free")');
@@ -223,48 +255,83 @@ export class AccountDO extends DurableObject {
   // Invitations: a single-use secret link an account admin hands to someone. Only a hash of the secret
   // is stored, so the stored rows can't be turned back into working links.
 
-  /** Create an invitation; returns the secret token, which is shown once and never stored. */
+  /**
+   * Create an invitation; returns the secret token, which is shown once and never stored.
+   * `invitee` is the inviting admin's own note of who the link is for, so the list of invitations
+   * shows who has accepted and who hasn't. It is never used to decide who may accept.
+   */
   async createInvitation(
     role: number,
     createdBy: string,
     ttlMs: number,
+    invitee: { name?: string | null; email?: string | null } = {},
   ): Promise<{ id: string; token: string; role: number; expires_at: number }> {
     const token = randomToken(32);
     const id = randomToken(9);
     const now = Date.now();
     const expiresAt = now + ttlMs;
     this.sql.exec(
-      'INSERT INTO invitations (id, token_hash, role, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO invitations (id, token_hash, role, created_by, created_at, expires_at, invitee_name, invitee_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       id,
       await sha256Hex(token),
       role,
       createdBy,
       now,
       expiresAt,
+      invitee.name || null,
+      invitee.email || null,
     );
     return { id, token, role, expires_at: expiresAt };
   }
 
-  /** Pending (unused, unexpired) invitations, without their secrets. */
-  async listInvitations(): Promise<{ id: string; role: number; created_by: string; created_at: number; expires_at: number }[]> {
+  /**
+   * The log of invitations, newest first (the latest 200), without the secrets: pending, accepted,
+   * revoked and expired ones, so an admin can see who joined and who hasn't. Rows are never deleted.
+   */
+  async listInvitations(): Promise<InvitationRecord[]> {
+    const now = Date.now();
     return Array.from(
       this.sql.exec(
-        'SELECT id, role, created_by, created_at, expires_at FROM invitations WHERE used_at IS NULL AND expires_at > ? ORDER BY created_at',
-        Date.now(),
+        'SELECT id, role, created_by, created_at, expires_at, used_by, used_at, revoked_by, revoked_at, invitee_name, invitee_email FROM invitations ORDER BY created_at DESC LIMIT 200',
       ),
-    ) as any[];
+    ).map((row: any) => ({
+      id: row.id,
+      role: row.role,
+      name: row.invitee_name ?? null,
+      email: row.invitee_email ?? null,
+      status: row.used_at ? 'accepted' : row.revoked_at ? 'revoked' : row.expires_at > now ? 'pending' : 'expired',
+      created_by: row.created_by,
+      created_at: row.created_at,
+      expires_at: row.expires_at,
+      accepted_by: row.used_by ?? null,
+      accepted_at: row.used_at ?? null,
+      revoked_by: row.revoked_by ?? null,
+      revoked_at: row.revoked_at ?? null,
+    }));
   }
 
-  async revokeInvitation(id: string): Promise<{ success: boolean }> {
-    this.sql.exec('DELETE FROM invitations WHERE id = ? AND used_at IS NULL', id);
-    return { success: true };
+  /**
+   * Revoke a pending invitation: its link stops working. The row is kept and marked, since the list
+   * is a log of every invitation. Accepted, expired and already revoked ones are left as they are
+   * (`success` is false).
+   */
+  async revokeInvitation(id: string, revokedBy?: string): Promise<{ success: boolean }> {
+    const now = Date.now();
+    const result = this.sql.exec(
+      'UPDATE invitations SET revoked_at = ?, revoked_by = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
+      now,
+      revokedBy ?? null,
+      id,
+      now,
+    );
+    return { success: result.rowsWritten > 0 };
   }
 
   /** The pending invitation for a token, or null when it is unknown, used, revoked or expired. */
   async getInvitation(token: string): Promise<{ id: string; role: number; expires_at: number } | null> {
     const row = this.sql
       .exec(
-        'SELECT id, role, expires_at FROM invitations WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?',
+        'SELECT id, role, expires_at FROM invitations WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
         await sha256Hex(token),
         Date.now(),
       )
@@ -284,7 +351,11 @@ export class AccountDO extends DurableObject {
     const tokenHash = await sha256Hex(token);
     const now = Date.now();
     const invite = this.sql
-      .exec('SELECT id, role FROM invitations WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?', tokenHash, now)
+      .exec(
+        'SELECT id, role FROM invitations WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
+        tokenHash,
+        now,
+      )
       .next().value as any;
     if (!invite) return { status: 'invalid' };
 
