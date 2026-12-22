@@ -70,7 +70,7 @@ This package handles login, sessions, accounts and billing for every app built o
 - Validate request bodies with a strict zod schema that lists only the fields this caller may change (`.strict()`, so unknown keys are rejected). Never reuse a storage or admin schema for a user-facing endpoint.
 - Never trust a client- or provider-supplied `Content-Type`. Identify files from their bytes (see `src/images/avatar.ts`).
 - Strip `X-StartupAPI-*` headers from client requests before proxying. The origin trusts them for identity.
-- Don't trust request headers as internal signals (for example `x-skip-worker`). A client can send any header.
+- Don't use a request header as an internal signal: a client can send any header. The worker once skipped itself for requests carrying `x-skip-worker`, which let anyone bypass the access policy; that header is gone and must not come back in another form (`test/skip_worker_header.spec.ts`).
 
 ### Authentication and sessions
 
@@ -103,6 +103,8 @@ This package handles login, sessions, accounts and billing for every app built o
 
 - Store a secret only if something will use it. Provider OAuth tokens are kept only for entitlement providers and providers with `apiAccess` (`src/auth/tokenPolicy.ts`); everything else is used at login and discarded.
 - Encrypt stored secrets you must keep with `TokenCipher` (bound to their row and column), and store only hashes of values you just need to recognize later (session IDs, invitation tokens).
+- Look such a value up by its hash and nothing else. A fallback that also matches the stored value directly (for rows written before hashing, say) accepts a hash read from storage as if it were the secret.
+- Don't copy a secret into another record to refer to it (an impersonation session pointing back at the admin's session): store its hash and compare hashes.
 - Never return secret columns from list or display methods (`CredentialDO.list()` strips them).
 - When adding encrypted data, make sure the key rotation tooling re-encrypts it too.
 
@@ -112,6 +114,11 @@ This package handles login, sessions, accounts and billing for every app built o
 - Each kind of encrypted value gets its own derived key (`deriveKey(secret, purpose)`, `CookieManager.forPurpose`).
 - Use `crypto.getRandomValues` / `crypto.randomUUID` for anything security-relevant, never `Math.random`.
 - Compare secrets, signatures and state values in constant time.
+
+### Upgrades
+
+- A security fix that has to end sessions or drop state users can recreate follows [Security fixes and upgrades before v1.0](#security-fixes-and-upgrades-before-v10): no weaker path kept alive for old data, and an "Upgrade notes" entry in `CHANGELOG.md`.
+- A one-time clean-up of stored data must not destroy anything on a configuration mistake. Treat "not configured" as "leave it, but protect it", not as "delete".
 
 ### Reporting
 
