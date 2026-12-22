@@ -56,10 +56,10 @@ export async function handleLogoutRoute(
   body { margin: 0; padding: 1rem; box-sizing: border-box; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--text); }
   .card { background: var(--surface); border: 1px solid var(--border); padding: 2rem; border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,0.08); width: 320px; max-width: 100%; box-sizing: border-box; }
   .card h1 { font-size: 1.15rem; margin: 0 0 1.25rem; }
-  .card button { width: 100%; padding: 0.65rem; border: 0; border-radius: 8px; background: #4a8ad4; color: #fff; font-size: 0.95rem; cursor: pointer; }
+  .card button { width: 100%; padding: 0.65rem; border: 1px solid transparent; border-radius: 8px; box-sizing: border-box; background: #4a8ad4; color: #fff; font: inherit; font-size: 0.95rem; line-height: 1.2; cursor: pointer; }
   .card p { margin: 0.6rem 0 0; }
   /* Cancel: a quiet secondary button the same size as Log out, never the browser's link colours. */
-  .card a, .card a:visited { display: block; padding: 0.65rem; border: 1px solid var(--border); border-radius: 8px; box-sizing: border-box; color: var(--text-secondary); font-size: 0.95rem; text-align: center; text-decoration: none; }
+  .card a, .card a:visited { display: block; padding: 0.65rem; border: 1px solid var(--border); border-radius: 8px; box-sizing: border-box; color: var(--text-secondary); font-size: 0.95rem; line-height: 1.2; text-align: center; text-decoration: none; }
   .card a:hover, .card a:focus-visible { background: var(--hover-bg); }
 </style>
 </head>

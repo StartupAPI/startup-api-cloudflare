@@ -26,18 +26,18 @@ StartupAPI uses a multi-tenant architecture where users belong to "Accounts". An
 
 ### 3. Invitations
 
-- **Class**: `Invitation` (`classes/Invitation.php`)
-- **Functionality**: Allows adding users to the system or specific accounts.
-- **Flows**:
-  - **Admin Invite**: System admins invite users to the platform.
-  - **Account Invite**: Account admins invite members to their team.
-- **Data**: Stores `code`, `issuer`, `recipient_email`, `target_account_id`.
+- **Implementation**: `AccountDO` (`invitations` table) and `src/handlers/invitations.ts`.
+- **Functionality**: Account admins invite people to their account with a single-use link (7-day expiry). Only a SHA-256 hash of the link's secret is stored.
+- **Consent**: Opening the link shows a confirmation page; the invitee joins only by confirming (a CSRF-checked POST). Account admins cannot add users directly.
+- **Plan limit**: Invitations require a plan with `max_members` greater than 1 (default 1), and joining stops at `max_members`.
+- **System admins** can add members directly (admin API, or the account members API), regardless of the plan limit.
+- **Data**: `id`, `token_hash`, `role`, `created_by`, `created_at`, `expires_at`, `used_by`, `used_at`.
 
 ## Workflows
 
 - **Creation**: Every new user gets a personal Account by default.
 - **Switching**: Users can switch context via the UI (usually top navigation).
-- **Membership**: Account admins can add/remove users via the Account Settings page.
+- **Membership**: Account admins invite users (see Invitations) and remove members or change roles via the Account Settings page.
 
 ## Security
 

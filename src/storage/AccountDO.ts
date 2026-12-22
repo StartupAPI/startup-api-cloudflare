@@ -8,10 +8,41 @@ import { BillingStateSchema } from '../schemas/billing';
 import type { AccountInfo, Member } from '../schemas/account';
 import type { BillingState } from '../schemas/billing';
 
+/** Cryptographically random base64url token. */
+function randomToken(byteLength: number): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /**
  * A Durable Object representing an Account (Tenant).
  * This class handles account-specific data, settings, and memberships.
  */
+/** An invitation as the account's admins see it: who it was for and what became of it. Never the secret. */
+export type InvitationRecord = {
+  id: string;
+  role: number;
+  /** The invitee as the inviting admin wrote it down; null when they left it out. */
+  name: string | null;
+  email: string | null;
+  status: 'pending' | 'accepted' | 'revoked' | 'expired';
+  created_by: string;
+  created_at: number;
+  expires_at: number;
+  accepted_by: string | null;
+  accepted_at: number | null;
+  revoked_by: string | null;
+  revoked_at: number | null;
+};
+
 export class AccountDO extends DurableObject {
   static ROLE_USER = 0;
   static ROLE_ADMIN = 1;
@@ -49,7 +80,33 @@ export class AccountDO extends DurableObject {
         feature_id TEXT PRIMARY KEY,
         enabled_at INTEGER
       );
+
+      CREATE TABLE IF NOT EXISTS invitations (
+        id TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        role INTEGER NOT NULL,
+        created_by TEXT,
+        created_at INTEGER,
+        expires_at INTEGER,
+        used_by TEXT,
+        used_at INTEGER,
+        invitee_name TEXT,
+        invitee_email TEXT,
+        revoked_at INTEGER,
+        revoked_by TEXT
+      );
     `);
+
+    // Invitation tables created before these columns existed.
+    const invitationColumns = new Set(Array.from(this.sql.exec('PRAGMA table_info(invitations)')).map((c: any) => c.name));
+    for (const [column, type] of [
+      ['invitee_name', 'TEXT'],
+      ['invitee_email', 'TEXT'],
+      ['revoked_at', 'INTEGER'],
+      ['revoked_by', 'TEXT'],
+    ]) {
+      if (!invitationColumns.has(column)) this.sql.exec(`ALTER TABLE invitations ADD COLUMN ${column} ${type}`);
+    }
 
     // Ensure the single row exists
     this.sql.exec('INSERT OR IGNORE INTO account_info (id, plan) VALUES (1, "free")');
@@ -172,7 +229,12 @@ export class AccountDO extends DurableObject {
 
     // Update Account DO
     this.sql.exec('INSERT OR REPLACE INTO members (user_id, role, joined_at) VALUES (?, ?, ?)', user_id, role, now);
+    await this.afterMemberAdded(user_id, role);
+    return { success: true };
+  }
 
+  /** Sync a newly added member to the SystemDO count and the member's UserDO. */
+  private async afterMemberAdded(user_id: string, role: number): Promise<void> {
     // Update SystemDO index
     await this.syncMemberCount();
 
@@ -183,8 +245,130 @@ export class AccountDO extends DurableObject {
     } catch (_e) {
       console.error('Failed to sync membership to UserDO', _e);
     }
+  }
 
-    return { success: true };
+  async getMemberCount(): Promise<number> {
+    const row = this.sql.exec('SELECT COUNT(*) AS count FROM members').next().value as any;
+    return row ? Number(row.count) : 0;
+  }
+
+  // Invitations: a single-use secret link an account admin hands to someone. Only a hash of the secret
+  // is stored, so the stored rows can't be turned back into working links.
+
+  /**
+   * Create an invitation; returns the secret token, which is shown once and never stored.
+   * `invitee` is the inviting admin's own note of who the link is for, so the list of invitations
+   * shows who has accepted and who hasn't. It is never used to decide who may accept.
+   */
+  async createInvitation(
+    role: number,
+    createdBy: string,
+    ttlMs: number,
+    invitee: { name?: string | null; email?: string | null } = {},
+  ): Promise<{ id: string; token: string; role: number; expires_at: number }> {
+    const token = randomToken(32);
+    const id = randomToken(9);
+    const now = Date.now();
+    const expiresAt = now + ttlMs;
+    this.sql.exec(
+      'INSERT INTO invitations (id, token_hash, role, created_by, created_at, expires_at, invitee_name, invitee_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      id,
+      await sha256Hex(token),
+      role,
+      createdBy,
+      now,
+      expiresAt,
+      invitee.name || null,
+      invitee.email || null,
+    );
+    return { id, token, role, expires_at: expiresAt };
+  }
+
+  /**
+   * The log of invitations, newest first (the latest 200), without the secrets: pending, accepted,
+   * revoked and expired ones, so an admin can see who joined and who hasn't. Rows are never deleted.
+   */
+  async listInvitations(): Promise<InvitationRecord[]> {
+    const now = Date.now();
+    return Array.from(
+      this.sql.exec(
+        'SELECT id, role, created_by, created_at, expires_at, used_by, used_at, revoked_by, revoked_at, invitee_name, invitee_email FROM invitations ORDER BY created_at DESC LIMIT 200',
+      ),
+    ).map((row: any) => ({
+      id: row.id,
+      role: row.role,
+      name: row.invitee_name ?? null,
+      email: row.invitee_email ?? null,
+      status: row.used_at ? 'accepted' : row.revoked_at ? 'revoked' : row.expires_at > now ? 'pending' : 'expired',
+      created_by: row.created_by,
+      created_at: row.created_at,
+      expires_at: row.expires_at,
+      accepted_by: row.used_by ?? null,
+      accepted_at: row.used_at ?? null,
+      revoked_by: row.revoked_by ?? null,
+      revoked_at: row.revoked_at ?? null,
+    }));
+  }
+
+  /**
+   * Revoke a pending invitation: its link stops working. The row is kept and marked, since the list
+   * is a log of every invitation. Accepted, expired and already revoked ones are left as they are
+   * (`success` is false).
+   */
+  async revokeInvitation(id: string, revokedBy?: string): Promise<{ success: boolean }> {
+    const now = Date.now();
+    const result = this.sql.exec(
+      'UPDATE invitations SET revoked_at = ?, revoked_by = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
+      now,
+      revokedBy ?? null,
+      id,
+      now,
+    );
+    return { success: result.rowsWritten > 0 };
+  }
+
+  /** The pending invitation for a token, or null when it is unknown, used, revoked or expired. */
+  async getInvitation(token: string): Promise<{ id: string; role: number; expires_at: number } | null> {
+    const row = this.sql
+      .exec(
+        'SELECT id, role, expires_at FROM invitations WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
+        await sha256Hex(token),
+        Date.now(),
+      )
+      .next().value as any;
+    return row ? { id: row.id, role: row.role, expires_at: row.expires_at } : null;
+  }
+
+  /**
+   * Accept an invitation for `userId`. The checks and the insert run without awaiting in between, so
+   * concurrent acceptances can't push the account past `maxMembers` or use one invitation twice.
+   */
+  async acceptInvitation(
+    token: string,
+    userId: string,
+    maxMembers: number,
+  ): Promise<{ status: 'joined' | 'already_member' | 'invalid' | 'full'; role?: number }> {
+    const tokenHash = await sha256Hex(token);
+    const now = Date.now();
+    const invite = this.sql
+      .exec(
+        'SELECT id, role FROM invitations WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
+        tokenHash,
+        now,
+      )
+      .next().value as any;
+    if (!invite) return { status: 'invalid' };
+
+    const existing = this.sql.exec('SELECT role FROM members WHERE user_id = ?', userId).next().value as any;
+    if (existing) return { status: 'already_member', role: existing.role };
+
+    const count = (this.sql.exec('SELECT COUNT(*) AS count FROM members').next().value as any).count as number;
+    if (count >= maxMembers) return { status: 'full' };
+
+    this.sql.exec('INSERT INTO members (user_id, role, joined_at) VALUES (?, ?, ?)', userId, invite.role, now);
+    this.sql.exec('UPDATE invitations SET used_by = ?, used_at = ? WHERE id = ?', userId, now, invite.id);
+    await this.afterMemberAdded(userId, invite.role);
+    return { status: 'joined', role: invite.role };
   }
 
   async updateMemberRole(userId: string, role: number): Promise<{ success: boolean }> {
