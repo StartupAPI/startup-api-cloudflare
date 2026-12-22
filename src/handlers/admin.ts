@@ -1,5 +1,7 @@
 import { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
+import { revokeUserTokens } from '../auth/revoke';
+import { sha256Hex } from '../crypto/keys';
 import {
   getUserFromSession,
   checkAndClearStaleSession,
@@ -196,7 +198,11 @@ export async function handleAdmin(
             const setFields = Object.fromEntries(Object.entries(profile ?? {}).filter(([, v]) => v !== null && v !== undefined));
             return Response.json({ ...row, ...setFields, id: userId, credentials });
           }
-          if (request.method === 'DELETE') return Response.json(await systemStub.deleteUser(userId));
+          if (request.method === 'DELETE') {
+            const origin = env.AUTH_ORIGIN ? new URL(env.AUTH_ORIGIN).origin : new URL(request.url).origin;
+            await revokeUserTokens(env, providerConfigs, origin, usersPath, userId);
+            return Response.json(await systemStub.deleteUser(userId));
+          }
           if (request.method === 'PATCH' || request.method === 'PUT') {
             const data = await request.json();
             const validatedData = AdminUserUpdateSchema.parse(data);
@@ -271,9 +277,10 @@ export async function handleAdmin(
 
         const userDOId = env.USER.idFromString(user_id);
         const userStub = env.USER.get(userDOId);
-        // A short, non-renewing session that records which admin session to return to.
+        // A short, non-renewing session that records which admin session to return to: as a hash, so
+        // the impersonated user's storage never holds a usable admin session id.
         const session = await userStub.createSession(
-          { provider: 'admin-impersonation', impersonator: user.id, impersonator_session: user.sessionId },
+          { provider: 'admin-impersonation', impersonator: user.id, impersonator_session_hash: await sha256Hex(user.sessionId) },
           IMPERSONATION_TTL_MS,
         );
 

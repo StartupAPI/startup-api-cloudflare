@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import { sha256Hex } from '../crypto/keys';
 import { StartupAPIEnv } from '../StartupAPIEnv';
 import { UserProfileSchema } from '../schemas/user';
 import type { UserProfile } from '../schemas/user';
@@ -73,6 +74,18 @@ export class UserDO extends DurableObject {
 
     // Ensure the single row exists
     this.sql.exec('INSERT OR IGNORE INTO profile (id) VALUES (1)');
+
+    this.endLegacySessions();
+  }
+
+  /**
+   * Sessions are stored under the SHA-256 of their id. Rows written before that hold the id itself (a
+   * UUID, so it has dashes; a hash never does), readable by anyone who could read storage. They are
+   * ended when the object starts rather than converted: those users log in again. Lookups are by hash
+   * only, so a stored value is never accepted as a session id.
+   */
+  endLegacySessions(): void {
+    this.sql.exec("DELETE FROM sessions WHERE id LIKE '%-%'");
   }
 
   /**
@@ -91,12 +104,13 @@ export class UserDO extends DurableObject {
     error?: string;
     renewedExpiresAt?: number;
     impersonator?: string;
-    impersonatorSession?: string;
+    /** SHA-256 of the impersonating admin's own session id (never the id itself). */
+    impersonatorSessionHash?: string;
   }> {
     try {
-      // Check session
-      const sessionResult = this.sql.exec('SELECT * FROM sessions WHERE id = ?', sessionId);
-      const session = sessionResult.next().value as any;
+      // Sessions are stored under a hash of their id, and looked up by nothing else.
+      const key = await sha256Hex(sessionId);
+      const session = this.sql.exec('SELECT * FROM sessions WHERE id = ?', key).next().value as any;
 
       if (!session) {
         return { valid: false };
@@ -116,7 +130,7 @@ export class UserDO extends DurableObject {
       let renewedExpiresAt: number | undefined;
       if (!impersonator && ttlMs && now > session.expires_at - ttlMs * SESSION_RENEW_THRESHOLD) {
         renewedExpiresAt = now + ttlMs;
-        this.sql.exec('UPDATE sessions SET expires_at = ? WHERE id = ?', renewedExpiresAt, sessionId);
+        this.sql.exec('UPDATE sessions SET expires_at = ? WHERE id = ?', renewedExpiresAt, key);
       }
 
       // Get profile data from local 'profile' table
@@ -152,8 +166,8 @@ export class UserDO extends DurableObject {
         credential,
         renewedExpiresAt,
         impersonator,
-        impersonatorSession:
-          impersonator && typeof sessionMeta.impersonator_session === 'string' ? sessionMeta.impersonator_session : undefined,
+        impersonatorSessionHash:
+          impersonator && typeof sessionMeta.impersonator_session_hash === 'string' ? sessionMeta.impersonator_session_hash : undefined,
       };
     } catch (_e) {
       return { valid: false };
@@ -320,9 +334,11 @@ export class UserDO extends DurableObject {
     const now = Date.now();
     const expiresAt = now + ttlMs;
 
+    // Only a hash of the id is stored: the cookie holds the id itself, so reading this table (together
+    // with SESSION_SECRET) still isn't enough to mint a working session cookie.
     this.sql.exec(
       'INSERT INTO sessions (id, created_at, expires_at, meta) VALUES (?, ?, ?, ?)',
-      sessionId,
+      await sha256Hex(sessionId),
       now,
       expiresAt,
       meta ? JSON.stringify(meta) : null,
@@ -339,7 +355,7 @@ export class UserDO extends DurableObject {
    */
   async deleteSession(sessionId: string): Promise<{ success: boolean }> {
     try {
-      this.sql.exec('DELETE FROM sessions WHERE id = ?', sessionId);
+      this.sql.exec('DELETE FROM sessions WHERE id = ?', await sha256Hex(sessionId));
     } catch (_e) {
       // Ignore
     }

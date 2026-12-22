@@ -5,6 +5,8 @@ export interface OAuthTokenResponse {
   scope?: string | string[];
   token_type?: string;
   id_token?: string;
+  /** atproto only: the DPoP private key (JWK JSON) the tokens are bound to. Stored only with apiAccess. */
+  dpop_key?: string;
 }
 
 export interface UserProfile {
@@ -185,7 +187,7 @@ export abstract class OAuthProvider {
   async authorize(ctx: AuthContext): Promise<Response> {
     const state = randomState();
     const cookie: OAuthStateCookie = { provider: this.name, state, returnUrl: ctx.url.searchParams.get('return_url') };
-    const encrypted = await ctx.cookieManager.encrypt(JSON.stringify(cookie));
+    const encrypted = await ctx.cookieManager.forPurpose('oauth-state').encrypt(JSON.stringify(cookie));
     const headers = new Headers({ Location: this.getAuthUrl(state) });
     headers.append(
       'Set-Cookie',
@@ -205,7 +207,7 @@ export abstract class OAuthProvider {
 
     const stateParam = ctx.url.searchParams.get('state');
     const encrypted = readCookie(ctx.request.headers.get('Cookie'), STATE_COOKIE);
-    const decrypted = encrypted ? await ctx.cookieManager.decrypt(encrypted) : null;
+    const decrypted = encrypted ? await ctx.cookieManager.forPurpose('oauth-state').decrypt(encrypted) : null;
     const saved = parseStateCookie(decrypted);
     if (
       !stateParam ||
@@ -252,6 +254,12 @@ export abstract class OAuthProvider {
    * Exchange a refresh token for a fresh access token. Providers that issue refresh tokens override
    * this. Default: null (no refresh support).
    */
+  /**
+   * Revoke a token at the provider (best-effort), so a token we delete stops working there too. Default:
+   * nothing to call. Providers with a revocation endpoint override this.
+   */
+  async revokeToken(_token: string): Promise<void> {}
+
   async refreshToken(_refreshToken: string): Promise<OAuthTokenResponse | null> {
     return null;
   }
