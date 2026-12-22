@@ -21,7 +21,8 @@
     "src",
     "public",
     "worker-configuration.d.ts",
-    "wrangler.template.jsonc"
+    "wrangler.template.jsonc",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "deploy": "wrangler deploy",

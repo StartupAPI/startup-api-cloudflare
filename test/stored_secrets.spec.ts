@@ -44,10 +44,11 @@ describe('cookie keys', () => {
     expect(await session.forPurpose('oauth-state').decrypt(value)).toBeNull();
   });
 
-  it('still reads session cookies issued before the upgrade, but not as other kinds of cookie', async () => {
+  it('does not accept cookies issued before the upgrade, as any kind of cookie', async () => {
     const legacy = await legacyEncrypt('sid:doid');
-    expect(await new CookieManager(SECRET).decrypt(legacy)).toBe('sid:doid');
+    expect(await new CookieManager(SECRET).decrypt(legacy)).toBeNull();
     expect(await new CookieManager(SECRET, 'atproto-flow').decrypt(legacy)).toBeNull();
+    expect(await new CookieManager(SECRET, 'oauth-state').decrypt(legacy)).toBeNull();
   });
 });
 
@@ -149,6 +150,28 @@ describe('CredentialDO storage', () => {
 
     const raw = await rawCredential('google', 'deploy-1');
     expect([raw.access_token, raw.refresh_token]).toEqual([null, null]);
+  });
+
+  it('encrypts, and never deletes, the tokens of a provider that is not configured', async () => {
+    // A missing secret or a config mistake must not wipe every user's tokens for good.
+    await runInDurableObject(credentialStub('patreon'), async (_i: CredentialDO, state) => {
+      state.storage.sql.exec("DELETE FROM credential_meta WHERE key = 'token_policy'");
+      state.storage.sql.exec(
+        'INSERT OR REPLACE INTO credentials (subject_id, user_id, access_token, refresh_token) VALUES (?, ?, ?, ?)',
+        'unconfigured-1',
+        'u',
+        'KEEP-AT',
+        'KEEP-RT',
+      );
+    });
+    const api = createStartupAPI();
+    const ctx = createExecutionContext();
+    await api.fetch(new Request('http://example.com/users/api/me'), { ...env, PATREON_CLIENT_ID: '', PATREON_CLIENT_SECRET: '' }, ctx);
+    await waitOnExecutionContext(ctx);
+
+    const raw = await rawCredential('patreon', 'unconfigured-1');
+    expect(raw.access_token.startsWith('enc:v1:')).toBe(true);
+    expect(await credentialStub('patreon').get('unconfigured-1')).toMatchObject({ access_token: 'KEEP-AT', refresh_token: 'KEEP-RT' });
   });
 });
 
@@ -266,6 +289,50 @@ describe('revoking tokens', () => {
   });
 });
 
+describe('cookies from before the upgrade', () => {
+  const api = () => createStartupAPI();
+  const send = async (request: Request) => {
+    const ctx = createExecutionContext();
+    const res = await api().fetch(request, env, ctx);
+    await waitOnExecutionContext(ctx);
+    return res;
+  };
+
+  it('log nobody in, and the browser is told to delete them', async () => {
+    const id = env.USER.newUniqueId();
+    await env.USER.get(id).updateProfile({ name: 'Old cookie' });
+    // Even for a session that exists: the old key is simply not accepted.
+    const { sessionId } = await env.USER.get(id).createSession();
+    const old = await legacyEncrypt(`${sessionId}:${id.toString()}`);
+
+    const res = await send(
+      new Request('http://example.com/users/api/me', { headers: { Cookie: `session_id=${old}; backup_session_id=${old}` } }),
+    );
+    expect(res.status).toBe(401);
+    const cleared = res.headers.getSetCookie();
+    expect(cleared.some((c) => c.startsWith('session_id=;') && c.includes('Max-Age=0'))).toBe(true);
+    expect(cleared.some((c) => c.startsWith('backup_session_id=;') && c.includes('Max-Age=0'))).toBe(true);
+  });
+
+  it('leave a valid cookie alone', async () => {
+    const id = env.USER.newUniqueId();
+    await env.USER.get(id).updateProfile({ name: 'Current' });
+    const { sessionId } = await env.USER.get(id).createSession(undefined, 30 * 24 * 60 * 60 * 1000);
+    const value = await new CookieManager(SECRET).encrypt(`${sessionId}:${id.toString()}`);
+    const res = await send(new Request('http://example.com/users/api/me', { headers: { Cookie: `session_id=${value}` } }));
+    expect(res.status).toBe(200);
+    expect(res.headers.getSetCookie().filter((c) => c.includes('Max-Age=0'))).toEqual([]);
+  });
+
+  it('are replaced, not cleared, by a login in the same response', async () => {
+    const { callback } = await googleLogin('g-old-cookie', {}, `session_id=${await legacyEncrypt('sid:doid')}`);
+    const sessionCookies = callback.headers.getSetCookie().filter((c) => c.startsWith('session_id='));
+    expect(sessionCookies).toHaveLength(1);
+    expect(sessionCookies[0]).not.toContain('Max-Age=0');
+    expect(sessionCookies[0].startsWith('session_id=;')).toBe(false);
+  });
+});
+
 describe('session ids at rest', () => {
   it('stores only a hash of the session id', async () => {
     const id = env.USER.newUniqueId();
@@ -277,27 +344,86 @@ describe('session ids at rest', () => {
     expect((await env.USER.get(id).validateSession(sessionId)).valid).toBe(true);
   });
 
-  it('keeps sessions created before the change working, and moves them under the hash', async () => {
+  it('ends sessions created before the change when the object starts', async () => {
     const id = env.USER.newUniqueId();
     const stub = env.USER.get(id);
     await stub.updateProfile({ name: 'Legacy' });
+    const { sessionId: current } = await stub.createSession();
     const legacyId = crypto.randomUUID();
-    await runInDurableObject(stub, async (_i: UserDO, state) => {
+    const ids = await runInDurableObject(stub, async (instance: UserDO, state) => {
       state.storage.sql.exec(
         'INSERT INTO sessions (id, created_at, expires_at) VALUES (?, ?, ?)',
         legacyId,
         Date.now(),
         Date.now() + 60_000,
       );
+      // What the constructor runs before serving any request.
+      instance.endLegacySessions();
+      return Array.from(state.storage.sql.exec('SELECT id FROM sessions'), (r: any) => r.id);
     });
+    // The plain-id row is gone; the hashed one stays.
+    expect(ids).toEqual([await sha256Hex(current)]);
+    expect((await stub.validateSession(legacyId)).valid).toBe(false);
+    expect((await stub.validateSession(current)).valid).toBe(true);
+  });
 
-    expect((await stub.validateSession(legacyId)).valid).toBe(true);
+  it('never accepts a stored hash as a session id', async () => {
+    // Someone who reads storage (and knows SESSION_SECRET) has the hashes, and can put one in a cookie.
+    const id = env.USER.newUniqueId();
+    const stub = env.USER.get(id);
+    await stub.updateProfile({ name: 'Victim' });
+    const { sessionId } = await stub.createSession();
+    const stored = await sha256Hex(sessionId);
+
+    expect((await stub.validateSession(stored)).valid).toBe(false);
+    await stub.deleteSession(stored);
+    // The real session is untouched: not taken over, not moved, not deleted.
+    expect((await stub.validateSession(sessionId)).valid).toBe(true);
     const ids = await runInDurableObject(stub, async (_i: UserDO, state) =>
       Array.from(state.storage.sql.exec('SELECT id FROM sessions'), (r: any) => r.id),
     );
-    expect(ids).toEqual([await sha256Hex(legacyId)]);
+    expect(ids).toEqual([stored]);
+  });
 
-    await stub.deleteSession(legacyId);
-    expect((await stub.validateSession(legacyId)).valid).toBe(false);
+  it("keeps only a hash of the admin's session in an impersonation session, and still returns to it", async () => {
+    const admin = env.USER.idFromName('admin');
+    const target = env.USER.newUniqueId();
+    await env.USER.get(admin).updateProfile({ name: 'Admin' });
+    await env.USER.get(target).updateProfile({ name: 'Target' });
+    const { sessionId: adminSession } = await env.USER.get(admin).createSession();
+    const cm = new CookieManager(SECRET);
+    const adminCookie = `session_id=${await cm.encrypt(`${adminSession}:${admin.toString()}`)}`;
+    const api = createStartupAPI();
+    const run = async (path: string, cookie: string, body?: unknown) => {
+      const ctx = createExecutionContext();
+      const res = await api.fetch(
+        new Request(`http://example.com${path}`, {
+          method: 'POST',
+          headers: { Cookie: cookie, 'Content-Type': 'application/json', Origin: 'http://example.com' },
+          body: body ? JSON.stringify(body) : undefined,
+          redirect: 'manual',
+        }),
+        env,
+        ctx,
+      );
+      await waitOnExecutionContext(ctx);
+      return res;
+    };
+
+    const started = await run('/users/admin/api/impersonate', adminCookie, { user_id: target.toString() });
+    expect(started.status).toBe(200);
+    const stored = await runInDurableObject(env.USER.get(target), async (_i: UserDO, state) =>
+      JSON.stringify(Array.from(state.storage.sql.exec('SELECT id, meta FROM sessions'))),
+    );
+    expect(stored).not.toContain(adminSession);
+    expect(stored).toContain(await sha256Hex(adminSession));
+
+    const cookies = started.headers
+      .getSetCookie()
+      .map((c) => c.split(';')[0])
+      .join('; ');
+    const stopped = await run('/users/api/stop-impersonation', cookies);
+    const restored = stopped.headers.getSetCookie().find((c) => c.startsWith('session_id='));
+    expect(await cm.decrypt(restored!.split(';')[0].slice('session_id='.length))).toBe(`${adminSession}:${admin.toString()}`);
   });
 });

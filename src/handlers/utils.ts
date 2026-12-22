@@ -91,7 +91,7 @@ export async function getUserFromSession(request: Request, env: StartupAPIEnv, c
       if (result.impersonator) {
         // Set only for an admin impersonation session: who is impersonating, and the session to return to.
         user.impersonator = result.impersonator;
-        user.impersonatorSession = result.impersonatorSession;
+        user.impersonatorSessionHash = result.impersonatorSessionHash;
       }
       // If the DO extended the session, surface enough to re-issue the persistent cookie on the response.
       if (result.renewedExpiresAt && ttlMs) {

@@ -43,7 +43,7 @@ import { loadEntitlements, entitlementHeaders } from './entitlements/service';
 import type { Entitlements } from './entitlements/types';
 import { computeRedirectBase, getProvider } from './auth/providers';
 import { applyTokenPolicies } from './auth/tokenPolicy';
-import { MIN_SECRET_LENGTH } from './crypto/keys';
+import { MIN_SECRET_LENGTH, sha256Hex } from './crypto/keys';
 import { runEntitlementResync } from './entitlements/cron';
 import { handlePatreonWebhook } from './webhooks/patreon';
 import { Feature } from './features/Feature';
@@ -237,7 +237,7 @@ async function handleStopImpersonation(
   const backup = backupEncrypted ? await cookieManager.decrypt(backupEncrypted) : null;
   const [backupSessionId, backupUserId] = backup?.split(':') ?? [];
   let restored = false;
-  if (backupUserId === user.impersonator && backupSessionId === user.impersonatorSession) {
+  if (backupUserId === user.impersonator && backupSessionId && (await sha256Hex(backupSessionId)) === user.impersonatorSessionHash) {
     try {
       const adminStub = env.USER.get(env.USER.idFromString(backupUserId));
       restored = (await adminStub.validateSession(backupSessionId)).valid;
@@ -283,7 +283,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
   let tokenPoliciesStarted = false;
   let weakSecretWarned = false;
 
-  const fetch = async (request: Request, env: StartupAPIEnv, ctx: ExecutionContext): Promise<Response> => {
+  const handle = async (request: Request, env: StartupAPIEnv, ctx: ExecutionContext): Promise<Response> => {
     // Features first: plans and the access policy are validated against them.
     if (!Feature.isInitialized()) {
       Feature.init(parsed.features ?? []);
@@ -568,6 +568,32 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
 
     // do not modify the request as it will loop through the same worker again
     return env.ASSETS.fetch(request);
+  };
+
+  /**
+   * Run the request, then tell the browser to drop a session cookie that can't be decrypted: one from
+   * before per-purpose cookie keys, or from another SESSION_SECRET. It could never log anyone in again,
+   * and it would otherwise be sent (and kept in the browser) until it expires.
+   */
+  const fetch = async (request: Request, env: StartupAPIEnv, ctx: ExecutionContext): Promise<Response> => {
+    const response = await handle(request, env, ctx);
+    if (!env.SESSION_SECRET || response.status === 101) return response;
+    const cookies = parseCookies(request.headers.get('Cookie') || '');
+    const cookieManager = new CookieManager(env.SESSION_SECRET);
+    const dead: string[] = [];
+    if (cookies['session_id'] && !(await cookieManager.decrypt(cookies['session_id']))) {
+      dead.push('session_id=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
+    }
+    if (cookies[BACKUP_SESSION_COOKIE] && !(await cookieManager.decrypt(cookies[BACKUP_SESSION_COOKIE]))) {
+      dead.push(CLEAR_BACKUP_SESSION_COOKIE);
+    }
+    // Never undo a cookie this very response sets (a login that replaces the dead cookie).
+    const setNow = response.headers.getSetCookie().map((c) => c.split('=')[0]);
+    const clear = dead.filter((c) => !setNow.includes(c.split('=')[0]));
+    if (clear.length === 0) return response;
+    const headers = new Headers(response.headers);
+    for (const c of clear) headers.append('Set-Cookie', c);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   };
 
   const handler: ExportedHandler<StartupAPIEnv> = { fetch };

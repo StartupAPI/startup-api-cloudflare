@@ -74,6 +74,18 @@ export class UserDO extends DurableObject {
 
     // Ensure the single row exists
     this.sql.exec('INSERT OR IGNORE INTO profile (id) VALUES (1)');
+
+    this.endLegacySessions();
+  }
+
+  /**
+   * Sessions are stored under the SHA-256 of their id. Rows written before that hold the id itself (a
+   * UUID, so it has dashes; a hash never does), readable by anyone who could read storage. They are
+   * ended when the object starts rather than converted: those users log in again. Lookups are by hash
+   * only, so a stored value is never accepted as a session id.
+   */
+  endLegacySessions(): void {
+    this.sql.exec("DELETE FROM sessions WHERE id LIKE '%-%'");
   }
 
   /**
@@ -82,21 +94,6 @@ export class UserDO extends DurableObject {
    * @param sessionId - The sessionId to validate.
    * @returns A Promise resolving to the session status and user profile.
    */
-  /**
-   * The stored key of a session: the SHA-256 of its id. Sessions created before ids were hashed are
-   * stored under the id itself; the first time one is used it is moved under its hash, so nobody is
-   * logged out by the change. Null when there is no such session.
-   */
-  private async sessionKey(sessionId: string): Promise<string | null> {
-    const hashed = await sha256Hex(sessionId);
-    if (this.sql.exec('SELECT 1 FROM sessions WHERE id = ?', hashed).next().value) return hashed;
-    if (this.sql.exec('SELECT 1 FROM sessions WHERE id = ?', sessionId).next().value) {
-      this.sql.exec('UPDATE sessions SET id = ? WHERE id = ?', hashed, sessionId);
-      return hashed;
-    }
-    return null;
-  }
-
   async validateSession(
     sessionId: string,
     ttlMs?: number,
@@ -107,12 +104,13 @@ export class UserDO extends DurableObject {
     error?: string;
     renewedExpiresAt?: number;
     impersonator?: string;
-    impersonatorSession?: string;
+    /** SHA-256 of the impersonating admin's own session id (never the id itself). */
+    impersonatorSessionHash?: string;
   }> {
     try {
-      // Check session (stored under a hash of its id; see sessionKey)
-      const key = await this.sessionKey(sessionId);
-      const session = key ? (this.sql.exec('SELECT * FROM sessions WHERE id = ?', key).next().value as any) : null;
+      // Sessions are stored under a hash of their id, and looked up by nothing else.
+      const key = await sha256Hex(sessionId);
+      const session = this.sql.exec('SELECT * FROM sessions WHERE id = ?', key).next().value as any;
 
       if (!session) {
         return { valid: false };
@@ -168,8 +166,8 @@ export class UserDO extends DurableObject {
         credential,
         renewedExpiresAt,
         impersonator,
-        impersonatorSession:
-          impersonator && typeof sessionMeta.impersonator_session === 'string' ? sessionMeta.impersonator_session : undefined,
+        impersonatorSessionHash:
+          impersonator && typeof sessionMeta.impersonator_session_hash === 'string' ? sessionMeta.impersonator_session_hash : undefined,
       };
     } catch (_e) {
       return { valid: false };
@@ -357,7 +355,7 @@ export class UserDO extends DurableObject {
    */
   async deleteSession(sessionId: string): Promise<{ success: boolean }> {
     try {
-      this.sql.exec('DELETE FROM sessions WHERE id IN (?, ?)', await sha256Hex(sessionId), sessionId);
+      this.sql.exec('DELETE FROM sessions WHERE id = ?', await sha256Hex(sessionId));
     } catch (_e) {
       // Ignore
     }

@@ -95,14 +95,19 @@ export class CredentialDO extends DurableObject {
           const value = row[column] as string | null;
           values[column] = TokenCipher.isEncrypted(value) ? value : await this.encryptValue(value, row.subject_id, column);
         }
-        this.sql.exec(
-          'UPDATE credentials SET access_token = ?, refresh_token = ?, dpop_key = ? WHERE subject_id = ?',
+        // Encrypting awaits, so a login may have replaced this row meanwhile: only overwrite the
+        // values that were read, never newer ones.
+        changed += this.sql.exec(
+          `UPDATE credentials SET access_token = ?, refresh_token = ?, dpop_key = ?
+           WHERE subject_id = ? AND access_token IS ? AND refresh_token IS ? AND dpop_key IS ?`,
           values.access_token,
           values.refresh_token,
           values.dpop_key,
           row.subject_id,
-        );
-        changed++;
+          row.access_token,
+          row.refresh_token,
+          row.dpop_key,
+        ).rowsWritten;
       }
     }
     this.sql.exec("INSERT OR REPLACE INTO credential_meta (key, value) VALUES ('token_policy', ?)", policy);

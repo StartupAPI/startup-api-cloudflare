@@ -20,6 +20,15 @@ This application uses Cloudflare Developer Platform, including Workers and Durab
 - Every time you update wrangler.jsonc file, run `npm run cf-typegen` command
 - After you update any code, run `npm run format` command
 
+## Security fixes and upgrades before v1.0
+
+Upgrades normally keep users logged in and their data intact. Until v1.0 there is one exception: a security fix may log users out, or drop state they can recreate by logging in again, when keeping it would keep the weakness.
+
+- Use the exception only when the fix needs it, such as the fixes that come out of a security audit. It is not the default for a release, and a change that is not a security fix must not log anyone out.
+- When it applies, do not keep the weaker path alive (an old key, an unhashed lookup, a fallback for old data) only to preserve existing sessions. End or delete what was stored unsafely when converting it in place would keep the exposure open.
+- Never lose what users cannot recreate: accounts, memberships, billing state.
+- Record it in `CHANGELOG.md`. Any release with such a change gets an "Upgrade notes" entry that says who is logged out or what is lost, and why. Say the same in the pull request description. Keep the README about how the feature works now: do not describe a one-time upgrade effect there.
+
 ## Worker implementation
 
 - Internal worker routes all start with `${usersPath}`, make sure to always prefix them

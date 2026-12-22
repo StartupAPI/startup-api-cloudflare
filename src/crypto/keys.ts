@@ -28,20 +28,6 @@ export function deriveKey(secret: string, purpose: string): Promise<CryptoKey> {
   return key;
 }
 
-/** The single key every cookie used before per-purpose keys: SHA-256 of the secret. Decrypt-only fallback. */
-export function legacyKey(secret: string): Promise<CryptoKey> {
-  const cacheKey = `legacy\u0000${secret}`;
-  let key = keyCache.get(cacheKey);
-  if (!key) {
-    key = (async () => {
-      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret));
-      return crypto.subtle.importKey('raw', hash, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
-    })();
-    keyCache.set(cacheKey, key);
-  }
-  return key;
-}
-
 /** Shortest SESSION_SECRET we consider strong: 32 characters (e.g. `openssl rand -base64 32` gives 44). */
 export const MIN_SECRET_LENGTH = 32;
 

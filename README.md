@@ -215,7 +215,9 @@ With `apiAccess`, StartupAPI stores the provider's access and refresh tokens, en
 - **Cookies** (sessions, OAuth `state`, the atproto login flow) are encrypted with keys derived from `SESSION_SECRET`, a different key for each kind. Use a long random `SESSION_SECRET` (at least 32 characters, e.g. `openssl rand -base64 32`); the worker logs a warning when it's shorter.
 - **Profiles** (name, email, picture, the provider's profile data) and entitlements are stored as-is: they're shown in your app and the admin dashboard.
 
-When a deployment first runs this version, it clears stored tokens for providers that no longer keep them and encrypts the rest. Nobody is logged out.
+When a deployment first runs a version with this protection, it clears stored tokens for configured providers that don't keep them and encrypts the rest.
+
+Upgrades normally keep users logged in. A release that fixes a security problem may end existing sessions when keeping them would keep the weakness; [CHANGELOG.md](CHANGELOG.md) says so under "Upgrade notes" for each release where that happens.
 
 ### Example `wrangler.jsonc` snippet:
 

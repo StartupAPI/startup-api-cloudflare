@@ -1,4 +1,4 @@
-import { deriveKey, fromBase64Url, legacyKey, toBase64Url } from './crypto/keys';
+import { deriveKey, fromBase64Url, toBase64Url } from './crypto/keys';
 
 /** What a cookie is for. Each purpose has its own key, so one cookie can never be replayed as another. */
 export type CookiePurpose = 'session' | 'oauth-state' | 'atproto-flow';
@@ -7,8 +7,9 @@ export type CookiePurpose = 'session' | 'oauth-state' | 'atproto-flow';
  * Encrypts and decrypts cookie values with AES-256-GCM under a key derived from SESSION_SECRET for the
  * cookie's purpose (HKDF, see crypto/keys.ts).
  *
- * Session cookies set before per-purpose keys existed were encrypted with SHA-256(secret); those still
- * decrypt, so nobody is logged out by the upgrade, and are re-issued under the new key as they renew.
+ * Cookies set before per-purpose keys existed were encrypted with SHA-256(secret). They are not
+ * accepted: session ids were stored in the clear back then, so every session from that time is ended
+ * by the upgrade (users log in again) and the worker clears such cookies when it sees them.
  */
 export class CookieManager {
   constructor(
@@ -43,17 +44,12 @@ export class CookieManager {
     const iv = combined.slice(0, 12);
     const ciphertext = combined.slice(12);
 
-    // Only session cookies live long enough to predate the upgrade; flow cookies last minutes.
-    // TODO: drop the legacy key once the longest session TTL has passed since the upgrade.
-    const keys = [deriveKey(this.secret, `cookie:${this.purpose}`)];
-    if (this.purpose === 'session') keys.push(legacyKey(this.secret));
-    for (const key of keys) {
-      try {
-        const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, await key, ciphertext);
-        return new TextDecoder().decode(decrypted);
-      } catch {
-        // Wrong key or tampered value: try the next key.
-      }
+    try {
+      const key = await deriveKey(this.secret, `cookie:${this.purpose}`);
+      const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
+      return new TextDecoder().decode(decrypted);
+    } catch {
+      // Wrong key (another purpose, another secret, or a cookie from before per-purpose keys) or tampered.
     }
     return null;
   }

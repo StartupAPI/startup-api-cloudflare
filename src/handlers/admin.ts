@@ -1,6 +1,7 @@
 import { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
 import { revokeUserTokens } from '../auth/revoke';
+import { sha256Hex } from '../crypto/keys';
 import {
   getUserFromSession,
   checkAndClearStaleSession,
@@ -276,9 +277,10 @@ export async function handleAdmin(
 
         const userDOId = env.USER.idFromString(user_id);
         const userStub = env.USER.get(userDOId);
-        // A short, non-renewing session that records which admin session to return to.
+        // A short, non-renewing session that records which admin session to return to: as a hash, so
+        // the impersonated user's storage never holds a usable admin session id.
         const session = await userStub.createSession(
-          { provider: 'admin-impersonation', impersonator: user.id, impersonator_session: user.sessionId },
+          { provider: 'admin-impersonation', impersonator: user.id, impersonator_session_hash: await sha256Hex(user.sessionId) },
           IMPERSONATION_TTL_MS,
         );
 
