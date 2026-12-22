@@ -7,6 +7,10 @@ name: Publish
 # the same commit. If the version is already published, it does nothing. So a release is: bump the
 # version in a pull request and merge it.
 #
+# The GitHub Release starts with that version's section of CHANGELOG.md, when it has one (upgrade
+# notes such as "everyone is logged out once" live there), followed by the generated list of pull
+# requests.
+#
 # After a publish it comments on the pull request whose merge brought the version in, with links to
 # the npm package and the GitHub Release.
 #
@@ -96,9 +100,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists."
+            exit 0
+          fi
+          # This version's section of CHANGELOG.md goes first; the generated notes follow it.
+          NOTES="$RUNNER_TEMP/changelog-section.md"
+          node scripts/changelog-section.mjs "$VERSION" > "$NOTES" || : > "$NOTES"
+          if [ -s "$NOTES" ]; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "$NOTES" --generate-notes
           else
             gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
           fi
@@ -120,6 +132,9 @@ jobs:
             exit 0
           fi
           BODY="Published to npm as [\`$NAME@$VERSION\`](https://www.npmjs.com/package/$NAME/v/$VERSION). Release notes: [$TAG]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG)."
+          if node scripts/changelog-section.mjs "$VERSION" | grep -qi '^#* *upgrade notes'; then
+            BODY="$BODY This release has upgrade notes: read them before upgrading."
+          fi
           for PR in $PRS; do
             gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$BODY"
           done
