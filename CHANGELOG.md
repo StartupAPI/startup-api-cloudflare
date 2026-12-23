@@ -4,6 +4,16 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## 0.13.16
+
+### Security
+
+- Token refresh is one shared path for every provider. One refresh runs at a time for a login, so a refresh token is not spent twice. A refresh no longer resets the entitlements stored with the login. When a provider refuses a refresh token, the stored tokens are deleted and no more attempts are made, until the user logs in again. A failed refresh no longer writes the provider's error response to the logs.
+
+### Added
+
+- Google, Twitch and atproto tokens kept with `apiAccess` can be refreshed. atproto refreshes at the account's own server with a DPoP proof. Nothing uses these tokens yet: handing them to the application is a later change.
+
 ## 0.13.15
 
 ### Security

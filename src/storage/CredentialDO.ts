@@ -18,6 +18,8 @@ const aad = (subjectId: string, column: SecretColumn) => `credential:${subjectId
 export class CredentialDO extends DurableObject {
   sql: SqlStorage;
   cipher: TokenCipher;
+  /** Token refreshes in progress: subject id -> when the claim lapses. In memory only (see claimTokenRefresh). */
+  private refreshClaims = new Map<string, number>();
 
   constructor(state: DurableObjectState, env: StartupAPIEnv) {
     super(state, env);
@@ -156,6 +158,56 @@ export class CredentialDO extends DurableObject {
     }
     const cursor = rows.length === limit ? (rows[rows.length - 1].subject_id as string) : null;
     return { rows, cursor };
+  }
+
+  /**
+   * Claim the right to refresh this credential's tokens. One refresh at a time: a refresh token may
+   * only work once, so two refreshes racing can leave a dead token stored. Returns false while another
+   * caller holds the claim. A claim lapses on its own after `leaseMs`, so a caller that died can't block
+   * refreshes for good. It is kept in memory: losing it when the object restarts only ends the claim early.
+   */
+  async claimTokenRefresh(subjectId: string, leaseMs = 30_000): Promise<boolean> {
+    const now = Date.now();
+    if ((this.refreshClaims.get(subjectId) ?? 0) > now) return false;
+    this.refreshClaims.set(subjectId, now + leaseMs);
+    return true;
+  }
+
+  async releaseTokenRefresh(subjectId: string): Promise<void> {
+    this.refreshClaims.delete(subjectId);
+  }
+
+  /**
+   * Store the result of a token refresh. Only the token columns change: the profile, the entitlements
+   * and the DPoP key of the row are left as they are. Pass nulls to discard tokens the provider no
+   * longer accepts. `scope` is left alone when omitted.
+   */
+  async updateTokens(
+    subjectId: string,
+    tokens: { access_token: string | null; refresh_token: string | null; expires_at: number | null; scope?: string | null },
+  ): Promise<{ success: boolean }> {
+    const accessToken = await this.encryptValue(tokens.access_token, subjectId, 'access_token');
+    const refreshToken = await this.encryptValue(tokens.refresh_token, subjectId, 'refresh_token');
+    const cursor =
+      tokens.scope === undefined
+        ? this.sql.exec(
+            'UPDATE credentials SET access_token = ?, refresh_token = ?, expires_at = ?, updated_at = ? WHERE subject_id = ?',
+            accessToken,
+            refreshToken,
+            tokens.expires_at,
+            Date.now(),
+            subjectId,
+          )
+        : this.sql.exec(
+            'UPDATE credentials SET access_token = ?, refresh_token = ?, expires_at = ?, scope = ?, updated_at = ? WHERE subject_id = ?',
+            accessToken,
+            refreshToken,
+            tokens.expires_at,
+            tokens.scope,
+            Date.now(),
+            subjectId,
+          );
+    return { success: cursor.rowsWritten > 0 };
   }
 
   /** Persist the entitlements blob for a credential (source of truth). */

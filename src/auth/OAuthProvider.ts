@@ -55,6 +55,45 @@ export interface ExchangeResult {
   setCookies?: string[];
 }
 
+/** What a provider may need to know about the stored credential whose tokens it refreshes. */
+export interface RefreshContext {
+  /** The provider's id for the user (for atproto, the DID). */
+  subject_id: string;
+  /** The DPoP private key (JWK JSON) the tokens are bound to, when the provider binds them. */
+  dpop_key?: string | null;
+}
+
+/** A provider endpoint answered with an HTTP error. */
+export class OAuthHttpError extends Error {
+  /** The OAuth error code from the response body (`invalid_grant`, `invalid_client`, ...), when there is one. */
+  readonly oauthError: string | null;
+
+  constructor(
+    message: string,
+    readonly status: number,
+    body: string,
+  ) {
+    super(message);
+    this.name = 'OAuthHttpError';
+    let code: unknown = null;
+    try {
+      code = (JSON.parse(body) as { error?: unknown }).error;
+    } catch {
+      // Not JSON: no error code.
+    }
+    this.oauthError = typeof code === 'string' ? code : null;
+  }
+
+  /**
+   * The provider refused the grant itself: the refresh token was revoked, expired or already used
+   * (RFC 6749 section 5.2). Any other error, such as `invalid_client` after a mistyped client secret,
+   * says nothing about the token, so it must not make us discard it.
+   */
+  get rejectsGrant(): boolean {
+    return this.oauthError === 'invalid_grant';
+  }
+}
+
 /** Cookie holding the encrypted, browser-bound state for the classic OAuth2 flow (one per provider). */
 export const STATE_COOKIE = 'oauth_state';
 /** The state only needs to survive the round-trip to the provider and back. */
@@ -260,15 +299,44 @@ export abstract class OAuthProvider {
    */
   async revokeToken(_token: string): Promise<void> {}
 
-  async refreshToken(_refreshToken: string): Promise<OAuthTokenResponse | null> {
+  /**
+   * The provider's token endpoint for the refresh grant, or null when this provider's tokens are not
+   * refreshed. Implementing this is all a classic provider needs: `refreshToken` below does the rest.
+   */
+  protected refreshEndpoint(): string | null {
     return null;
+  }
+
+  /**
+   * Exchange a refresh token for a new token set (RFC 6749 section 6), the same request for every
+   * provider. Returns null when the provider has no refresh support. Throws `OAuthHttpError` when the
+   * provider answers with an error; `rejectsGrant` tells a refused refresh token from other failures.
+   * Call it through `getValidAccessToken`, which makes sure one refresh runs at a time per credential.
+   *
+   * `credential` is the stored credential the token belongs to. The classic providers don't need it;
+   * a provider with per-user endpoints or DPoP-bound tokens (atproto) does.
+   */
+  async refreshToken(refreshToken: string, _credential?: RefreshContext): Promise<OAuthTokenResponse | null> {
+    const endpoint = this.refreshEndpoint();
+    if (!endpoint) return null;
+    const params = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+      client_id: this.clientId,
+      client_secret: this.clientSecret,
+    });
+    return this.fetchJson<OAuthTokenResponse>(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      body: params.toString(),
+    });
   }
 
   protected async fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
     const response = await fetch(url, options);
     if (!response.ok) {
       const text = await response.text();
-      throw new Error(`Failed to fetch ${url}: ${response.status} ${response.statusText} - ${text}`);
+      throw new OAuthHttpError(`Failed to fetch ${url}: ${response.status} ${response.statusText} - ${text}`, response.status, text);
     }
     return response.json() as Promise<T>;
   }

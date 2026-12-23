@@ -22,12 +22,13 @@ export function computeRedirectBase(env: StartupAPIEnv, origin: string, usersPat
  * behavior (scopes, Patreon campaign) comes from the factory config passed as `providerConfigs`.
  */
 export function createProviders(env: StartupAPIEnv, redirectBase: string, providerConfigs: ProviderConfigs = {}): OAuthProvider[] {
-  return [
+  const providers: (OAuthProvider | null)[] = [
     GoogleProvider.create(env, redirectBase, providerConfigs.google),
     TwitchProvider.create(env, redirectBase, providerConfigs.twitch),
     PatreonProvider.create(env, redirectBase, providerConfigs.patreon),
     AtprotoProvider.create(env, redirectBase, providerConfigs.atproto),
-  ].filter((p): p is OAuthProvider => p !== null);
+  ];
+  return providers.filter((p): p is OAuthProvider => p !== null);
 }
 
 /** Get a single active provider by name, or undefined if not configured. */

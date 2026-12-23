@@ -9,6 +9,10 @@ export class TwitchProvider extends OAuthProvider {
     return new TwitchProvider(env.TWITCH_CLIENT_ID, env.TWITCH_CLIENT_SECRET, redirectBase + '/twitch/callback', 'twitch', options?.scopes);
   }
 
+  protected refreshEndpoint(): string {
+    return 'https://id.twitch.tv/oauth2/token';
+  }
+
   getAuthUrl(state: string): string {
     const params = new URLSearchParams({
       client_id: this.clientId,
