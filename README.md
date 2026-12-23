@@ -524,7 +524,7 @@ Visitors can't forge or read it: like every `X-StartupAPI-*` header, a copy sent
 
 #### Forged cross-origin requests (CSRF)
 
-A page on another origin can make a visitor's browser send a request to your site. If that request carried the visitor's session, your origin would receive it with their identity headers and could act on it. So the worker refuses state-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`) that come from a page on another origin **and** carry a logged-in session, with a `403`, before they reach the origin. The framework's own routes under `/users/` are protected the same way.
+A page on another origin can make a visitor's browser send a request to your site. If that request carried the visitor's session, your origin would receive it with their identity headers and could act on it. So the worker refuses state-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`, and WebSocket connections) that come from a page on another origin **and** carry a logged-in session, with a `403`, before they reach the origin. The framework's own routes under `/users/` are protected the same way.
 
 | Request                                                      | Result                 |
 | ------------------------------------------------------------ | ---------------------- |
@@ -532,7 +532,7 @@ A page on another origin can make a visitor's browser send a request to your sit
 | From another origin, visitor logged in                       | `403`                  |
 | From another origin, no session (a public form, for example) | Forwarded as anonymous |
 | No browser headers (webhooks, server-to-server, `curl`)      | Forwarded              |
-| `GET` and `HEAD`                                             | Not checked            |
+| `GET` and `HEAD` (except a WebSocket connection)             | Not checked            |
 
 "Another origin" includes sibling subdomains: `blog.example.com` is not `app.example.com`. The worker decides using the browser's `Sec-Fetch-Site` header, falling back to `Origin`; a page cannot set either one. Reads are not checked, so make sure your origin never changes state on a `GET`.
 
@@ -541,7 +541,7 @@ Adjust it with `csrf` in the [factory config](#configuring-via-the-factory):
 ```ts
 createStartupAPI({
   csrf: {
-    // Other origins whose pages may act as the logged-in visitor (also applies to the /users/ routes).
+    // Other origins whose pages may act as the logged-in visitor against your origin. The /users/ routes never accept them.
     trusted_origins: ['https://www.example.com'],
     // Origin paths that expect a browser to post to them from another site. Same syntax as policy patterns.
     exempt_paths: ['/pay/return', '/hooks/*'],

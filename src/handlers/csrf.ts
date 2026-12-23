@@ -6,7 +6,8 @@ import { matchPattern, readPath } from '../policy/accessPolicy';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
- * Whether a state-changing request (POST, PUT, PATCH, DELETE) was sent by a page on another origin.
+ * Whether a state-changing request (POST, PUT, PATCH, DELETE, or a WebSocket handshake) was sent by a
+ * page on another origin.
  * This is the Fetch Metadata check with an `Origin` fallback, as OWASP's CSRF guidance describes:
  *
  * - `Sec-Fetch-Site` (sent by all current browsers) of `same-origin` is ours; `none` (typed into the
@@ -18,7 +19,10 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  * An origin listed in `trustedOrigins` counts as ours. A page can't set either header itself.
  */
 export function isCrossOrigin(request: Request, url: URL, env: StartupAPIEnv, trustedOrigins: readonly string[] = []): boolean {
-  if (SAFE_METHODS.has(request.method.toUpperCase())) return false;
+  // A WebSocket handshake is a GET, but it opens a channel the page can then send anything over, and
+  // browsers don't apply the same-origin policy to it: check it like a state change.
+  const webSocket = request.headers.get('Upgrade')?.toLowerCase() === 'websocket';
+  if (SAFE_METHODS.has(request.method.toUpperCase()) && !webSocket) return false;
 
   const origin = request.headers.get('Origin');
   const fetchSite = request.headers.get('Sec-Fetch-Site');
@@ -47,8 +51,8 @@ export function isCrossOrigin(request: Request, url: URL, env: StartupAPIEnv, tr
  *
  * Returns a 403 response to send, or null when the request may proceed.
  */
-export function rejectCrossOrigin(request: Request, url: URL, env: StartupAPIEnv, trustedOrigins: readonly string[] = []): Response | null {
-  return isCrossOrigin(request, url, env, trustedOrigins) ? crossOriginRefused() : null;
+export function rejectCrossOrigin(request: Request, url: URL, env: StartupAPIEnv): Response | null {
+  return isCrossOrigin(request, url, env) ? crossOriginRefused() : null;
 }
 
 /** Whether a request path matches one of the patterns exempt from the origin check. */

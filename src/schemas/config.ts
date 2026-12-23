@@ -153,7 +153,8 @@ export const CsrfConfigSchema = z.object({
   protect_origin: z.boolean().default(true),
   /**
    * Other origins whose pages may make state-changing requests as the logged-in visitor, e.g.
-   * `'https://www.example.com'` for a frontend on a sibling subdomain. Scheme and host only.
+   * `'https://www.example.com'` for a frontend on a sibling subdomain. Scheme and host only. Applies to
+   * requests forwarded to the origin; the framework's own routes accept only their own origin.
    */
   trusted_origins: z
     .array(

@@ -162,6 +162,27 @@ describe('CSRF protection on requests forwarded to the origin', () => {
     expect((origin.mock.calls[0][0] as Request).headers.get('X-StartupAPI-User-Id')).toBeNull();
   });
 
+  it('refuses a logged-in WebSocket handshake from another origin, and allows our own', async () => {
+    const { id, cookie } = await signedIn();
+    const upgrade = (headers: Record<string, string>): RequestInit => ({
+      headers: { Cookie: cookie, Upgrade: 'websocket', Connection: 'Upgrade', ...headers },
+    });
+    // Browsers send Origin on the handshake; not all of them send Sec-Fetch-Site with it.
+    for (const headers of [SIBLING, CROSS_SITE, { Origin: 'https://www.example.com' }]) {
+      const res = await send({}, '/live', upgrade(headers));
+      expect(res.status).toBe(403);
+    }
+    expect(origin).not.toHaveBeenCalled();
+
+    const res = await send({}, '/live', upgrade({ Origin: 'http://example.com' }));
+    expect(res.status).toBe(200);
+    expect((origin.mock.calls[0][0] as Request).headers.get('X-StartupAPI-User-Id')).toBe(id.toString());
+
+    // Without a session nothing is attached, so the origin decides.
+    const anonymous = await send({}, '/live', { headers: { Upgrade: 'websocket', Connection: 'Upgrade', ...CROSS_SITE } });
+    expect(anonymous.status).toBe(200);
+  });
+
   it('leaves logged-in cross-origin reads alone', async () => {
     const { cookie } = await signedIn();
     const res = await send({}, '/page', { headers: { Cookie: cookie, ...CROSS_SITE } });
@@ -178,15 +199,15 @@ describe('CSRF protection on requests forwarded to the origin', () => {
     expect((await send(config, '/settings', post({ 'Sec-Fetch-Site': 'same-site' }, cookie))).status).toBe(403);
   });
 
-  it('applies trusted origins to the framework routes too', async () => {
+  it('does not apply trusted origins to the framework routes', async () => {
     const { id, cookie } = await signedIn();
     const res = await send({ csrf: { trusted_origins: ['https://www.example.com'] } }, '/users/api/me/profile', {
       method: 'POST',
       headers: { Cookie: cookie, 'Content-Type': 'text/plain', ...SIBLING },
       body: JSON.stringify({ name: 'From www' }),
     });
-    expect(res.status).toBe(200);
-    expect(await nameOf(id)).toBe('From www');
+    expect(res.status).toBe(403);
+    expect(await nameOf(id)).not.toBe('From www');
   });
 
   it('skips exempt paths, matched like access-policy patterns', async () => {

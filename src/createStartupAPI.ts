@@ -362,7 +362,9 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
     // Every other state-changing framework route must come from our own pages (CSRF). The webhook above
     // is server-to-server and authenticated by its signature instead.
     if (url.pathname.startsWith(usersPathNormalized)) {
-      const crossOrigin = rejectCrossOrigin(request, url, env, csrf.trusted_origins);
+      // csrf.trusted_origins is deliberately not passed: those origins may act as the visitor against
+      // the origin, not against accounts, login methods and the admin API.
+      const crossOrigin = rejectCrossOrigin(request, url, env);
       if (crossOrigin) return crossOrigin;
     }
 
