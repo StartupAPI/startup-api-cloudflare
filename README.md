@@ -208,6 +208,48 @@ providers: {
 
 With `apiAccess`, StartupAPI stores the provider's access and refresh tokens, encrypted. For Google it also requests offline access (a refresh token), and for atproto it stores the DPoP key the tokens are bound to. When a user removes a login method or an admin deletes a user, StartupAPI revokes that provider's tokens where the provider supports it (Google, Twitch) and then deletes them. Turning `apiAccess` off later clears the stored tokens on the next deploy.
 
+### Login security by provider
+
+Every provider logs users in with OAuth 2.0, but providers differ in which protections they offer on top of it. The table shows, for each protection, whether the provider offers it and whether StartupAPI uses it. Providers are ordered from the most protections to the fewest.
+
+✅ used &nbsp;·&nbsp; 🟡 offered by the provider, not used yet &nbsp;·&nbsp; ➖ not offered by the provider
+
+| Protection                                                                         | What it stops                                                               |  atproto  |  Google   |  Twitch   |  Patreon  |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | :-------: | :-------: | :-------: | :-------: |
+| [Authorization code flow](https://www.rfc-editor.org/rfc/rfc6749#section-4.1)      | Tokens never pass through the browser's address bar                         |    ✅     |    ✅     |    ✅     |    ✅     |
+| [`state` bound to the browser](https://www.rfc-editor.org/rfc/rfc9700#section-4.7) | A login started by someone else being finished in your browser (login CSRF) |    ✅     |    ✅     |    ✅     |    ✅     |
+| [PKCE](https://www.rfc-editor.org/rfc/rfc7636)                                     | A stolen or planted authorization code being redeemed                       |    ✅     | 🟡 [#168] | 🟡 [#168] |    ➖     |
+| [Issuer check (`iss`)](https://www.rfc-editor.org/rfc/rfc9207)                     | A response from one login server being accepted as another's (mix-up)       |    ✅     | 🟡 [#168] |    ➖     |    ➖     |
+| [Pushed authorization requests (PAR)](https://www.rfc-editor.org/rfc/rfc9126)      | Login request parameters being read or changed in the browser               |    ✅     |    ➖     |    ➖     |    ➖     |
+| [DPoP](https://www.rfc-editor.org/rfc/rfc9449)                                     | A stolen token being used by anyone but the holder of our key               |    ✅     |    ➖     |    ➖     |    ➖     |
+| [Token revocation](https://www.rfc-editor.org/rfc/rfc7009)                         | A removed login or deleted user leaving a working grant behind              |    🟡     |    ✅     |    ✅     |    ➖     |
+| **In use / offered**                                                               |                                                                             | **6 / 7** | **3 / 5** | **3 / 4** | **2 / 2** |
+
+How the application proves its own identity also differs:
+
+|                          | atproto                                                                                                                                                                                     | Google, Twitch, Patreon                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Client identity          | A public [client metadata document](https://atproto.com/specs/oauth#clients) served by the worker. There is no shared secret to leak; tokens are bound to a per-login key with DPoP instead | A client ID and client secret from the provider's console, sent when the code is exchanged |
+| Who vouches for the user | Any server can host an account, so StartupAPI checks that the user ID in the token belongs to an identity hosted by the server that issued it                                               | The provider is the only authority for its own users                                       |
+
+Reading the table:
+
+- **atproto** offers the full set that current OAuth guidance asks for, because its [OAuth profile](https://atproto.com/specs/oauth) makes PKCE, PAR and DPoP mandatory, and StartupAPI uses all of it. Revocation at the user's server is not called yet.
+- **Google** and **Twitch** offer PKCE, and Google also the issuer check; using them is tracked in [#168]. Until then these logins rest on the client secret and the `state` check, which is the baseline the OAuth 2.0 specification requires.
+- **Patreon** offers only the baseline, and StartupAPI uses all of it.
+
+Independently of the provider, StartupAPI keeps provider tokens only when something uses them and encrypts them at rest (see [Provider tokens and API access](#provider-tokens-and-api-access)), and keeps the login `state` in an encrypted, HttpOnly cookie.
+
+Where this comes from, so you can check it:
+
+- The standards: [OAuth 2.0 (RFC 6749)](https://www.rfc-editor.org/rfc/rfc6749), [OAuth 2.0 Security Best Current Practice (RFC 9700)](https://www.rfc-editor.org/rfc/rfc9700), and the [OAuth 2.1 draft](https://datatracker.ietf.org/doc/draft-ietf-oauth-v2-1/), which folds PKCE into the core. [oauth.net](https://oauth.net/2/) has short introductions to each.
+- What each provider offers, from the metadata its login server publishes: [Google](https://accounts.google.com/.well-known/openid-configuration), [Twitch](https://id.twitch.tv/oauth2/.well-known/openid-configuration), and for atproto each account's own server, for example [bsky.social](https://bsky.social/.well-known/oauth-authorization-server). Look for `code_challenge_methods_supported` (PKCE), `pushed_authorization_request_endpoint` (PAR), `dpop_signing_alg_values_supported` (DPoP), `authorization_response_iss_parameter_supported` (issuer check) and `revocation_endpoint`. Patreon publishes no metadata; its [API documentation](https://docs.patreon.com/#oauth) describes the plain authorization code flow only.
+- Provider documentation: [Google](https://developers.google.com/identity/protocols/oauth2/web-server), [Twitch](https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/), [atproto](https://atproto.com/specs/oauth).
+
+Checked against the providers' published metadata in December 2026.
+
+[#168]: https://github.com/StartupAPI/startup-api-cloudflare/issues/168
+
 ### What is stored, and how it's protected
 
 - **Provider tokens** (only for providers that keep them, see above) are encrypted with AES-256-GCM. Each value is bound to its credential, so it can't be copied to another row. The key derives from `TOKEN_ENCRYPTION_KEY` if you set one (`npx wrangler secret put TOKEN_ENCRYPTION_KEY`), otherwise from `SESSION_SECRET`. You can add `TOKEN_ENCRYPTION_KEY` later; tokens encrypted before still decrypt.
