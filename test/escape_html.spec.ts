@@ -2,11 +2,19 @@ import { env } from 'cloudflare:test';
 import { describe, it, expect } from 'vitest';
 import { decode, escape as heEscape } from 'he';
 // @ts-expect-error plain JavaScript on purpose: its text is compared with the copies in public/
-import { escapeHtml } from './helpers/escapeHtml.canonical.js';
+import { escapeHtml, SafeMarkup, rawHtml, safeHtml } from './helpers/escapeHtml.canonical.js';
+import { safeHtml as serverSafeHtml, rawHtml as serverRawHtml } from '../src/safeHtml';
 const squeeze = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 /** The function exactly as written in the canonical file. */
 const CANONICAL = squeeze(escapeHtml.toString());
+
+/** The auto-escaping tag exactly as written in its canonical file: the class and the two functions. */
+const CANONICAL_TAG: Record<string, string> = {
+  'class SafeMarkup {': squeeze(SafeMarkup.toString()),
+  'function rawHtml(': squeeze(rawHtml.toString()),
+  'function safeHtml(': squeeze(safeHtml.toString()),
+};
 
 const COPY_PATHS = ['/users/power-strip.js', '/users/profile.html', '/users/accounts.html', '/users/admin/index.html'];
 
@@ -108,5 +116,127 @@ describe('pages never paste values into inline JavaScript', () => {
         expect(handler, `${file}: pass values through data-* attributes instead`).not.toContain('${');
       }
     }
+  });
+});
+
+describe('safeHtml`` (browser side)', () => {
+  const XSS = `<img src=x onerror="alert('1')">`;
+
+  it('is the same text in every page that carries a copy', async () => {
+    expect(CANONICAL_TAG['class SafeMarkup {']).toContain('class SafeMarkup {');
+    expect(CANONICAL_TAG['function rawHtml(']).toContain('function rawHtml(markup)');
+    expect(CANONICAL_TAG['function safeHtml(']).toContain('function safeHtml(strings, ...values)');
+    for (const [file, source] of Object.entries(await shippedCopies())) {
+      for (const [start, text] of Object.entries(CANONICAL_TAG)) {
+        const copies = squeeze(source).split(start).length - 1;
+        expect(copies, `${file} must define "${start}" exactly once`).toBe(1);
+        expect(squeeze(source), `${file} has a different "${start}"`).toContain(text);
+      }
+      // Nothing else may make a SafeMarkup: the copies of rawHtml() and safeHtml`` are the only two places.
+      expect(squeeze(source).split('new SafeMarkup(').length - 1, `${file} creates SafeMarkup outside the tag`).toBe(2);
+    }
+  });
+
+  it('returns an object that turns into its markup when assigned to innerHTML', () => {
+    const out = safeHtml`<b>bold</b>`;
+    expect(out).toBeInstanceOf(SafeMarkup);
+    expect(String(out)).toBe('<b>bold</b>');
+    expect(`${out}`).toBe('<b>bold</b>');
+    expect(String(safeHtml``)).toBe('');
+  });
+
+  it('escapes values in element text and in attributes', () => {
+    expect(String(safeHtml`<td title="${XSS}">${XSS}</td>`)).toBe(`<td title="${escapeHtml(XSS)}">${escapeHtml(XSS)}</td>`);
+    expect(String(safeHtml`<a title='${`' onfocus='alert(1)`}'>x</a>`)).toBe(`<a title='&#39; onfocus=&#39;alert(1)'>x</a>`);
+    expect(String(safeHtml`${'a'}-${'<'}-${'c'}`)).toBe('a-&#60;-c');
+  });
+
+  it('leaves no markup-significant character from a value in the output, for every payload', () => {
+    for (const payload of PAYLOADS) {
+      const out = String(safeHtml`<p title="${payload}">${payload}</p>`);
+      expect(out, payload).toBe(`<p title="${escapeHtml(payload)}">${escapeHtml(payload)}</p>`);
+      const inner = out.slice('<p title="'.length, -'</p>'.length).replace('">', '');
+      expect(inner, payload).not.toMatch(/[<>"'`]/);
+      // The browser reads back exactly what was put in.
+      expect(decode(escapeHtml(payload)), payload).toBe(payload);
+    }
+  });
+
+  it('inserts nested templates as markup, without escaping them twice', () => {
+    const badge = safeHtml`<span class="badge">${XSS}</span>`;
+    const out = String(safeHtml`<div>${badge}</div>`);
+    expect(out).toBe(`<div><span class="badge">${escapeHtml(XSS)}</span></div>`);
+    expect(out).not.toContain('&#38;#');
+    // Three levels deep, still escaped exactly once.
+    expect(String(safeHtml`${safeHtml`${safeHtml`${'&'}`}`}`)).toBe('&#38;');
+  });
+
+  it('escapes a string that only looks like the result of a template', () => {
+    expect(String(safeHtml`${String(safeHtml`<b>x</b>`)}`)).toBe('&#60;b&#62;x&#60;/b&#62;');
+    // Data parsed from JSON can never pass for markup.
+    expect(String(safeHtml`${JSON.parse('{"markup":"<b>x</b>"}')}`)).toBe('[object Object]');
+    expect(String(safeHtml`${{ markup: '<b>', toString: () => '<i>' }}`)).toBe('&#60;i&#62;');
+  });
+
+  it('renders arrays item by item, with no separator', () => {
+    const rows = ['a', '<b>', 'c'].map((name) => safeHtml`<li>${name}</li>`);
+    expect(String(safeHtml`<ul>${rows}</ul>`)).toBe('<ul><li>a</li><li>&#60;b&#62;</li><li>c</li></ul>');
+    expect(String(safeHtml`${['<', safeHtml`<br>`, null, ['>', false, 0]]}`)).toBe('&#60;<br>&#62;0');
+    expect(String(safeHtml`<ul>${[]}</ul>`)).toBe('<ul></ul>');
+  });
+
+  it('renders null, undefined and false as nothing, and other values as text', () => {
+    expect(String(safeHtml`[${null}][${undefined}][${false}]`)).toBe('[][][]');
+    expect(String(safeHtml`[${0}][${''}][${true}][${1.5}]`)).toBe('[0][][true][1.5]');
+    const isCurrent = false;
+    expect(String(safeHtml`<i>${isCurrent && safeHtml`<b>current</b>`}</i>`)).toBe('<i></i>');
+    expect(String(safeHtml`<i>${isCurrent ? safeHtml`<b>current</b>` : ''}</i>`)).toBe('<i></i>');
+  });
+
+  it('builds conditional attributes from nested templates', () => {
+    const locked = (title: string | null) => safeHtml`<button ${title ? safeHtml`disabled title="${title}"` : ''}>Remove</button>`;
+    expect(String(locked(null))).toBe('<button >Remove</button>');
+    expect(String(locked(`"><script>`))).toBe('<button disabled title="&#34;&#62;&#60;script&#62;">Remove</button>');
+    // The same fragment as a plain string is escaped, so it shows up broken instead of becoming markup.
+    expect(String(safeHtml`<button ${'disabled title="x"'}>`)).toBe('<button disabled title=&#34;x&#34;>');
+  });
+
+  it('rawHtml() inserts constant markup as is', () => {
+    const ICON = '<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>';
+    expect(rawHtml(ICON)).toBeInstanceOf(SafeMarkup);
+    expect(String(rawHtml(ICON))).toBe(ICON);
+    expect(String(safeHtml`<span>${rawHtml(ICON)}</span>${ICON}`)).toBe(`<span>${ICON}</span>${escapeHtml(ICON)}`);
+  });
+});
+
+describe('safeHtml`` (server side, src/safeHtml.ts)', () => {
+  it('escapes with he, so server-rendered pages keep their entity spelling', () => {
+    expect(String(serverSafeHtml`<p title="${`&<>"'\``}">x</p>`)).toBe(`<p title="${heEscape(`&<>"'\``)}">x</p>`);
+    expect(String(serverSafeHtml`${'<b>'}`)).toBe('&lt;b&gt;');
+  });
+
+  it('gives the same result as the browser tag once entities are decoded, for every payload', () => {
+    for (const payload of PAYLOADS) {
+      const server = String(serverSafeHtml`<p title="${payload}">${payload}</p>`);
+      const browser = String(safeHtml`<p title="${payload}">${payload}</p>`);
+      expect(server, payload).toBe(`<p title="${heEscape(payload)}">${heEscape(payload)}</p>`);
+      expect(decode(server), payload).toBe(decode(browser));
+    }
+  });
+
+  it('follows the same rules for nesting, arrays, falsy values and rawHtml()', () => {
+    const cases = <T>(tag: (strings: TemplateStringsArray, ...values: any[]) => T, raw: (markup: string) => T) => [
+      tag`<div>${tag`<b>${'<'}</b>`}</div>`,
+      tag`${['<', tag`<br>`, null, ['>', false, 0]]}`,
+      tag`[${null}][${undefined}][${false}][${0}][${''}]`,
+      tag`<button ${tag`disabled title="${'"'}"`}>`,
+      tag`${raw('<svg/>')}${'<svg/>'}`,
+      tag`${String(tag`<b>x</b>`)}`,
+    ];
+    const server = cases(serverSafeHtml, serverRawHtml).map((out) => decode(String(out)));
+    const browser = cases(safeHtml, rawHtml).map((out) => decode(String(out)));
+    expect(server).toEqual(browser);
+    expect(String(serverSafeHtml`${serverSafeHtml`${serverSafeHtml`${'&'}`}`}`)).toBe('&amp;');
+    expect(String(serverSafeHtml`${String(serverSafeHtml`<b>x</b>`)}`)).toBe('&lt;b&gt;x&lt;/b&gt;');
   });
 });

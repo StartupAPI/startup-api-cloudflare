@@ -612,6 +612,33 @@
         return String(value ?? '').replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
       }
 
+      // The auto-escaping template tag: safeHtml`<b title="${x}">${y}</b>` escapes x and y, unless a value is
+      // itself the result of safeHtml`` or rawHtml() (then it is inserted as is). Arrays are rendered item by
+      // item; null, undefined and false render as nothing. rawHtml() is only for constant markup.
+      // Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
+      class SafeMarkup {
+        constructor(markup) {
+          this.markup = String(markup);
+        }
+        toString() {
+          return this.markup;
+        }
+      }
+
+      function rawHtml(markup) {
+        return new SafeMarkup(markup);
+      }
+
+      function safeHtml(strings, ...values) {
+        const render = (value) => {
+          if (value instanceof SafeMarkup) return value.markup;
+          if (Array.isArray(value)) return value.map(render).join('');
+          if (value === null || value === undefined || value === false) return '';
+          return escapeHtml(value);
+        };
+        return new SafeMarkup(strings.reduce((out, part, i) => out + render(values[i - 1]) + part));
+      }
+
       function getPlans() {
         if (availablePlans.length > 0) return availablePlans;
         const ssrPlans = document.body.getAttribute('data-ssr-plans');
@@ -633,12 +660,12 @@
 
       function planBadge(slug) {
         return slug
-          ? `<span class="label label-plan">${escapeHtml(planName(slug))}</span>`
-          : '<span class="label label-admin">NO PLAN</span>';
+          ? safeHtml`<span class="label label-plan">${planName(slug)}</span>`
+          : safeHtml`<span class="label label-admin">NO PLAN</span>`;
       }
 
       function roleBadge(role) {
-        return role === 1 ? '<span class="label label-admin">admin</span>' : '<span class="label">user</span>';
+        return role === 1 ? safeHtml`<span class="label label-admin">admin</span>` : safeHtml`<span class="label">user</span>`;
       }
 
       function populatePlanSelect(selectId, selectedValue) {
@@ -651,9 +678,9 @@
           formGroup.style.display = plans.length > 1 ? 'block' : 'none';
         }
 
-        select.innerHTML = plans
-          .map((p) => `<option value="${escapeHtml(p.slug)}" ${p.slug === selectedValue ? 'selected' : ''}>${escapeHtml(p.name)}</option>`)
-          .join('');
+        select.innerHTML = safeHtml`${plans.map(
+          (p) => safeHtml`<option value="${p.slug}" ${p.slug === selectedValue ? 'selected' : ''}>${p.name}</option>`,
+        )}`;
       }
 
       function formatDateTime(ms) {
@@ -713,49 +740,45 @@
 
       function renderUsers(users) {
         const tbody = document.getElementById('users-table');
-        tbody.innerHTML = users
-          .map(
-            (u) => `
+        tbody.innerHTML = safeHtml`${users.map(
+          (u) => safeHtml`
                 <tr>
-                    <td>${escapeHtml(u.id.substring(0, 8))}...</td>
+                    <td>${u.id.substring(0, 8)}...</td>
                     <td>
                       <div class="name-cell">
-                        <img class="avatar" src="${escapeHtml(u.picture || '')}" alt="" onerror="this.style.display='none'">
-                        <a href="${userUrl(u.id)}">${escapeHtml(u.name || u.email || u.id)}</a>
-                        ${u.is_admin ? '<span class="label label-admin">Admin</span>' : ''}
+                        <img class="avatar" src="${u.picture || ''}" alt="" onerror="this.style.display='none'">
+                        <a href="${userUrl(u.id)}">${u.name || u.email || u.id}</a>
+                        ${u.is_admin ? safeHtml`<span class="label label-admin">Admin</span>` : ''}
                       </div>
                     </td>
-                    <td>${escapeHtml(u.email || '-')}</td>
-                    <td>${escapeHtml(u.provider || '-')}</td>
+                    <td>${u.email || '-'}</td>
+                    <td>${u.provider || '-'}</td>
                     <td>${new Date(u.created_at).toLocaleDateString()}</td>
                 </tr>
             `,
-          )
-          .join('');
+        )}`;
       }
 
       function renderAccounts(accounts) {
         const tbody = document.getElementById('accounts-table');
-        tbody.innerHTML = accounts
-          .map(
-            (a) => `
+        tbody.innerHTML = safeHtml`${accounts.map(
+          (a) => safeHtml`
                 <tr>
-                    <td>${escapeHtml(a.id.substring(0, 8))}...</td>
-                    <td><a href="${accountUrl(a.id)}">${escapeHtml(a.name || a.id)}</a></td>
-                    <td>${escapeHtml(a.status || '-')}</td>
-                    <td>${escapeHtml(planName(a.plan) || '-')}</td>
+                    <td>${a.id.substring(0, 8)}...</td>
+                    <td><a href="${accountUrl(a.id)}">${a.name || a.id}</a></td>
+                    <td>${a.status || '-'}</td>
+                    <td>${planName(a.plan) || '-'}</td>
                     <td>${a.member_count || 0}</td>
                     <td>${new Date(a.created_at).toLocaleDateString()}</td>
                 </tr>
             `,
-          )
-          .join('');
+        )}`;
       }
 
       function openCreateAccount() {
         const ownerSelect = document.getElementById('create-account-owner');
         // Reset and populate owners from currentUsers
-        ownerSelect.innerHTML = '<option value="">-- No Owner --</option>';
+        ownerSelect.innerHTML = safeHtml`<option value="">-- No Owner --</option>`;
         currentUsers.forEach((u) => {
           const option = document.createElement('option');
           option.value = u.id;
@@ -809,10 +832,10 @@
 
       // Status label for a feature: shut down, rolled out to all users, on, or off.
       function featureStatusLabel(f) {
-        if (f.emergency_shutdown) return '<span class="label label-down">down</span>';
-        if (f.rolled_out_to_all_users) return '<span class="label label-all-users">all users</span>';
-        if (f.enabled) return '<span class="label label-on">on</span>';
-        return '<span class="label">off</span>';
+        if (f.emergency_shutdown) return safeHtml`<span class="label label-down">down</span>`;
+        if (f.rolled_out_to_all_users) return safeHtml`<span class="label label-all-users">all users</span>`;
+        if (f.enabled) return safeHtml`<span class="label label-on">on</span>`;
+        return safeHtml`<span class="label">off</span>`;
       }
 
       function percentOf(count, total) {
@@ -827,22 +850,21 @@
       }
 
       function renderFeatures({ features, total_users, total_accounts }) {
-        document.getElementById('features-table').innerHTML = features
-          .map((f) => {
-            const allUsers = f.rolled_out_to_all_users;
-            const userPercent = percentOf(f.user_count, total_users);
-            const accountPercent = percentOf(f.account_count, total_accounts);
-            return `
+        document.getElementById('features-table').innerHTML = safeHtml`${features.map((f) => {
+          const allUsers = f.rolled_out_to_all_users;
+          const userPercent = percentOf(f.user_count, total_users);
+          const accountPercent = percentOf(f.account_count, total_accounts);
+          return safeHtml`
                 <tr class="${f.enabled ? 'feature-enabled' : 'feature-disabled'}">
                     <td>${featureStatusLabel(f)}</td>
-                    <td>${escapeHtml(f.name)}${featureDescriptionHtml(f)}</td>
-                    <td ${allUsers ? 'colspan="2"' : ''}>
+                    <td>${f.name}${featureDescriptionHtml(f)}</td>
+                    <td ${allUsers ? safeHtml`colspan="2"` : ''}>
                       <label><input type="checkbox" ${allUsers ? 'checked' : ''} disabled /> All users</label>
                     </td>
                     ${
                       allUsers
                         ? ''
-                        : `<td>
+                        : safeHtml`<td>
                       <div class="rollout">
                         <div class="progress"><div style="width: ${userPercent}%"></div></div>
                         <span>${f.user_count} users (${userPercent}%)</span>
@@ -853,12 +875,11 @@
                     }
                 </tr>
             `;
-          })
-          .join('');
+        })}`;
       }
 
       function featureDescriptionHtml(f) {
-        return f.description ? `<span class="feature-description">${escapeHtml(f.description)}</span>` : '';
+        return f.description ? safeHtml`<span class="feature-description">${f.description}</span>` : '';
       }
 
       // ---------------------------------------------------------------
@@ -872,53 +893,56 @@
           return;
         }
         document.title = `${user.name || user.email || user.id} – Admin`;
-        document.getElementById('user-title').innerHTML = `
-          ${user.picture ? `<img class="avatar" src="${escapeHtml(user.picture)}" alt="" onerror="this.style.display='none'">` : ''}
-          ${escapeHtml(user.name || user.email || user.id)}
-          <span class="entity-id">(ID: ${escapeHtml(user.id)})</span>
-          ${user.is_admin ? '<span class="label label-admin">system admin</span>' : ''}`;
-        document.getElementById('user-email').innerHTML = user.email
-          ? `&#9993; <a href="mailto:${escapeHtml(user.email)}">${escapeHtml(user.email)}</a>`
-          : '<span class="muted">No email</span>';
-        document.getElementById('user-registered').innerHTML = user.created_at
-          ? `<b>Registered:</b> ${escapeHtml(formatDateTime(user.created_at))} <span class="label">${escapeHtml(daysAgo(user.created_at))}</span>`
-          : '';
-        document.getElementById('user-provider').innerHTML = user.provider ? `<b>Signed up with:</b> ${escapeHtml(user.provider)}` : '';
+        document.getElementById('user-title').innerHTML = safeHtml`
+          ${user.picture ? safeHtml`<img class="avatar" src="${user.picture}" alt="" onerror="this.style.display='none'">` : ''}
+          ${user.name || user.email || user.id}
+          <span class="entity-id">(ID: ${user.id})</span>
+          ${user.is_admin ? safeHtml`<span class="label label-admin">system admin</span>` : ''}`;
+        document.getElementById('user-email').innerHTML = safeHtml`${
+          user.email ? safeHtml`&#9993; <a href="mailto:${user.email}">${user.email}</a>` : safeHtml`<span class="muted">No email</span>`
+        }`;
+        document.getElementById('user-registered').innerHTML = safeHtml`${
+          user.created_at
+            ? safeHtml`<b>Registered:</b> ${formatDateTime(user.created_at)} <span class="label">${daysAgo(user.created_at)}</span>`
+            : ''
+        }`;
+        document.getElementById('user-provider').innerHTML =
+          safeHtml`${user.provider ? safeHtml`<b>Signed up with:</b> ${user.provider}` : ''}`;
         document.getElementById('edit-user-name').value = user.name || '';
         document.getElementById('edit-user-email').value = user.email || '';
 
         const credentials = user.credentials || [];
-        document.getElementById('user-credentials').innerHTML = credentials.length
-          ? credentials
-              .map(
+        document.getElementById('user-credentials').innerHTML = safeHtml`${
+          credentials.length
+            ? credentials.map(
                 (c) =>
-                  `<li><b>${escapeHtml(c.provider)}:</b> ${escapeHtml(c.handle || c.email || c.subject_id)}${
-                    c.created_at ? ` <span class="muted">(added ${escapeHtml(new Date(c.created_at).toLocaleDateString())})</span>` : ''
+                  safeHtml`<li><b>${c.provider}:</b> ${c.handle || c.email || c.subject_id}${
+                    c.created_at ? safeHtml` <span class="muted">(added ${new Date(c.created_at).toLocaleDateString()})</span>` : ''
                   }</li>`,
               )
-              .join('')
-          : '<li class="muted">None</li>';
+            : safeHtml`<li class="muted">None</li>`
+        }`;
 
         renderUserAccounts(memberships || []);
         await loadEntityFeatures('user');
       }
 
       function renderUserAccounts(memberships) {
-        document.getElementById('user-accounts-table').innerHTML = memberships.length
-          ? memberships
-              .map(
-                (m) => `
+        document.getElementById('user-accounts-table').innerHTML = safeHtml`${
+          memberships.length
+            ? memberships.map(
+                (m) => safeHtml`
             <tr>
-              <td><a href="${accountUrl(m.account_id)}">${escapeHtml(m.account?.name || m.account_id)}</a></td>
-              <td>${roleBadge(m.role)} ${m.is_current ? '<span class="label label-current">current</span>' : ''}</td>
+              <td><a href="${accountUrl(m.account_id)}">${m.account?.name || m.account_id}</a></td>
+              <td>${roleBadge(m.role)} ${m.is_current ? safeHtml`<span class="label label-current">current</span>` : ''}</td>
               <td>${planBadge(m.account?.plan)}</td>
               <td style="text-align: right">
-                <button class="secondary-btn" data-user-id="${escapeHtml(viewId)}" data-account-id="${escapeHtml(m.account_id)}" onclick="removeMembership(this.dataset.userId, this.dataset.accountId)">Remove</button>
+                <button class="secondary-btn" data-user-id="${viewId}" data-account-id="${m.account_id}" onclick="removeMembership(this.dataset.userId, this.dataset.accountId)">Remove</button>
               </td>
             </tr>`,
               )
-              .join('')
-          : '<tr><td colspan="4" class="muted">Not a member of any account</td></tr>';
+            : safeHtml`<tr><td colspan="4" class="muted">Not a member of any account</td></tr>`
+        }`;
       }
 
       async function impersonate(userId) {
@@ -972,16 +996,18 @@
           return;
         }
         document.title = `${account.name || account.id} – Admin`;
-        document.getElementById('account-title').innerHTML = `
-          Account: ${escapeHtml(account.name || account.id)}
-          <span class="entity-id">(ID: ${escapeHtml(account.id)})</span>`;
+        document.getElementById('account-title').innerHTML = safeHtml`
+          Account: ${account.name || account.id}
+          <span class="entity-id">(ID: ${account.id})</span>`;
         const active = (account.status || 'active') === 'active';
-        document.getElementById('account-status').innerHTML = `
-          <b>Status:</b> <span class="label ${active ? 'label-on' : 'label-admin'}">${escapeHtml(account.status || 'active')}</span>
+        document.getElementById('account-status').innerHTML = safeHtml`
+          <b>Status:</b> <span class="label ${active ? 'label-on' : 'label-admin'}">${account.status || 'active'}</span>
           &nbsp; <b>Current plan:</b> ${planBadge(account.plan)}`;
-        document.getElementById('account-created').innerHTML = account.created_at
-          ? `<b>Created:</b> ${escapeHtml(formatDateTime(account.created_at))} <span class="label">${escapeHtml(daysAgo(account.created_at))}</span>`
-          : '';
+        document.getElementById('account-created').innerHTML = safeHtml`${
+          account.created_at
+            ? safeHtml`<b>Created:</b> ${formatDateTime(account.created_at)} <span class="label">${daysAgo(account.created_at)}</span>`
+            : ''
+        }`;
         document.getElementById('edit-account-name').value = account.name || '';
         document.getElementById('edit-account-status').value = account.status || 'active';
         populatePlanSelect('edit-account-plan', account.plan || 'free');
@@ -991,30 +1017,30 @@
 
       async function loadAccountMembers() {
         const members = (await fetchAPI(`/accounts/${viewId}/members`)) || [];
-        document.getElementById('account-members-table').innerHTML = members.length
-          ? members
-              .map((m) => {
+        document.getElementById('account-members-table').innerHTML = safeHtml`${
+          members.length
+            ? members.map((m) => {
                 const name = m.user ? m.user.name || m.user.email || m.user_id : m.user_id;
                 const nextRole = m.role === 1 ? 0 : 1;
-                return `
+                return safeHtml`
             <tr>
-              <td><a href="${userUrl(m.user_id)}">${escapeHtml(name)}</a></td>
+              <td><a href="${userUrl(m.user_id)}">${name}</a></td>
               <td>${roleBadge(m.role)}</td>
-              <td>${m.joined_at ? escapeHtml(new Date(m.joined_at).toLocaleDateString()) : '-'}</td>
+              <td>${m.joined_at ? new Date(m.joined_at).toLocaleDateString() : '-'}</td>
               <td style="text-align: right">
-                <button class="secondary-btn" data-user-id="${escapeHtml(m.user_id)}" data-role="${nextRole}" onclick="setMemberRole(this.dataset.userId, Number(this.dataset.role))">${nextRole === 1 ? 'Make admin' : 'Make user'}</button>
-                <button class="secondary-btn" data-user-id="${escapeHtml(m.user_id)}" data-account-id="${escapeHtml(viewId)}" onclick="removeMembership(this.dataset.userId, this.dataset.accountId)">Remove</button>
+                <button class="secondary-btn" data-user-id="${m.user_id}" data-role="${nextRole}" onclick="setMemberRole(this.dataset.userId, Number(this.dataset.role))">${nextRole === 1 ? 'Make admin' : 'Make user'}</button>
+                <button class="secondary-btn" data-user-id="${m.user_id}" data-account-id="${viewId}" onclick="removeMembership(this.dataset.userId, this.dataset.accountId)">Remove</button>
               </td>
             </tr>`;
               })
-              .join('')
-          : '<tr><td colspan="4" class="muted">No users in this account</td></tr>';
+            : safeHtml`<tr><td colspan="4" class="muted">No users in this account</td></tr>`
+        }`;
       }
 
       async function loadMemberCandidates() {
         const users = (await fetchAPI('/users')) || [];
         const select = document.getElementById('add-member-user');
-        select.innerHTML = '<option value="">-- Select User --</option>';
+        select.innerHTML = safeHtml`<option value="">-- Select User --</option>`;
         users.forEach((u) => {
           const option = document.createElement('option');
           option.value = u.id;
@@ -1081,38 +1107,36 @@
 
       function renderEntityFeatures() {
         const { kind, features } = featuresEntity;
-        document.getElementById(`${kind}-features-list`).innerHTML = features
-          .map((f) => {
-            const checked = f.rolled_out_to_all_users || f.override || (kind === 'account' && !!f.plan);
-            let itemClass = '';
-            let title = '';
-            if (f.emergency_shutdown) {
-              itemClass = 'shut-down';
-              title = 'Feature is shut down due to emergency';
-            } else if (!f.enabled) {
-              itemClass = 'disabled';
-              title = 'Feature is disabled';
-            }
+        document.getElementById(`${kind}-features-list`).innerHTML = safeHtml`${features.map((f) => {
+          const checked = f.rolled_out_to_all_users || f.override || (kind === 'account' && !!f.plan);
+          let itemClass = '';
+          let title = '';
+          if (f.emergency_shutdown) {
+            itemClass = 'shut-down';
+            title = 'Feature is shut down due to emergency';
+          } else if (!f.enabled) {
+            itemClass = 'disabled';
+            title = 'Feature is disabled';
+          }
 
-            let note = '';
-            if (f.enabled && f.rolled_out_to_all_users) {
-              note = '(Rolled out to all users)';
-            } else if (f.enabled && kind === 'account' && f.plan) {
-              note = `(Enabled by subscription plan: ${escapeHtml(f.plan.name)})`;
-            } else if (f.enabled && kind === 'user' && f.accounts.length > 0) {
-              note = `(Enabled in accounts: ${f.accounts.map((a) => `<a href="${accountUrl(a.id)}">${escapeHtml(a.name || a.id)}</a>`).join(', ')})`;
-            }
+          let note = '';
+          if (f.enabled && f.rolled_out_to_all_users) {
+            note = '(Rolled out to all users)';
+          } else if (f.enabled && kind === 'account' && f.plan) {
+            note = safeHtml`(Enabled by subscription plan: ${f.plan.name})`;
+          } else if (f.enabled && kind === 'user' && f.accounts.length > 0) {
+            note = safeHtml`(Enabled in accounts: ${f.accounts.map((a, i) => safeHtml`${i > 0 ? ', ' : ''}<a href="${accountUrl(a.id)}">${a.name || a.id}</a>`)})`;
+          }
 
-            return `
+          return safeHtml`
             <div class="feature-item ${itemClass}" title="${title}">
               <label>
-                <input type="checkbox" data-feature-id="${escapeHtml(f.id)}" ${checked ? 'checked' : ''} ${isFeatureEditable(f) ? '' : 'disabled'} />
-                <span>${escapeHtml(f.name)} <span class="muted">${note}</span>${featureDescriptionHtml(f)}</span>
+                <input type="checkbox" data-feature-id="${f.id}" ${checked ? 'checked' : ''} ${isFeatureEditable(f) ? '' : 'disabled'} />
+                <span>${f.name} <span class="muted">${note}</span>${featureDescriptionHtml(f)}</span>
               </label>
             </div>
           `;
-          })
-          .join('');
+        })}`;
         document.querySelector(`#${kind}-features-section .save-features`).disabled = !features.some(isFeatureEditable);
       }
 

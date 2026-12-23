@@ -183,6 +183,39 @@
     <div id="toast"></div>
 
     <script>
+      // HTML-escape a value for element text and quoted attribute values. Not for URLs, inline JavaScript
+      // or CSS. Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
+      function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
+      }
+
+      // The auto-escaping template tag: safeHtml`<b title="${x}">${y}</b>` escapes x and y, unless a value is
+      // itself the result of safeHtml`` or rawHtml() (then it is inserted as is). Arrays are rendered item by
+      // item; null, undefined and false render as nothing. rawHtml() is only for constant markup.
+      // Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
+      class SafeMarkup {
+        constructor(markup) {
+          this.markup = String(markup);
+        }
+        toString() {
+          return this.markup;
+        }
+      }
+
+      function rawHtml(markup) {
+        return new SafeMarkup(markup);
+      }
+
+      function safeHtml(strings, ...values) {
+        const render = (value) => {
+          if (value instanceof SafeMarkup) return value.markup;
+          if (Array.isArray(value)) return value.map(render).join('');
+          if (value === null || value === undefined || value === false) return '';
+          return escapeHtml(value);
+        };
+        return new SafeMarkup(strings.reduce((out, part, i) => out + render(values[i - 1]) + part));
+      }
+
       const API_BASE = '/users/api';
       let currentAccountId = null;
       let currentUserRole = 0;
@@ -474,37 +507,36 @@
           if (!document.getElementById('invitations-section').hidden) loadInvitations();
 
           if (members.length === 0) {
-            list.innerHTML = '<p>No members found.</p>';
+            list.innerHTML = safeHtml`<p>No members found.</p>`;
             return;
           }
 
-          list.innerHTML = members
-            .map((m) => {
-              const isAdmin = m.role === 1;
-              const isSelf = m.user_id === currentUserId;
-              const name = escapeHtml(m.name);
-              const userId = escapeHtml(m.user_id);
-              const avatarContent = m.picture
-                ? `<img src="${escapeHtml(m.picture)}" class="member-avatar" alt="${name}" />`
-                : `<div class="member-avatar">
+          list.innerHTML = safeHtml`${members.map((m) => {
+            const isAdmin = m.role === 1;
+            const isSelf = m.user_id === currentUserId;
+            const name = m.name;
+            const userId = m.user_id;
+            const avatarContent = m.picture
+              ? safeHtml`<img src="${m.picture}" class="member-avatar" alt="${name}" />`
+              : safeHtml`<div class="member-avatar">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
                         <circle cx="12" cy="7" r="4"></circle>
                     </svg>
                    </div>`;
 
-              return `
+            return safeHtml`
               <div class="member-item">
                 <div class="member-info">
                   ${avatarContent}
                   <div class="member-details">
-                    <div class="member-name" title="${name}${isSelf ? ' (You)' : ''}"><span class="member-name-text">${name} ${isSelf ? '(You)' : ''}</span>${isAdmin ? '<span class="admin-badge">admin</span>' : ''}</div>
+                    <div class="member-name" title="${name}${isSelf ? ' (You)' : ''}"><span class="member-name-text">${name} ${isSelf ? '(You)' : ''}</span>${isAdmin ? safeHtml`<span class="admin-badge">admin</span>` : ''}</div>
                     ${
                       // Your own role can't be changed, and for an admin the badge already says it: no control.
                       isSelf && isAdmin
                         ? ''
-                        : `<div class="member-role">
-                      <select data-user-id="${userId}" onchange="updateRole(this.dataset.userId, this.value)" ${isSelf ? 'disabled title="You cannot change your own role"' : ''} class="role-select">
+                        : safeHtml`<div class="member-role">
+                      <select data-user-id="${userId}" onchange="updateRole(this.dataset.userId, this.value)" ${isSelf ? safeHtml`disabled title="You cannot change your own role"` : ''} class="role-select">
                         <option value="0" ${m.role === 0 ? 'selected' : ''}>Member</option>
                         <option value="1" ${m.role === 1 ? 'selected' : ''}>Admin</option>
                       </select>
@@ -512,15 +544,14 @@
                     }
                   </div>
                 </div>
-                <button class="remove-btn" data-user-id="${userId}" onclick="removeMember(this.dataset.userId)" ${isSelf ? 'disabled title="You cannot remove yourself"' : ''}>
+                <button class="remove-btn" data-user-id="${userId}" onclick="removeMember(this.dataset.userId)" ${isSelf ? safeHtml`disabled title="You cannot remove yourself"` : ''}>
                   Remove
                 </button>
               </div>
             `;
-            })
-            .join('');
+          })}`;
         } catch (e) {
-          list.innerHTML = `<p style="color: red;">${escapeHtml(e.message)}</p>`;
+          list.innerHTML = safeHtml`<p style="color: red;">${e.message}</p>`;
         }
       }
 
@@ -736,12 +767,6 @@
         } catch (e) {
           showToast(e.message);
         }
-      }
-
-      // HTML-escape a value for element text and quoted attribute values. Not for URLs, inline JavaScript
-      // or CSS. Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
-      function escapeHtml(value) {
-        return String(value ?? '').replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
       }
 
       function showToast(msg) {

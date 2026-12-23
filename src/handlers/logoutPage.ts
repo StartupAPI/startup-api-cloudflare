@@ -1,8 +1,7 @@
-import { escape as escapeHtml } from 'he';
-
 import type { StartupAPIEnv } from '../StartupAPIEnv';
 import type { CookieManager } from '../CookieManager';
 import { handleLogout } from './auth';
+import { safeHtml } from '../safeHtml';
 import { getUserFromSession } from './utils';
 
 /** Where to send the user after logging out (or cancelling): `return_url` if it's same-origin, else `/`. */
@@ -45,13 +44,13 @@ export async function handleLogoutRoute(
   }
 
   const action = `${url.pathname}${url.search}`;
-  const html = `<!doctype html>
+  const page = safeHtml`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Log out?</title>
-<link rel="stylesheet" href="${escapeHtml(usersPath)}style.css" />
+<link rel="stylesheet" href="${usersPath}style.css" />
 <style>
   body { margin: 0; padding: 1rem; box-sizing: border-box; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--text); }
   .card { background: var(--surface); border: 1px solid var(--border); padding: 2rem; border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,0.08); width: 320px; max-width: 100%; box-sizing: border-box; }
@@ -66,12 +65,12 @@ export async function handleLogoutRoute(
 <body>
   <main class="card">
     <h1>Log out?</h1>
-    <form method="POST" action="${escapeHtml(action)}"><button type="submit" autofocus>Log out</button></form>
-    <p><a href="${escapeHtml(back)}">Cancel</a></p>
+    <form method="POST" action="${action}"><button type="submit" autofocus>Log out</button></form>
+    <p><a href="${back}">Cancel</a></p>
   </main>
 </body>
 </html>`;
-  return new Response(request.method === 'HEAD' ? null : html, {
+  return new Response(request.method === 'HEAD' ? null : String(page), {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       // No scripts; the button can't be framed (clickjacking); never cached.

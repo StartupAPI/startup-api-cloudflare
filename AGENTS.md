@@ -45,11 +45,15 @@ Upgrades normally keep users logged in and their data intact. Until v1.0 there i
 
 Every value that comes from a user, an account or a login provider (names, emails, handles, account names, picture URLs, ids, error messages) is untrusted, including values an admin typed.
 
-- Never put such a value into HTML without escaping it. Use the escaping function, never a hand-written `replace`:
-  - Server (`src/`): `escape` from the `he` package. `renderSSR` escapes every `{{ssr:key}}` value for you; a key ending in `_html` is inserted as markup, so the function that builds it must escape each value itself.
-  - Browser (`public/`): `escapeHtml()`. The pages and the power strip each carry a copy that must stay identical to `test/helpers/escapeHtml.canonical.js`; `test/escape_html.spec.ts` fails if a copy differs. Change the canonical file and every copy together.
-- Prefer `textContent` (or `innerText`) over `innerHTML` when no markup is needed.
-- `escapeHtml()` is only correct for element text and attribute values in quotes (`title="${escapeHtml(x)}"`). It does not make a value safe anywhere else:
+- Build markup with the auto-escaping `safeHtml` tag: ``safeHtml`<td title="${name}">${name}</td>` ``. It escapes every `${...}` value, so a forgotten escape cannot happen. Never build markup with a plain template or string concatenation, and never call the escaping function by hand inside a `safeHtml` template (the value would be escaped twice).
+  - Server (`src/`): `safeHtml` from `src/safeHtml.ts` (it escapes with `escape` from the `he` package). `renderSSR` escapes every `{{ssr:key}}` value for you; a key ending in `_html` is inserted as markup, so the function that builds it must return a `safeHtml` template (converted with `String()` where it is handed to `renderSSR`). Pages built in a handler are `safeHtml` templates too.
+  - Browser (`public/`): `safeHtml`, built on `escapeHtml()`. The pages and the power strip each carry a copy of both that must stay identical to `test/helpers/escapeHtml.canonical.js`; `test/escape_html.spec.ts` fails if a copy differs. Change the canonical file and every copy together.
+  - A value is inserted as markup only when it is itself the result of `safeHtml` (nested fragments, lists built with `.map()`, conditional attributes such as ``${isSelf ? safeHtml`disabled title="..."` : ''}``). Arrays are rendered item by item; `null`, `undefined` and `false` render as nothing.
+  - `rawHtml()` inserts a string without escaping. Use it only for constant markup written in the source (an icon, a stylesheet): a string literal or an UPPER_CASE constant, never anything that contains a value.
+  - The tag is not called `html` because Prettier rewrites the contents of templates with that tag, which changes the markup.
+- Never assign a plain string or template to `innerHTML`, `outerHTML` or `insertAdjacentHTML`: only a `safeHtml` template, written at the assignment (``el.innerHTML = safeHtml`${this.menu(view)}` ``) so the lint rule can see it. Prefer `textContent` (or `innerText`) when no markup is needed.
+- `npm run lint` enforces this: `no-unsanitized` on the browser files, and `no-restricted-syntax` rules (see `eslint.config.mjs`) against markup in untagged templates or concatenation and against `rawHtml()` with anything but a constant, in `public/` and `src/`. Do not disable these rules; restructure the code.
+- Escaping (by `safeHtml` or `escapeHtml()`) is only correct for element text and attribute values in quotes (`title="${x}"`). It does not make a value safe anywhere else:
   - Inline JavaScript: never interpolate a value into an `on*` handler (`onclick="fn('${id}')"`). Put it in a `data-*` attribute and read it with `this.dataset`.
   - URLs: escaping does not stop `javascript:` links. Build `href`/`src` from a fixed prefix or `encodeURIComponent`, or check the scheme first.
   - Always quote attribute values. Never interpolate into `<script>`, `<style>` or `style="..."`.
@@ -94,7 +98,7 @@ This package handles login, sessions, accounts and billing for every app built o
 
 ### Output and XSS
 
-- Check every place that shows user-, account- or provider-controlled values against the rules in [Output and XSS](#output-and-xss) above: escaped with the escaping function, nothing interpolated into inline JavaScript, URLs built safely.
+- Check every place that shows user-, account- or provider-controlled values against the rules in [Output and XSS](#output-and-xss) above: markup built with the `safeHtml` tag, `rawHtml()` only on constants, nothing interpolated into inline JavaScript, URLs built safely.
 - Serve user-uploaded content only as an allowlisted, browser-displayable type with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`. Never accept or serve SVG or HTML as an image.
 - Redirect targets taken from input (`return_url`) must be checked to be same-origin.
 

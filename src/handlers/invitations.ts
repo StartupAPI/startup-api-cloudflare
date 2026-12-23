@@ -1,4 +1,3 @@
-import { escape as escapeHtml } from 'he';
 import { z } from 'zod';
 
 import type { StartupAPIEnv } from '../StartupAPIEnv';
@@ -7,6 +6,7 @@ import type { ProviderConfigs } from '../auth/providers';
 import { AccountDO } from '../storage/AccountDO';
 import { Plan } from '../billing/Plan';
 import { USER_NAME_MAX_LENGTH } from '../schemas/user';
+import { safeHtml } from '../safeHtml';
 import { getActiveProviders, getUserFromSession, isAdmin } from './utils';
 
 /** How long an invitation link stays valid. */
@@ -192,32 +192,32 @@ function invitePage(
   const provider = viewer?.provider ? viewer.provider.charAt(0).toUpperCase() + viewer.provider.slice(1) : '';
   const viewerDetails = viewer ? [viewer.email, provider].filter(Boolean).join(' · ') : '';
   const viewerBox = viewer
-    ? `<div class="viewer">
+    ? safeHtml`<div class="viewer">
          <span class="viewer-label">You are logged in as</span>
-         <strong>${escapeHtml(viewer.name)}</strong>
-         ${viewerDetails ? `<span>${escapeHtml(viewerDetails)}</span>` : ''}
+         <strong>${viewer.name}</strong>
+         ${viewerDetails ? safeHtml`<span>${viewerDetails}</span>` : ''}
        </div>`
     : '';
   // Logging out is a POST (CSRF-checked like the join); it comes back to this link, which then asks to log in.
   const switchUser =
     action && viewer
-      ? `<form method="POST" action="${escapeHtml(`${usersPath}logout?return_url=${encodeURIComponent(action)}`)}">
+      ? safeHtml`<form method="POST" action="${`${usersPath}logout?return_url=${encodeURIComponent(action)}`}">
            <button type="submit" class="secondary">Not you? Log in as someone else</button>
          </form>`
       : '';
   const form = action
-    ? `${viewerBox}
-       <form method="POST" action="${escapeHtml(action)}"><button type="submit">${viewer ? `Join as ${escapeHtml(viewer.name)}` : 'Join'}</button></form>
+    ? safeHtml`${viewerBox}
+       <form method="POST" action="${action}"><button type="submit">${viewer ? `Join as ${viewer.name}` : 'Join'}</button></form>
        ${switchUser}
        <p class="muted"><a href="/">Not now</a></p>`
-    : `<p class="muted"><a href="/">Go to the home page</a></p>`;
-  const html = `<!doctype html>
+    : safeHtml`<p class="muted"><a href="/">Go to the home page</a></p>`;
+  const page = safeHtml`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${escapeHtml(title)}</title>
-<link rel="stylesheet" href="${escapeHtml(usersPath)}style.css" />
+<title>${title}</title>
+<link rel="stylesheet" href="${usersPath}style.css" />
 <style>
   body { margin: 0; padding: 1rem; box-sizing: border-box; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--text); }
   .card { background: var(--surface); border: 1px solid var(--border); padding: 2rem; border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,0.08); width: 360px; max-width: 100%; box-sizing: border-box; }
@@ -238,13 +238,13 @@ function invitePage(
 </head>
 <body>
   <main class="card">
-    <h1>${escapeHtml(title)}</h1>
-    <p>${escapeHtml(message)}</p>
+    <h1>${title}</h1>
+    <p>${message}</p>
     ${form}
   </main>
 </body>
 </html>`;
-  return new Response(html, {
+  return new Response(String(page), {
     status,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
