@@ -4,6 +4,13 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## Unreleased
+
+### Added
+
+- Key rotation without logging anyone out. `SESSION_SECRET_PREVIOUS` and `TOKEN_ENCRYPTION_KEY_PREVIOUS` hold the old value while it is replaced: cookies and stored tokens under it are still read, and everything new uses the current key. Session cookies move to the new key as people use the site.
+- `npx startup-api-reencrypt` re-encrypts stored provider tokens under the current key through a new maintenance API (`/users/admin/api/maintenance/`), which accepts a system admin's session or the `MAINTENANCE_TOKEN` secret. See "Rotating keys" in the README.
+
 ## 0.13.13
 
 ### Upgrade notes

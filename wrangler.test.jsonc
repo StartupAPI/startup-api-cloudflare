@@ -46,6 +46,9 @@
   "vars": {
     "ENVIRONMENT": "test",
     "SESSION_SECRET": "dev-secret",
+    // Key rotation tests: a previous secret still accepted for decryption, and the maintenance API token.
+    "SESSION_SECRET_PREVIOUS": "previous-dev-secret-before-rotation",
+    "MAINTENANCE_TOKEN": "test-maintenance-token-0123456789abcdef",
     "ORIGIN_URL": "http://example.com",
     "ADMIN_IDS": "admin",
     "GOOGLE_CLIENT_ID": "google-id",

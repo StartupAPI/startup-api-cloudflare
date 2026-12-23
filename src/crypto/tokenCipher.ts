@@ -8,6 +8,9 @@ export interface TokenCipherEnv {
   SESSION_SECRET: string;
   /** Optional dedicated secret for stored provider tokens; without it the key derives from SESSION_SECRET. */
   TOKEN_ENCRYPTION_KEY?: string;
+  /** While rotating: the previous TOKEN_ENCRYPTION_KEY / SESSION_SECRET, still accepted for decryption. */
+  TOKEN_ENCRYPTION_KEY_PREVIOUS?: string;
+  SESSION_SECRET_PREVIOUS?: string;
 }
 
 /**
@@ -25,8 +28,15 @@ export class TokenCipher {
     return typeof value === 'string' && value.startsWith(PREFIX);
   }
 
+  /**
+   * Keys to try, current first: the key new values are encrypted with (TOKEN_ENCRYPTION_KEY, else
+   * SESSION_SECRET), then every other configured or previous secret, so values written under any of them
+   * still decrypt during a rotation until `reencrypt` has moved them to the current key.
+   */
   private secrets(): string[] {
-    const secrets = [this.env.TOKEN_ENCRYPTION_KEY, this.env.SESSION_SECRET].filter((s): s is string => !!s);
+    const { TOKEN_ENCRYPTION_KEY, TOKEN_ENCRYPTION_KEY_PREVIOUS, SESSION_SECRET, SESSION_SECRET_PREVIOUS } = this.env;
+    const current = TOKEN_ENCRYPTION_KEY || SESSION_SECRET;
+    const secrets = [current, TOKEN_ENCRYPTION_KEY_PREVIOUS, SESSION_SECRET, SESSION_SECRET_PREVIOUS].filter((s): s is string => !!s);
     return Array.from(new Set(secrets));
   }
 
@@ -48,29 +58,45 @@ export class TokenCipher {
 
   /** The stored value in the clear: decrypted, legacy plaintext as-is, or null when it can't be decrypted. */
   async decrypt(value: string | null | undefined, aad: string): Promise<string | null> {
-    if (value === null || value === undefined) return null;
-    if (!TokenCipher.isEncrypted(value)) return value;
+    const result = await this.inspect(value, aad);
+    if (result.state === 'undecryptable') {
+      console.error('[tokens] A stored token could not be decrypted (key changed?); treating it as missing');
+    }
+    return result.value;
+  }
+
+  /**
+   * What a stored value is: `current` (encrypted with the current key), `previous` (encrypted with an
+   * older key: re-encrypt it), `plaintext` (legacy: encrypt it), `undecryptable` (no configured key fits)
+   * or `empty`. Used by the key rotation tooling.
+   */
+  async inspect(
+    value: string | null | undefined,
+    aad: string,
+  ): Promise<{ state: 'empty' | 'plaintext' | 'current' | 'previous' | 'undecryptable'; value: string | null }> {
+    if (value === null || value === undefined || value === '') return { state: 'empty', value: null };
+    if (!TokenCipher.isEncrypted(value)) return { state: 'plaintext', value };
     let combined: Uint8Array;
     try {
       combined = fromBase64Url(value.slice(PREFIX.length));
     } catch {
-      return null;
+      return { state: 'undecryptable', value: null };
     }
     const iv = combined.slice(0, 12);
     const ciphertext = combined.slice(12);
-    for (const secret of this.secrets()) {
+    const secrets = this.secrets();
+    for (let i = 0; i < secrets.length; i++) {
       try {
         const plain = await crypto.subtle.decrypt(
           { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(aad) },
-          await deriveKey(secret, PURPOSE),
+          await deriveKey(secrets[i], PURPOSE),
           ciphertext,
         );
-        return new TextDecoder().decode(plain);
+        return { state: i === 0 ? 'current' : 'previous', value: new TextDecoder().decode(plain) };
       } catch {
         // Not this key; try the next.
       }
     }
-    console.error('[tokens] A stored token could not be decrypted (key changed?); treating it as missing');
-    return null;
+    return { state: 'undecryptable', value: null };
   }
 }
