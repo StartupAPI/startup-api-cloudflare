@@ -4,6 +4,12 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## 0.13.15
+
+### Security
+
+- Markup is built with an auto-escaping template tag (`safeHtml`) on the server, in the pages and in the power strip, and a lint rule rejects markup built any other way. No behavior changes: this makes a missed escape a lint failure instead of a cross-site scripting bug.
+
 ## 0.13.14
 
 ### Upgrade notes
