@@ -30,6 +30,7 @@ import { handleMyAccounts, handleSwitchAccount, handleAccountDetails, handleAcco
 import { handleSSR } from './handlers/ssr';
 import { rejectCrossOrigin } from './handlers/csrf';
 import { handleLogoutRoute } from './handlers/logoutPage';
+import { handleMaintenance } from './handlers/maintenance';
 import { handleUsersHome } from './handlers/home';
 import { handleAccountInvitations, handleInvitePage } from './handlers/invitations';
 
@@ -304,7 +305,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
     const url = new URL(request.url);
     const usersPath = env.USERS_PATH || DEFAULT_USERS_PATH;
 
-    const cookieManager = new CookieManager(env.SESSION_SECRET);
+    const cookieManager = CookieManager.fromEnv(env);
 
     if (!weakSecretWarned && env.SESSION_SECRET.length < MIN_SECRET_LENGTH) {
       weakSecretWarned = true;
@@ -431,6 +432,11 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
 
     if (url.pathname === usersPath + 'logout') {
       return handleLogoutRoute(request, env, url, usersPath, cookieManager);
+    }
+
+    // Maintenance API (key rotation): admin session or MAINTENANCE_TOKEN
+    if (url.pathname.startsWith(usersPath + 'admin/api/maintenance/')) {
+      return handleMaintenance(request, env, url, usersPath, cookieManager);
     }
 
     // Admin Routes
@@ -579,7 +585,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
     const response = await handle(request, env, ctx);
     if (!env.SESSION_SECRET || response.status === 101) return response;
     const cookies = parseCookies(request.headers.get('Cookie') || '');
-    const cookieManager = new CookieManager(env.SESSION_SECRET);
+    const cookieManager = CookieManager.fromEnv(env);
     const dead: string[] = [];
     if (cookies['session_id'] && !(await cookieManager.decrypt(cookies['session_id']))) {
       dead.push('session_id=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');

@@ -14,7 +14,7 @@ export function keepsTokens(provider: OAuthProvider, providerConfigs: ProviderCo
 }
 
 /** Every provider StartupAPI knows, configured or not: a provider that isn't configured still has its stored tokens encrypted. */
-const KNOWN_PROVIDERS = ['google', 'twitch', 'patreon', 'atproto'];
+export const KNOWN_PROVIDERS = ['google', 'twitch', 'patreon', 'atproto'];
 
 /**
  * Tell each provider's CredentialDO whether it keeps tokens, so rows written before this policy (or
