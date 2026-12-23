@@ -59,6 +59,7 @@ Every value that comes from a user, an account or a login provider (names, email
 
 - When coding new features, create tests that cover the new code
 - Run code linting with `npm run lint` before commiting the code and fix the issues it highlights
+- Bump the version in `package.json` only when what the package ships changes: code, pages, configuration templates. A change to documentation or tests alone does not get a new version. Merging a version bump publishes a release, so every bump should be a release worth installing.
 
 ## Security review
 
