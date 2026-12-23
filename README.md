@@ -177,12 +177,12 @@ In self-hosted mode StartupAPI does not claim the root path; copy the reference 
 
 Browsers treat `http://localhost:8787` and `http://127.0.0.1:8787` as two different sites with separate cookies, and the providers don't agree on which one they accept. A login has to start on the host its callback returns to, otherwise you don't end up logged in.
 
-| Provider                                    | `http://localhost:8787`              | `http://127.0.0.1:8787`              |
-| ------------------------------------------- | ------------------------------------ | ------------------------------------ |
-| [Google](#google)                           | Works once the redirect URI is added | Works once the redirect URI is added |
-| [Twitch](#twitch)                           | Works once the redirect URI is added | Not allowed by Twitch                |
-| [Patreon](#patreon)                         | Works once the redirect URI is added | Works once the redirect URI is added |
-| [atproto](#at-protocol--atmosphere-atproto) | Starts here, finishes on `127.0.0.1` | Works, nothing to register           |
+| Provider                                    | `http://localhost:8787`                 | `http://127.0.0.1:8787`                 |
+| ------------------------------------------- | --------------------------------------- | --------------------------------------- |
+| [Google](#google)                           | ✅ Works once the redirect URI is added | ✅ Works once the redirect URI is added |
+| [Twitch](#twitch)                           | ✅ Works once the redirect URI is added | ❌ Not allowed by Twitch                |
+| [Patreon](#patreon)                         | ✅ Works once the redirect URI is added | ✅ Works once the redirect URI is added |
+| [atproto](#at-protocol--atmosphere-atproto) | ⚠️ Starts here, finishes on `127.0.0.1` | ✅ Works, nothing to register           |
 
 - **Redirect URIs are per host.** Register `http://<host>:8787/users/auth/<provider>/callback` with the provider for each host you want to use. Twitch accepts plain `http://` only for `localhost`.
 - **atproto always finishes on `127.0.0.1`.** Its localhost client mode requires an IP address in the redirect URI (see [Local development](#at-protocol--atmosphere-atproto) in the atproto section), so the session cookie is set there.
