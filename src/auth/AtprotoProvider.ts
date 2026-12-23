@@ -3,7 +3,15 @@ import { safeHtml } from '../safeHtml';
 import type { StartupAPIEnv } from '../StartupAPIEnv';
 import type { ProviderOptions } from '../schemas/config';
 
-import { OAuthProvider, type AuthContext, type ExchangeResult, type OAuthTokenResponse, type UserProfile } from './OAuthProvider';
+import {
+  OAuthHttpError,
+  OAuthProvider,
+  type AuthContext,
+  type ExchangeResult,
+  type OAuthTokenResponse,
+  type RefreshContext,
+  type UserProfile,
+} from './OAuthProvider';
 import { dpopFetch, generateDpopKey, generatePkce, randomToken } from './atproto/crypto';
 import { fetchProfile, fetchSession, resolveIdentity, type ResolverOptions } from './atproto/identity';
 import { DEFAULT_TYPEAHEAD_HOSTS, normalizeTypeaheadQuery, searchActorsTypeahead } from './atproto/typeahead';
@@ -341,6 +349,40 @@ export class AtprotoProvider extends OAuthProvider {
 
     const clearCookie = `${FLOW_COOKIE}=; Path=${ctx.authPath}/atproto; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
     return { token, profile, returnUrl: flow.returnUrl ?? null, setCookies: [clearCookie] };
+  }
+
+  /**
+   * Refresh atproto tokens. Unlike the classic providers there is no client secret and no fixed
+   * endpoint: the token endpoint is the authorization server of the account's own PDS, resolved again
+   * from the DID (so a moved account is followed, and nothing stored is trusted for it), and the
+   * request carries a DPoP proof signed with the key the tokens are bound to. The refresh token is
+   * single use; `getValidAccessToken` makes sure it is only spent once.
+   */
+  async refreshToken(refreshToken: string, credential?: RefreshContext): Promise<OAuthTokenResponse | null> {
+    // Without the key the tokens are bound to (kept only with apiAccess) they can't be refreshed.
+    if (!credential?.dpop_key || !credential.subject_id.startsWith('did:')) return null;
+    const dpopKey = JSON.parse(credential.dpop_key) as JsonWebKey;
+    const identity = await resolveIdentity(credential.subject_id, this.resolverOptions);
+
+    const body = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: this.clientMetadataUrl });
+    const { res } = await dpopFetch(
+      identity.authServer.token_endpoint,
+      { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() },
+      dpopKey,
+    );
+    if (!res.ok) {
+      throw new OAuthHttpError(`atproto token refresh failed: ${res.status}`, res.status, await res.text());
+    }
+    const tokenData = (await res.json()) as OAuthTokenResponse & { sub?: string };
+    // The server must still be speaking for this account, as at login.
+    if (tokenData.sub !== credential.subject_id) throw new Error('atproto token refresh returned tokens for another account');
+    return {
+      access_token: tokenData.access_token,
+      refresh_token: tokenData.refresh_token,
+      expires_in: tokenData.expires_in,
+      scope: tokenData.scope,
+      token_type: tokenData.token_type,
+    };
   }
 
   /**

@@ -20,7 +20,7 @@ export interface StoredCredential {
 const WAIT_FOR_OTHER_REFRESH_MS = 3_000;
 const WAIT_STEP_MS = 250;
 
-type Tokens = Pick<StoredCredential, 'access_token' | 'refresh_token' | 'expires_at'>;
+type Tokens = Pick<StoredCredential, 'access_token' | 'refresh_token' | 'expires_at'> & { dpop_key?: string | null };
 
 /** The access token, when there is one and it is not expired or about to expire. */
 function usableToken(credential: Tokens | null | undefined): string | null {
@@ -81,7 +81,7 @@ export async function getValidAccessToken(
     if (already) return already;
     if (!stored.refresh_token) return null;
 
-    const refreshed = await provider.refreshToken(stored.refresh_token);
+    const refreshed = await provider.refreshToken(stored.refresh_token, { subject_id: subjectId, dpop_key: stored.dpop_key });
     if (!refreshed || !refreshed.access_token) {
       return stored.access_token ?? null;
     }

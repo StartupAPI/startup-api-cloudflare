@@ -55,6 +55,14 @@ export interface ExchangeResult {
   setCookies?: string[];
 }
 
+/** What a provider may need to know about the stored credential whose tokens it refreshes. */
+export interface RefreshContext {
+  /** The provider's id for the user (for atproto, the DID). */
+  subject_id: string;
+  /** The DPoP private key (JWK JSON) the tokens are bound to, when the provider binds them. */
+  dpop_key?: string | null;
+}
+
 /** A provider endpoint answered with an HTTP error. */
 export class OAuthHttpError extends Error {
   /** The OAuth error code from the response body (`invalid_grant`, `invalid_client`, ...), when there is one. */
@@ -304,8 +312,11 @@ export abstract class OAuthProvider {
    * provider. Returns null when the provider has no refresh support. Throws `OAuthHttpError` when the
    * provider answers with an error; `rejectsGrant` tells a refused refresh token from other failures.
    * Call it through `getValidAccessToken`, which makes sure one refresh runs at a time per credential.
+   *
+   * `credential` is the stored credential the token belongs to. The classic providers don't need it;
+   * a provider with per-user endpoints or DPoP-bound tokens (atproto) does.
    */
-  async refreshToken(refreshToken: string): Promise<OAuthTokenResponse | null> {
+  async refreshToken(refreshToken: string, _credential?: RefreshContext): Promise<OAuthTokenResponse | null> {
     const endpoint = this.refreshEndpoint();
     if (!endpoint) return null;
     const params = new URLSearchParams({

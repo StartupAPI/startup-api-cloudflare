@@ -23,6 +23,11 @@ export class GoogleProvider extends OAuthProvider {
    */
   offlineAccess = false;
 
+  /** Google sends a refresh token only with offline access (`apiAccess`), and doesn't replace it on refresh. */
+  protected refreshEndpoint(): string {
+    return 'https://oauth2.googleapis.com/token';
+  }
+
   getAuthUrl(state: string): string {
     const params = new URLSearchParams({
       client_id: this.clientId,
