@@ -173,6 +173,25 @@ In self-hosted mode StartupAPI does not claim the root path; copy the reference 
 >
 > **Changing the `client_id`** (switching modes, or upgrading from a version that served the document under `USERS_PATH`) invalidates existing atproto authorizations; users simply log in again.
 
+#### Local development: `localhost` and `127.0.0.1`
+
+Browsers treat `http://localhost:8787` and `http://127.0.0.1:8787` as two different sites with separate cookies, and the providers don't agree on which one they accept. A login has to start on the host its callback returns to, otherwise you don't end up logged in.
+
+| Provider                                    | `http://localhost:8787`                 | `http://127.0.0.1:8787`                 |
+| ------------------------------------------- | --------------------------------------- | --------------------------------------- |
+| [Google](#google)                           | ✅ Works once the redirect URI is added | ✅ Works once the redirect URI is added |
+| [Twitch](#twitch)                           | ✅ Works once the redirect URI is added | ❌ Not allowed by Twitch                |
+| [Patreon](#patreon)                         | ✅ Works once the redirect URI is added | ✅ Works once the redirect URI is added |
+| [atproto](#at-protocol--atmosphere-atproto) | ⚠️ Starts here, finishes on `127.0.0.1` | ✅ Works, nothing to register           |
+
+- **Redirect URIs are per host.** Register `http://<host>:8787/users/auth/<provider>/callback` with the provider for each host you want to use. Twitch accepts plain `http://` only for `localhost`.
+- **atproto always finishes on `127.0.0.1`.** Its localhost client mode requires an IP address in the redirect URI (see [Local development](#at-protocol--atmosphere-atproto) in the atproto section), so the session cookie is set there.
+- **Leave `AUTH_ORIGIN` unset locally.** Redirect URIs then follow the host you are browsing on. With `AUTH_ORIGIN` set to `http://localhost:8787`, an atproto login completes on `127.0.0.1` but sends you back to `localhost`, where you are not logged in.
+- **Pick the host by what you are testing.** Use `127.0.0.1` for Google, Patreon and atproto, including linking them to one user. Use `localhost` for Twitch.
+- **Twitch and atproto can't be linked to the same user locally.** Linking needs the existing session cookie on the host where the callback arrives, and the two never share one. To test that, run the dev server behind a real `https://` hostname (for example a tunnel) and register that hostname with every provider; atproto then uses its normal mode.
+
+Replace `8787` with your dev server's port.
+
 #### Requesting additional scopes
 
 Each provider requests the minimal scopes needed to sign a user in and read their basic profile. To request more (for example, to read a user's Patreon memberships), set the provider's `scopes` in the factory config (a string or array). The extra scopes are merged with the required base scopes:
