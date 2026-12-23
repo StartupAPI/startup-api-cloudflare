@@ -88,21 +88,8 @@ export class PatreonProvider extends OAuthProvider {
     };
   }
 
-  async refreshToken(refreshToken: string): Promise<OAuthTokenResponse> {
-    const params = new URLSearchParams({
-      grant_type: 'refresh_token',
-      refresh_token: refreshToken,
-      client_id: this.clientId,
-      client_secret: this.clientSecret,
-    });
-
-    return this.fetchJson<OAuthTokenResponse>('https://www.patreon.com/api/oauth2/token', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: params.toString(),
-    });
+  protected refreshEndpoint(): string {
+    return 'https://www.patreon.com/api/oauth2/token';
   }
 
   async fetchEntitlements(accessToken: string): Promise<Partial<Entitlements>> {

@@ -114,6 +114,7 @@ This package handles login, sessions, accounts and billing for every app built o
 - Look such a value up by its hash and nothing else. A fallback that also matches the stored value directly (for rows written before hashing, say) accepts a hash read from storage as if it were the secret.
 - Don't copy a secret into another record to refer to it (an impersonation session pointing back at the admin's session): store its hash and compare hashes.
 - Never return secret columns from list or display methods (`CredentialDO.list()` strips them).
+- Refresh provider tokens only through `getValidAccessToken` (`src/entitlements/tokenManager.ts`). It runs one refresh at a time per credential, writes back only the token columns, and discards tokens only when the provider answers `invalid_grant`. Don't call a provider's `refreshToken` directly, and don't write refreshed tokens with `CredentialDO.put()`, which replaces the whole row.
 - When adding encrypted data, make sure the key rotation tooling re-encrypts it too.
 
 ### Secrets and crypto

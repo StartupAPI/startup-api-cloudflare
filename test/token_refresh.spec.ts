@@ -72,3 +72,142 @@ describe('getValidAccessToken', () => {
     }
   });
 });
+
+describe('token refresh safeguards', () => {
+  const stub = () => env.CREDENTIAL.get(env.CREDENTIAL.idFromName('patreon'));
+  const expired = () => Date.now() - 1000;
+  const tokenResponse = (n: number | string) =>
+    new Response(JSON.stringify({ access_token: `AT-${n}`, refresh_token: `RT-${n}`, expires_in: 3600 }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  const oauthError = (status: number, error: string) =>
+    new Response(JSON.stringify({ error, error_description: 'SECRET-DETAIL-FROM-PROVIDER' }), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+  async function seed(subjectId: string) {
+    const userId = env.USER.newUniqueId().toString();
+    const credential = { subject_id: subjectId, user_id: userId, access_token: 'AT-0', refresh_token: 'RT-0', expires_at: expired() };
+    await stub().put({ ...credential, profile_data: { name: 'Pat' } });
+    await stub().putEntitlements(subjectId, {
+      provider: 'patreon',
+      checked_at: Date.now(),
+      source: 'oauth',
+      patreon: {
+        patron_status: 'active_patron',
+        is_active_patron: true,
+        entitled_tier_ids: ['gold'],
+        entitled_benefit_ids: [],
+        pledge_amount_cents: 500,
+      },
+    });
+    return credential;
+  }
+
+  it('keeps the stored entitlements and profile when it stores refreshed tokens', async () => {
+    const credential = await seed('keep-ent');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => tokenResponse(1));
+    try {
+      expect(await getValidAccessToken(env, provider(), credential)).toBe('AT-1');
+      const stored = await stub().get('keep-ent');
+      expect(stored.refresh_token).toBe('RT-1');
+      expect(stored.entitlements).toMatchObject({ patreon: { entitled_tier_ids: ['gold'] } });
+      expect(stored.profile_data).toMatchObject({ name: 'Pat' });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('refreshes once when two requests need a new token at the same time', async () => {
+    const credential = await seed('race');
+    let calls = 0;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      calls++;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return tokenResponse(calls);
+    });
+    try {
+      const tokens = await Promise.all([
+        getValidAccessToken(env, provider(), credential),
+        getValidAccessToken(env, provider(), credential),
+      ]);
+      expect(calls).toBe(1);
+      expect(tokens).toEqual(['AT-1', 'AT-1']);
+      expect((await stub().get('race')).refresh_token).toBe('RT-1');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('uses tokens another request already refreshed, without spending the refresh token again', async () => {
+    const stale = await seed('stale-copy');
+    await stub().updateTokens('stale-copy', { access_token: 'AT-newer', refresh_token: 'RT-newer', expires_at: Date.now() + 3600_000 });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    try {
+      expect(await getValidAccessToken(env, provider(), stale)).toBe('AT-newer');
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('discards tokens the provider refuses (invalid_grant) and stops asking, keeping the entitlements', async () => {
+    const credential = await seed('revoked');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => oauthError(400, 'invalid_grant'));
+    try {
+      expect(await getValidAccessToken(env, provider(), credential)).toBeNull();
+      const stored = await stub().get('revoked');
+      expect([stored.access_token, stored.refresh_token, stored.expires_at]).toEqual([null, null, null]);
+      expect(stored.entitlements).toMatchObject({ patreon: { entitled_tier_ids: ['gold'] } });
+
+      // The next check has nothing to refresh with: no call to the provider.
+      expect(await getValidAccessToken(env, provider(), stored)).toBeNull();
+      expect(fetchSpy).toHaveBeenCalledOnce();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it.each([
+    ['a wrong client secret (invalid_client)', () => oauthError(401, 'invalid_client')],
+    ['a provider outage', () => new Response('upstream down', { status: 503 })],
+    ['an error without an OAuth code', () => new Response('Bad Request', { status: 400 })],
+  ])('keeps the stored tokens after %s', async (label, respond) => {
+    const subjectId = `kept-${label.length}`;
+    const credential = await seed(subjectId);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => respond());
+    try {
+      expect(await getValidAccessToken(env, provider(), credential)).toBeNull();
+      expect(await stub().get(subjectId)).toMatchObject({ access_token: 'AT-0', refresh_token: 'RT-0' });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("does not log the provider's error body or any token", async () => {
+    const credential = await seed('quiet-log');
+    const logged: string[] = [];
+    const record = (...args: unknown[]) => void logged.push(args.map(String).join(' '));
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(record);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(record);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => oauthError(401, 'invalid_client'));
+    try {
+      await getValidAccessToken(env, provider(), credential);
+      expect(logged.join('\n')).toContain('HTTP 401 invalid_client');
+      expect(logged.join('\n')).not.toMatch(/SECRET-DETAIL|RT-0|AT-0/);
+    } finally {
+      fetchSpy.mockRestore();
+      errorSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('lets a later request refresh after an abandoned claim lapses', async () => {
+    expect(await stub().claimTokenRefresh('lapse', 50)).toBe(true);
+    expect(await stub().claimTokenRefresh('lapse', 50)).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(await stub().claimTokenRefresh('lapse', 50)).toBe(true);
+    await stub().releaseTokenRefresh('lapse');
+  });
+});
