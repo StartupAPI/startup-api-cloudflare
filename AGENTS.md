@@ -59,3 +59,70 @@ Every value that comes from a user, an account or a login provider (names, email
 
 - When coding new features, create tests that cover the new code
 - Run code linting with `npm run lint` before commiting the code and fix the issues it highlights
+- Bump the version in `package.json` only when what the package ships changes: code, pages, configuration templates. A change to documentation or tests alone does not get a new version. Merging a version bump publishes a release, so every bump should be a release worth installing.
+
+## Security review
+
+This package handles login, sessions, accounts and billing for every app built on it, and its pages and avatars are served from the app's own origin. Treat every change as security-sensitive. Before committing, review your diff against this checklist. When a change touches one of these areas, add a test that tries the attack and checks it fails, not only a happy-path test.
+
+### Untrusted input
+
+- Treat everything from the request as attacker-controlled: query, path segments, body, headers, cookies. That includes data from OAuth providers and from atproto PDSes and authorization servers, which are discovered from user input and can be run by an attacker.
+- Validate request bodies with a strict zod schema that lists only the fields this caller may change (`.strict()`, so unknown keys are rejected). Never reuse a storage or admin schema for a user-facing endpoint.
+- Never trust a client- or provider-supplied `Content-Type`. Identify files from their bytes (see `src/images/avatar.ts`).
+- Strip `X-StartupAPI-*` headers from client requests before proxying. The origin trusts them for identity.
+- Don't use a request header as an internal signal: a client can send any header. The worker once skipped itself for requests carrying `x-skip-worker`, which let anyone bypass the access policy; that header is gone and must not come back in another form (`test/skip_worker_header.spec.ts`).
+
+### Authentication and sessions
+
+- Every OAuth/OIDC flow must bind `state` to the browser (encrypted HttpOnly cookie, compared on callback before the code is exchanged) and use PKCE where the provider supports it.
+- When a provider also supports pushed authorization requests (PAR), use them. When it supports DPoP and we keep its tokens, bind the tokens with DPoP and store the key encrypted with them (`dpop_key`). atproto requires all three; see `AtprotoProvider`.
+- The README table "Login security by provider" states which protections each provider offers and which we use. Update it in the same change when you add a provider, adopt a protection, or find that a provider's published metadata has changed.
+- Never log a user in as an identity the provider didn't prove. For atproto, verify the token's `sub` resolves to an identity whose authorization server is the issuer that issued it.
+- Validate the session (`getUserFromSession` / `validateSession`) before acting on it. A cookie that decrypts is not a valid session.
+- Linking a credential to an existing user must only happen in a flow the user started and completed in this browser.
+- Logout and impersonation must clean up every session cookie they create, and delete server-side sessions they no longer need.
+- Session-related cookies: `HttpOnly; Secure; SameSite=Lax` (or stricter), narrowest `Path` that works, short `Max-Age` for transient flow state.
+
+### Authorization
+
+- Check permissions in the handler for the specific resource ID in the path (membership and role in _that_ account), not just "is logged in".
+- Users must never be able to change their own plan, billing state, roles they don't already administer, or fields a login provider vouches for (email, `verified_email`, provider). Plans change only through the payment engine or the system-admin API.
+- Admin routes go through `handleAdmin` and `isAdmin`. Don't add admin capabilities elsewhere.
+- Access-policy rules match paths: make sure encoded, doubled-slash or differently-cased variants can't skip a rule.
+
+### Output and XSS
+
+- Check every place that shows user-, account- or provider-controlled values against the rules in [Output and XSS](#output-and-xss) above: escaped with the escaping function, nothing interpolated into inline JavaScript, URLs built safely.
+- Serve user-uploaded content only as an allowlisted, browser-displayable type with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`. Never accept or serve SVG or HTML as an image.
+- Redirect targets taken from input (`return_url`) must be checked to be same-origin.
+
+### Server-side requests
+
+- Fetches to user-supplied URLs (avatars, atproto discovery) must be `https:`, size-capped, and must not reach internal services. Keep the `global_fetch_strictly_public` compatibility flag.
+- Cap request and download sizes before buffering, and cap decoded image dimensions.
+
+### Stored data
+
+- Store a secret only if something will use it. Provider OAuth tokens are kept only for entitlement providers and providers with `apiAccess` (`src/auth/tokenPolicy.ts`); everything else is used at login and discarded.
+- Encrypt stored secrets you must keep with `TokenCipher` (bound to their row and column), and store only hashes of values you just need to recognize later (session IDs, invitation tokens).
+- Look such a value up by its hash and nothing else. A fallback that also matches the stored value directly (for rows written before hashing, say) accepts a hash read from storage as if it were the secret.
+- Don't copy a secret into another record to refer to it (an impersonation session pointing back at the admin's session): store its hash and compare hashes.
+- Never return secret columns from list or display methods (`CredentialDO.list()` strips them).
+- When adding encrypted data, make sure the key rotation tooling re-encrypts it too.
+
+### Secrets and crypto
+
+- Never log or return secrets, tokens or session values, including whole objects that contain them (`console.log(credential)`). Error messages returned to users must not include them.
+- Each kind of encrypted value gets its own derived key (`deriveKey(secret, purpose)`, `CookieManager.forPurpose`).
+- Use `crypto.getRandomValues` / `crypto.randomUUID` for anything security-relevant, never `Math.random`.
+- Compare secrets, signatures and state values in constant time.
+
+### Upgrades
+
+- A security fix that has to end sessions or drop state users can recreate follows [Security fixes and upgrades before v1.0](#security-fixes-and-upgrades-before-v10): no weaker path kept alive for old data, and an "Upgrade notes" entry in `CHANGELOG.md`.
+- A one-time clean-up of stored data must not destroy anything on a configuration mistake. Treat "not configured" as "leave it, but protect it", not as "delete".
+
+### Reporting
+
+If you find a security problem outside the change you're making, don't silently fix it in an unrelated PR and don't leave it unmentioned. Call it out in your summary (or open a separate PR or issue) with the file, the attack and its severity.
