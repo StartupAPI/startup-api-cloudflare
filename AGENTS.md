@@ -75,6 +75,7 @@ This package handles login, sessions, accounts and billing for every app built o
 ### Authentication and sessions
 
 - Every OAuth/OIDC flow must bind `state` to the browser (encrypted HttpOnly cookie, compared on callback before the code is exchanged) and use PKCE where the provider supports it.
+- When a provider also supports pushed authorization requests (PAR), use them. When it supports DPoP and we keep its tokens, bind the tokens with DPoP and store the key encrypted with them (`dpop_key`). atproto requires all three; see `AtprotoProvider`.
 - Never log a user in as an identity the provider didn't prove. For atproto, verify the token's `sub` resolves to an identity whose authorization server is the issuer that issued it.
 - Validate the session (`getUserFromSession` / `validateSession`) before acting on it. A cookie that decrypts is not a valid session.
 - Linking a credential to an existing user must only happen in a flow the user started and completed in this browser.
