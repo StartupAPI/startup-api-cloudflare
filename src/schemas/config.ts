@@ -140,6 +140,45 @@ export interface OriginContext {
  */
 export type OriginResolver = (ctx: OriginContext) => string | URL | null | undefined | Promise<string | URL | null | undefined>;
 
+/**
+ * Cross-site request forgery protection. State-changing requests (POST, PUT, PATCH, DELETE) from a
+ * page on another origin are refused on the framework's own routes, and, when they carry a logged-in
+ * session, on requests forwarded to the origin too.
+ */
+export const CsrfConfigSchema = z.object({
+  /**
+   * Refuse cross-origin state-changing requests to the origin when they carry a logged-in session,
+   * since the origin would receive them with that visitor's identity headers. Defaults to true.
+   */
+  protect_origin: z.boolean().default(true),
+  /**
+   * Other origins whose pages may make state-changing requests as the logged-in visitor, e.g.
+   * `'https://www.example.com'` for a frontend on a sibling subdomain. Scheme and host only. Applies to
+   * requests forwarded to the origin; the framework's own routes accept only their own origin.
+   */
+  trusted_origins: z
+    .array(
+      z.string().refine(
+        (value) => {
+          try {
+            return new URL(value).origin === value;
+          } catch {
+            return false;
+          }
+        },
+        { message: "must be an origin such as 'https://www.example.com' (scheme and host, no path or trailing slash)" },
+      ),
+    )
+    .default([]),
+  /**
+   * Origin paths that skip the check, in access-policy pattern syntax (`/pay/return`, `/hooks/*`),
+   * for endpoints that expect a browser to post to them from another site.
+   */
+  exempt_paths: z.array(z.string()).default([]),
+});
+
+export type CsrfConfig = z.input<typeof CsrfConfigSchema>;
+
 export const StartupAPIConfigSchema = z.object({
   providers: z.record(z.string(), ProviderOptionsSchema).optional(),
   accessPolicy: AccessPolicySchema.optional(),
@@ -155,6 +194,8 @@ export const StartupAPIConfigSchema = z.object({
    * several origins by hostname. Requests are addressed to the returned URL, like ORIGIN_URL; an ORIGIN
    * service binding, when present, still carries them.
    */
+  /** Cross-site request forgery protection for the framework routes and for requests to the origin. */
+  csrf: CsrfConfigSchema.optional(),
   origin: z.custom<OriginResolver>((v) => typeof v === 'function', { message: 'origin must be a function' }).optional(),
 });
 

@@ -4,6 +4,16 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## 0.13.14
+
+### Upgrade notes
+
+- **Requests from other origins that act as a logged-in visitor now get a `403`.** This applies to `POST`, `PUT`, `PATCH`, `DELETE` and WebSocket connections to your origin. If pages on another origin (a sibling subdomain such as `www.example.com`, for example) post to this application as the logged-in visitor, list those origins in `csrf.trusted_origins`. Endpoints that expect a browser to post from another site, such as a payment return URL, go in `csrf.exempt_paths`. Nobody is logged out. See "Forged cross-origin requests (CSRF)" in the README.
+
+### Security
+
+- The worker refuses forged cross-origin requests to the origin when they carry a session. Before, only the routes under `/users/` were checked, and a page on a sibling subdomain could make a logged-in visitor's browser send a request that reached the origin with their identity headers.
+
 ## 0.13.13
 
 ### Upgrade notes
