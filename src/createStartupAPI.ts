@@ -42,6 +42,7 @@ import type { PolicyDecision } from './policy/accessPolicy';
 import { loadEntitlements, entitlementHeaders } from './entitlements/service';
 import type { Entitlements } from './entitlements/types';
 import { computeRedirectBase, getProvider } from './auth/providers';
+import { restoreCookieNames, usesInsecureLoopbackCookies, withInsecureCookies } from './loopbackCookies';
 import { applyTokenPolicies } from './auth/tokenPolicy';
 import { MIN_SECRET_LENGTH, sha256Hex } from './crypto/keys';
 import { runEntitlementResync } from './entitlements/cron';
@@ -587,12 +588,20 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
     return env.ASSETS.fetch(request);
   };
 
+  const fetch = async (request: Request, env: StartupAPIEnv, ctx: ExecutionContext): Promise<Response> => {
+    // Opt-in for testing in Safari on the local dev server; see src/loopbackCookies.ts.
+    if (usesInsecureLoopbackCookies(request, env)) {
+      return withInsecureCookies(await fetchWithCookieCleanup(restoreCookieNames(request), env, ctx));
+    }
+    return fetchWithCookieCleanup(request, env, ctx);
+  };
+
   /**
    * Run the request, then tell the browser to drop a session cookie that can't be decrypted: one from
    * before per-purpose cookie keys, or from another SESSION_SECRET. It could never log anyone in again,
    * and it would otherwise be sent (and kept in the browser) until it expires.
    */
-  const fetch = async (request: Request, env: StartupAPIEnv, ctx: ExecutionContext): Promise<Response> => {
+  const fetchWithCookieCleanup = async (request: Request, env: StartupAPIEnv, ctx: ExecutionContext): Promise<Response> => {
     const response = await handle(request, env, ctx);
     if (!env.SESSION_SECRET || response.status === 101) return response;
     const cookies = parseCookies(request.headers.get('Cookie') || '');
