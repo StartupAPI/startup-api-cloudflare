@@ -195,28 +195,25 @@ export class AtprotoProvider extends OAuthProvider {
   /**
    * Loopback client mode: the callback arrives on 127.0.0.1, so the flow must start there too, or the
    * flow cookie (and later the session cookie) would belong to `localhost` and be missing on return.
-   * Sends the browser to the handle form on the loopback origin, with what it had entered.
+   * Sends the browser to the handle form on the loopback origin, keeping only the return_url: the form
+   * is opened with a GET, which never fills in a handle (see renderStartPage).
    */
   private loopbackRedirect(ctx: AuthContext): Response | null {
     if (!this.loopbackOrigin || ctx.url.origin === this.loopbackOrigin) return null;
     const target = new URL(ctx.url.pathname, this.loopbackOrigin);
-    for (const key of ['handle', 'return_url']) {
-      const value = ctx.params.get(key);
-      if (value) target.searchParams.set(key, value);
-    }
+    const returnUrl = ctx.params.get('return_url');
+    if (returnUrl) target.searchParams.set('return_url', returnUrl);
     return new Response(null, { status: 303, headers: { Location: target.toString() } });
   }
 
   /**
    * A GET to the start route shows the handle-entry form (the standard atproto UX, so we never hardcode
-   * an authorization server), with a `?handle=` filled in but never submitted: only the form's own
-   * POST starts a flow, so another site can't send a visitor to an authorization server it runs.
+   * an authorization server), always empty. Only the form's own POST starts a flow, and a `?handle=`
+   * is ignored: a link from another site must not fill in an account (one its own server approves at
+   * once) that the visitor then logs in with, or adds to their account, by pressing Continue.
    */
   renderStartPage(ctx: AuthContext): Response {
-    return (
-      this.loopbackRedirect(ctx) ??
-      this.renderHandleForm(ctx, ctx.params.get('return_url'), { handle: ctx.params.get('handle')?.trim() || undefined })
-    );
+    return this.loopbackRedirect(ctx) ?? this.renderHandleForm(ctx, ctx.params.get('return_url'));
   }
 
   /**

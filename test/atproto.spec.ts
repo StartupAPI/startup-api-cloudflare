@@ -676,17 +676,17 @@ describe('atproto provider', () => {
       scope: 'atproto',
     })}`;
 
-    it('shows the handle form on 127.0.0.1 when opened on localhost, keeping the handle and return_url', async () => {
+    it('shows the handle form on 127.0.0.1 when opened on localhost, keeping only the return_url', async () => {
       const res = await get(atprotoConfig, 'http://localhost:8273/users/auth/atproto?handle=alice.test&return_url=/app/');
       expect(res.status).toBe(303);
-      expect(res.headers.get('Location')).toBe('http://127.0.0.1:8273/users/auth/atproto?handle=alice.test&return_url=%2Fapp%2F');
+      expect(res.headers.get('Location')).toBe('http://127.0.0.1:8273/users/auth/atproto?return_url=%2Fapp%2F');
       expect(res.headers.get('Set-Cookie')).toBeNull();
     });
 
     it('moves a flow started on localhost to 127.0.0.1, keeping the path and query', async () => {
       const res = await post(atprotoConfig, 'http://localhost:8273/users/auth/atproto?handle=alice.test&return_url=/app/');
       expect(res.status).toBe(303);
-      expect(res.headers.get('Location')).toBe('http://127.0.0.1:8273/users/auth/atproto?handle=alice.test&return_url=%2Fapp%2F');
+      expect(res.headers.get('Location')).toBe('http://127.0.0.1:8273/users/auth/atproto?return_url=%2Fapp%2F');
       expect(res.headers.get('Set-Cookie')).toBeNull();
     });
 
@@ -936,7 +936,7 @@ describe('atproto: only our own pages start a login or a link', () => {
     });
   }
 
-  it('a GET with ?handle= (a link from another site) shows the form filled in and contacts no server', async () => {
+  it('a GET with ?handle= (a link from another site) shows an empty form and contacts no server', async () => {
     const calls: string[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       calls.push(String(input instanceof Request ? input.url : input));
@@ -950,7 +950,8 @@ describe('atproto: only our own pages start a login or a link', () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain('method="POST"');
-    expect(html).toContain('value="attacker.example"');
+    // The attacker's handle is not filled in: pressing Continue must not log in or link with it.
+    expect(html).not.toContain('attacker.example');
     expect(html).toContain('name="return_url" value="/x"');
     expect(res.headers.getSetCookie()).toEqual([]);
     expect(calls).toEqual([]);
