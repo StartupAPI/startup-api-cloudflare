@@ -6,6 +6,10 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 
 ## Unreleased
 
+### Added
+
+- `INSECURE_LOOPBACK_COOKIES`, for testing in Safari on the local dev server. Safari drops `Secure` cookies on `http://localhost` and `http://127.0.0.1`, so no login could finish there. When set, requests to plain `http://` on a loopback host get their cookies without `Secure`. Nothing else changes, in production included.
+
 ### Changed
 
 - Links and redirects to the profile page use `/users/profile`, like the other page addresses. `/users/profile.html` still works.

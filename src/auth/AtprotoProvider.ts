@@ -12,6 +12,7 @@ import {
   type RefreshContext,
   type UserProfile,
 } from './OAuthProvider';
+import { isEnvFlagTruthy, LOOPBACK_HOSTNAMES } from '../envFlag';
 import { clearFlowCookie, flowExpired, readCookie, setFlowCookie } from './flowCookie';
 import { dpopFetch, generateDpopKey, generatePkce, randomToken } from './atproto/crypto';
 import { fetchProfile, fetchSession, resolveIdentity, type ResolverOptions } from './atproto/identity';
@@ -48,14 +49,6 @@ interface AtprotoFlowState {
  * stop an obviously incomplete entry before it is sent.
  */
 export const HANDLE_OR_DID_PATTERN = String.raw`@?([a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?|did:[a-z]+:[a-zA-Z0-9._:%\-]*[a-zA-Z0-9._\-]`;
-
-/** Hostnames that make the auth origin a local development machine (atproto loopback client mode). */
-const LOOPBACK_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'];
-
-/** A string env flag is truthy when it reads as "true"/"1"/"yes"/"on" (case-insensitive). */
-function isEnvFlagTruthy(value: string | undefined): boolean {
-  return value !== undefined && ['true', '1', 'yes', 'on'].includes(value.trim().toLowerCase());
-}
 
 /**
  * Whether the atproto provider is turned on. It has no client secret (public OAuth client), so it is

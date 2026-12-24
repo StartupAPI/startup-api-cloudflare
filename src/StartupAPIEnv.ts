@@ -24,6 +24,9 @@ export type StartupAPIEnv = {
   // atproto has no credentials; this per-deployment flag enables it without touching the factory
   // config (truthy = "true"/"1"/"yes"/"on"). A factory `atproto: { enabled: false }` still overrides it.
   ATPROTO_ENABLED?: string;
+  // Local development in Safari only: truthy sends cookies without `Secure` on plain http://localhost,
+  // 127.0.0.1 and [::1] (Safari drops `Secure` cookies there). Never changes https or other hosts.
+  INSECURE_LOOPBACK_COOKIES?: string;
   // Optional Cloudflare Images binding. When present, avatars are resized and re-encoded with it before
   // they are stored; when absent they are stored as uploaded (checked, small, displayable types only).
   IMAGES?: ImagesBinding;
