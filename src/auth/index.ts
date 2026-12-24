@@ -107,11 +107,17 @@ export async function handleAuth(
         const ctx = createAuthContext(request, env, url, usersPath, cookieManager, sessionTtlMs, params);
         const page = provider.renderStartPage(ctx);
         if (page) return page;
-        // Plain providers have no start page: send the browser to the login page, keeping return_url.
+        // Plain providers have no start page. Logged in: the profile page, whose buttons link another
+        // login method (no login happens, so return_url doesn't apply). Logged out: the login page,
+        // which returns to return_url after the login.
+        const noStore = { 'Cache-Control': 'private, no-store' };
+        if (await getUserFromSession(request, env, cookieManager)) {
+          return new Response(null, { status: 303, headers: { Location: `${usersPath}profile.html`, ...noStore } });
+        }
         const login = new URL(usersPath, url);
         const returnUrl = params.get('return_url');
         if (returnUrl) login.searchParams.set('return_url', returnUrl);
-        return new Response(null, { status: 303, headers: { Location: login.pathname + login.search, 'Cache-Control': 'no-store' } });
+        return new Response(null, { status: 303, headers: { Location: login.pathname + login.search, ...noStore } });
       }
       if (request.method !== 'POST') {
         return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET, HEAD, POST' } });

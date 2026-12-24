@@ -213,12 +213,17 @@ describe('starting a login or a link', () => {
     });
   }
 
-  it('a GET from a logged-in browser (an old "link account" link) does not start a link either', async () => {
+  it('a GET from a logged-in browser (an old "link account" link) goes to the profile page and starts nothing', async () => {
     const user = await loggedInUser('Linker', 'get-link-google-id');
-    const res = await send(new Request('http://example.com/users/auth/google', { headers: { Cookie: user.session }, redirect: 'manual' }));
+    const res = await send(
+      new Request('http://example.com/users/auth/google?return_url=%2Fdashboard', {
+        headers: { Cookie: user.session },
+        redirect: 'manual',
+      }),
+    );
 
     expect(res.status).toBe(303);
-    expect(new URL(res.headers.get('Location')!, 'http://example.com').hostname).toBe('example.com');
+    expect(res.headers.get('Location')).toBe('/users/profile.html');
     expect(cookieValue(res, GOOGLE_STATE)).toBe('');
   });
 
