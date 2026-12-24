@@ -9,7 +9,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-async function send(request: Request, flag?: string): Promise<Response> {
+async function send(request: Request, flag?: string | boolean): Promise<Response> {
   const api = createStartupAPI();
   const ctx = createExecutionContext();
   const res = await api.fetch(request, { ...env, INSECURE_LOOPBACK_COOKIES: flag }, ctx);
@@ -26,6 +26,13 @@ describe('INSECURE_LOOPBACK_COOKIES (testing in Safari on the local dev server)'
     );
     expect(insecureSetCookie('session_id=x; Path=/; HttpOnly; Secure')).toBe('session_id=x; Path=/; HttpOnly');
     expect(insecureSetCookie('__Secure-a=1; secure; Path=/')).toBe('insecure-loopback-secure-a=1; Path=/');
+  });
+
+  it('accepts the flag as a JSON boolean from the Wrangler config vars', async () => {
+    const res = await send(startRequest('http://127.0.0.1:8787/users/auth/google'), true);
+    expect(stateLine(res)).toMatch(/^insecure-loopback-host-oauth_state_google=/);
+    const off = await send(startRequest('http://127.0.0.1:8787/users/auth/google'), false);
+    expect(stateLine(off)).toMatch(/^__Host-oauth_state_google=/);
   });
 
   for (const origin of ['http://localhost:8787', 'http://127.0.0.1:8787', 'http://[::1]:8787']) {
