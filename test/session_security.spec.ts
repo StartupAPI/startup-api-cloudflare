@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createStartupAPI } from '../src/createStartupAPI';
 import { CookieManager } from '../src/CookieManager';
 import { IMPERSONATION_TTL_MS } from '../src/handlers/utils';
+import { cookieValue as flowCookieValue, startRequest, stateCookieName } from './helpers/authFlow';
 
 const cm = new CookieManager('dev-secret');
 const realFetch = globalThis.fetch;
@@ -48,10 +49,10 @@ async function googleLogin(subject: string, cookies = ''): Promise<Response> {
     await waitOnExecutionContext(ctx);
     return res;
   };
-  const start = await run(new Request('http://example.com/users/auth/google', { redirect: 'manual' }));
+  const start = await run(startRequest('http://example.com/users/auth/google', {}, cookies || undefined));
   const state = new URL(start.headers.get('Location')!).searchParams.get('state') ?? '';
-  const stateCookie = (start.headers.get('Set-Cookie') ?? '').match(/oauth_state=([^;]+)/)?.[1];
-  const all = [cookies, stateCookie ? `oauth_state=${stateCookie}` : ''].filter(Boolean).join('; ');
+  const stateCookie = flowCookieValue(start, stateCookieName('google'));
+  const all = [cookies, stateCookie ? `${stateCookieName('google')}=${stateCookie}` : ''].filter(Boolean).join('; ');
   return run(
     new Request(`http://example.com/users/auth/google/callback?code=c&state=${state}`, {
       headers: all ? { Cookie: all } : {},

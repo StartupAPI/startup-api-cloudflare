@@ -11,6 +11,7 @@ import {
   sniffImageFormat,
 } from '../src/images/avatar';
 import { images } from './fixtures/images';
+import { cookieValue, startRequest, stateCookieName } from './helpers/authFlow';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -206,12 +207,12 @@ describe('avatar fetched from the login provider', () => {
       await waitOnExecutionContext(ctx);
       return res;
     };
-    const start = await run(new Request('http://example.com/users/auth/google', { redirect: 'manual' }));
+    const start = await run(startRequest('http://example.com/users/auth/google'));
     const state = new URL(start.headers.get('Location')!).searchParams.get('state') ?? '';
-    const stateCookie = (start.headers.get('Set-Cookie') ?? '').match(/oauth_state=([^;]+)/)?.[1];
+    const stateCookie = cookieValue(start, stateCookieName('google'));
     const cb = await run(
       new Request(`http://example.com/users/auth/google/callback?code=c&state=${state}`, {
-        headers: stateCookie ? { Cookie: `oauth_state=${stateCookie}` } : {},
+        headers: stateCookie ? { Cookie: `${stateCookieName('google')}=${stateCookie}` } : {},
         redirect: 'manual',
       }),
     );

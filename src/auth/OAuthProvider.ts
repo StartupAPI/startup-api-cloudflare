@@ -22,6 +22,7 @@ export interface UserProfile {
 import type { Entitlements } from '../entitlements/types';
 import type { StartupAPIEnv } from '../StartupAPIEnv';
 import type { CookieManager } from '../CookieManager';
+import { clearFlowCookie, flowExpired, readCookie, setFlowCookie } from './flowCookie';
 
 /**
  * Per-request context handed to a provider's flow hooks. Carries everything needed to run an
@@ -42,6 +43,21 @@ export interface AuthContext {
   cookieManager: CookieManager;
   /** Login session lifetime in ms, resolved from factory config. */
   sessionTtlMs: number;
+  /**
+   * The parameters of a flow start (`return_url`, atproto's `handle`): the fields of the POSTed form,
+   * over the query string. Empty on other routes.
+   */
+  params: URLSearchParams;
+  /**
+   * A hash of the session this browser is logged in with, or null when it isn't. A flow records it at
+   * the start, and the callback is accepted only in that same session (see `finishLogin`).
+   */
+  sessionBinding: string | null;
+  /**
+   * On a flow start: the name of the user this browser is logged in as (empty when the profile has
+   * none), or null when it isn't. A start page uses it to say that continuing adds a login method.
+   */
+  viewerName: string | null;
 }
 
 /**
@@ -53,6 +69,8 @@ export interface ExchangeResult {
   profile: UserProfile;
   returnUrl: string | null;
   setCookies?: string[];
+  /** The {@link AuthContext.sessionBinding} recorded when the flow started. */
+  startedBy: string | null;
 }
 
 /** What a provider may need to know about the stored credential whose tokens it refreshes. */
@@ -94,26 +112,18 @@ export class OAuthHttpError extends Error {
   }
 }
 
-/** Cookie holding the encrypted, browser-bound state for the classic OAuth2 flow (one per provider). */
-export const STATE_COOKIE = 'oauth_state';
-/** The state only needs to survive the round-trip to the provider and back. */
-const STATE_TTL_SECONDS = 600;
+/** Prefix of the cookie holding the encrypted, browser-bound state of the classic OAuth2 flow (one per provider). */
+export const STATE_COOKIE = '__Host-oauth_state';
 
-/** Encrypted contents of the {@link STATE_COOKIE}: which flow it belongs to and where to go afterwards. */
+/** Encrypted contents of the state cookie: which flow it belongs to, who started it, and where to go afterwards. */
 interface OAuthStateCookie {
   provider: string;
   state: string;
   returnUrl: string | null;
-}
-
-/** Read a single cookie value from a Cookie header, or undefined. */
-function readCookie(header: string | null, name: string): string | undefined {
-  if (!header) return undefined;
-  for (const part of header.split(';')) {
-    const [key, ...rest] = part.split('=');
-    if (key.trim() === name) return rest.join('=').trim();
-  }
-  return undefined;
+  /** When the flow started (ms). */
+  issuedAt: number;
+  /** The session the flow was started in, see {@link AuthContext.sessionBinding}. */
+  startedBy: string | null;
 }
 
 /** Cryptographically random base64url token. */
@@ -211,9 +221,18 @@ export abstract class OAuthProvider {
     throw new Error(`${this.name}: getUserProfile is not implemented`);
   }
 
-  /** Cookie path scoping the state cookie to this provider's start and callback routes. */
-  protected stateCookiePath(ctx: AuthContext): string {
-    return `${ctx.authPath}/${this.name}`;
+  /** Name of the cookie holding this provider's flow state. */
+  flowCookieName(): string {
+    return `${STATE_COOKIE}_${this.name}`;
+  }
+
+  /**
+   * The page a GET to the start route shows, or null to send the browser to the login page. A GET
+   * never starts a flow: only a POST from our own pages does (it passes the cross-origin check), so
+   * another site can't start a login or a link in a visitor's browser.
+   */
+  renderStartPage(_ctx: AuthContext): Response | null {
+    return null;
   }
 
   /**
@@ -225,14 +244,18 @@ export abstract class OAuthProvider {
    */
   async authorize(ctx: AuthContext): Promise<Response> {
     const state = randomState();
-    const cookie: OAuthStateCookie = { provider: this.name, state, returnUrl: ctx.url.searchParams.get('return_url') };
+    const cookie: OAuthStateCookie = {
+      provider: this.name,
+      state,
+      returnUrl: ctx.params.get('return_url'),
+      issuedAt: Date.now(),
+      startedBy: ctx.sessionBinding,
+    };
     const encrypted = await ctx.cookieManager.forPurpose('oauth-state').encrypt(JSON.stringify(cookie));
     const headers = new Headers({ Location: this.getAuthUrl(state) });
-    headers.append(
-      'Set-Cookie',
-      `${STATE_COOKIE}=${encrypted}; Path=${this.stateCookiePath(ctx)}; HttpOnly; Secure; SameSite=Lax; Max-Age=${STATE_TTL_SECONDS}`,
-    );
-    return new Response(null, { status: 302, headers });
+    headers.append('Set-Cookie', setFlowCookie(this.flowCookieName(), encrypted));
+    // 303: the browser follows a POST's redirect with a GET.
+    return new Response(null, { status: 303, headers });
   }
 
   /**
@@ -245,7 +268,7 @@ export abstract class OAuthProvider {
     if (!code) throw httpError('Missing code', 400);
 
     const stateParam = ctx.url.searchParams.get('state');
-    const encrypted = readCookie(ctx.request.headers.get('Cookie'), STATE_COOKIE);
+    const encrypted = readCookie(ctx.request.headers.get('Cookie'), this.flowCookieName());
     const decrypted = encrypted ? await ctx.cookieManager.forPurpose('oauth-state').decrypt(encrypted) : null;
     const saved = parseStateCookie(decrypted);
     if (
@@ -253,15 +276,21 @@ export abstract class OAuthProvider {
       !saved ||
       saved.provider !== this.name ||
       typeof saved.state !== 'string' ||
-      !timingSafeEqual(saved.state, stateParam)
+      !timingSafeEqual(saved.state, stateParam) ||
+      flowExpired(saved.issuedAt)
     ) {
       throw httpError('Login could not be verified (state mismatch or expired). Please try logging in again.', 400);
     }
 
     const token = await this.getToken(code);
     const profile = await this.getUserProfile(token.access_token);
-    const clearCookie = `${STATE_COOKIE}=; Path=${this.stateCookiePath(ctx)}; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
-    return { token, profile, returnUrl: saved.returnUrl ?? null, setCookies: [clearCookie] };
+    return {
+      token,
+      profile,
+      returnUrl: saved.returnUrl ?? null,
+      setCookies: [clearFlowCookie(this.flowCookieName())],
+      startedBy: saved.startedBy ?? null,
+    };
   }
 
   /**

@@ -35,6 +35,10 @@ export const OAuthCredentialSchema = z.object({
 export type OAuthCredential = z.input<typeof OAuthCredentialSchema>;
 export type OAuthCredentialOutput = z.output<typeof OAuthCredentialSchema>;
 
-export const DeleteCredentialSchema = z.object({
-  provider: z.string(),
-});
+/** Which login method to remove: the provider and the provider's id for the user, since a user can have two of one provider. */
+export const DeleteCredentialSchema = z
+  .object({
+    provider: z.string().min(1).max(64),
+    subject_id: z.string().min(1).max(2048),
+  })
+  .strict();

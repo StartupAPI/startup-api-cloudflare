@@ -7,7 +7,7 @@ import { AccountDO } from '../storage/AccountDO';
 import { Plan } from '../billing/Plan';
 import { USER_NAME_MAX_LENGTH } from '../schemas/user';
 import { safeHtml } from '../safeHtml';
-import { getActiveProviders, getUserFromSession, isAdmin } from './utils';
+import { getUserFromSession, isAdmin } from './utils';
 
 /** How long an invitation link stays valid. */
 export const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -123,7 +123,7 @@ export async function handleInvitePage(
   url: URL,
   usersPath: string,
   cookieManager: CookieManager,
-  providerConfigs: ProviderConfigs,
+  _providerConfigs: ProviderConfigs,
 ): Promise<Response> {
   const [accountId, token] = url.pathname.slice(`${usersPath}invite/`.length).split('/');
   let accountStub;
@@ -138,9 +138,8 @@ export async function handleInvitePage(
   if (!user) {
     if (request.method !== 'GET') return new Response('Unauthorized', { status: 401 });
     const ret = encodeURIComponent(url.pathname);
-    const providers = getActiveProviders(env, providerConfigs);
-    // One login method: straight to it. Several: the framework's own login page lists them.
-    const target = providers.length === 1 ? `${usersPath}auth/${providers[0]}?return_url=${ret}` : `${usersPath}?return_url=${ret}`;
+    // The framework's own login page: a login starts only with a POST from one of its buttons.
+    const target = `${usersPath}?return_url=${ret}`;
     return new Response(null, { status: 302, headers: { Location: target, 'Referrer-Policy': 'no-referrer' } });
   }
 

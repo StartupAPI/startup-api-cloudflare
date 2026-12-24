@@ -114,19 +114,20 @@ export async function handleDeleteCredential(
 
   try {
     const data = await request.json();
-    const { provider } = DeleteCredentialSchema.parse(data);
+    const { provider, subject_id: subjectId } = DeleteCredentialSchema.parse(data);
     const userStub = env.USER.get(env.USER.idFromString(user.id));
 
     // Revoke at the provider before forgetting the tokens (not if this is the last login method,
     // which deleteCredential refuses to remove).
     const credentials: { provider: string; subject_id: string }[] = await userStub.listCredentials();
-    const target = credentials.find((c) => c.provider === provider);
-    if (target && credentials.length > 1) {
+    const target = credentials.find((c) => c.provider === provider && String(c.subject_id) === subjectId);
+    if (!target) return new Response('No such login method', { status: 404 });
+    if (credentials.length > 1) {
       const origin = env.AUTH_ORIGIN ? new URL(env.AUTH_ORIGIN).origin : new URL(request.url).origin;
-      await revokeCredentialTokens(env, providerConfigs, origin, usersPath, provider, String(target.subject_id));
+      await revokeCredentialTokens(env, providerConfigs, origin, usersPath, provider, subjectId);
     }
 
-    return Response.json(await userStub.deleteCredential(provider));
+    return Response.json(await userStub.deleteCredential(provider, subjectId));
   } catch (e) {
     return new Response(e instanceof Error ? e.message : String(e), { status: 400 });
   }

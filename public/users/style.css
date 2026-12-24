@@ -454,7 +454,14 @@ button:disabled {
   color: #9146ff;
 }
 
+.link-account-form {
+  display: contents;
+}
+
 .link-account-btn {
+  font: inherit;
+  cursor: pointer;
+  background: var(--surface);
   display: flex;
   align-items: center;
   gap: 0.5rem;

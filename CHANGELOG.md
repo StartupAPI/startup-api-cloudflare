@@ -4,6 +4,23 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## 0.13.17
+
+### Upgrade notes
+
+- **Links to `/users/auth/<provider>` no longer start a login.** They show the login page (atproto: the handle form), where a button starts it. If your pages link straight to a provider, replace the link with a same-origin form that posts to the same URL (see "The `/users/` page" in the README), or link to `/users/`. The access policy now always sends visitors to `/users/`, even with a single login method.
+- **A login that is in progress during the upgrade fails once** ("Login could not be verified"), because the flow cookies have new names. Users start it again. Nobody is logged out.
+- **Removing a login method needs its `subject_id`.** `DELETE /users/api/me/credentials` takes `{ "provider": "...", "subject_id": "..." }` (both from `GET /users/api/me/credentials`). The profile page sends both.
+
+### Security
+
+- Another site could add its own login method to a logged-in visitor's account: a link to `/users/auth/atproto?handle=…` started a login at an atproto server the attacker runs, which approved at once, and the new login was added to the visitor's account. A login or a link now starts only with a `POST` from one of our own pages, which the cross-origin check covers.
+- A login finishes only in the session it was started in, and adds a login method only then. A flow cookie planted in a browser, or left over from before a login or logout, is refused.
+- Flow cookies use the `__Host-` prefix, so a sibling subdomain can't set them, and a flow older than 10 minutes is refused on the server, not only by the browser. A failed callback deletes the flow.
+- atproto checks again, when the login finishes, that the account is hosted where its authorization server says. Before, a server an account had moved away from could still finish a login for it with a flow it had started earlier.
+- The atproto handle form is never filled in from a link, and when you're logged in it says that continuing adds the account to yours.
+- Removing a login method removes exactly the one chosen. With two logins of the same provider, it could remove the other one.
+
 ## 0.13.16
 
 ### Security

@@ -1,7 +1,8 @@
 import { env, createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { createStartupAPI } from '../src/createStartupAPI';
 import { CookieManager } from '../src/CookieManager';
+import { ATPROTO_FLOW_COOKIE, cookieValue, startRequest } from './helpers/authFlow';
 
 // atproto is a public OAuth client (no secret); including its config key enables it.
 const atprotoConfig = { providers: { atproto: {} } } as const;
@@ -94,6 +95,21 @@ function installAtprotoMocks(
   }) as typeof fetch;
 }
 
+/** The handle form's POST: the start URL's query sent as the form's fields. */
+function toStart(url: string, cookie?: string): Request {
+  const parsed = new URL(url);
+  return startRequest(parsed.origin + parsed.pathname, Object.fromEntries(parsed.searchParams), cookie);
+}
+
+/** Submit the handle form (a POST) through a configured instance and return the response. */
+async function post(config: Parameters<typeof createStartupAPI>[0], url: string): Promise<Response> {
+  const api = createStartupAPI(config);
+  const ctx = createExecutionContext();
+  const res = await api.fetch(toStart(url), env, ctx);
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+
 /** Fetch a URL through a configured instance and return the response. */
 async function get(config: Parameters<typeof createStartupAPI>[0], url: string): Promise<Response> {
   const api = createStartupAPI(config);
@@ -121,15 +137,15 @@ function jwtPayload(jwt: string): Record<string, any> {
 async function completeLogin(api: ReturnType<typeof createStartupAPI>): Promise<Response> {
   const cm = new CookieManager('dev-secret');
   const startCtx = createExecutionContext();
-  const startRes = await api.fetch(new Request('http://example.com/users/auth/atproto?handle=alice.test'), env, startCtx);
+  const startRes = await api.fetch(toStart('http://example.com/users/auth/atproto?handle=alice.test'), env, startCtx);
   await waitOnExecutionContext(startCtx);
-  const flowCookie = (startRes.headers.get('Set-Cookie') ?? '').split('atproto_flow=')[1].split(';')[0];
+  const flowCookie = cookieValue(startRes, ATPROTO_FLOW_COOKIE);
   const flow = JSON.parse((await cm.forPurpose('atproto-flow').decrypt(flowCookie))!);
 
   const cbCtx = createExecutionContext();
   const cbRes = await api.fetch(
     new Request(`http://example.com/users/auth/atproto/callback?code=authcode&state=${flow.state}&iss=https://auth.test`, {
-      headers: { Cookie: `atproto_flow=${flowCookie}` },
+      headers: { Cookie: `${ATPROTO_FLOW_COOKIE}=${flowCookie}` },
       redirect: 'manual',
     }),
     env,
@@ -196,8 +212,8 @@ describe('atproto provider', () => {
       // The custom client_id is what the authorization server is told (PAR + authorize redirect).
       let parBody: URLSearchParams | undefined;
       installAtprotoMocks({ onPar: (init) => (parBody = new URLSearchParams((init.body as string) ?? '')) });
-      const res = await get(config, 'http://example.com/users/auth/atproto?handle=alice.test');
-      expect(res.status).toBe(302);
+      const res = await post(config, 'http://example.com/users/auth/atproto?handle=alice.test');
+      expect(res.status).toBe(303);
       expect(new URL(res.headers.get('Location')!).searchParams.get('client_id')).toBe('http://example.com/oauth-client-metadata.json');
       expect(parBody!.get('client_id')).toBe('http://example.com/oauth-client-metadata.json');
     });
@@ -280,10 +296,10 @@ describe('atproto provider', () => {
 
     const api = createStartupAPI(atprotoConfig);
     const ctx = createExecutionContext();
-    const res = await api.fetch(new Request('http://example.com/users/auth/atproto?handle=alice.test&return_url=/dashboard'), env, ctx);
+    const res = await api.fetch(toStart('http://example.com/users/auth/atproto?handle=alice.test&return_url=/dashboard'), env, ctx);
     await waitOnExecutionContext(ctx);
 
-    expect(res.status).toBe(302);
+    expect(res.status).toBe(303);
     const location = new URL(res.headers.get('Location')!);
     expect(location.origin + location.pathname).toBe('https://auth.test/authorize');
     expect(location.searchParams.get('request_uri')).toBe('urn:ietf:params:oauth:request_uri:abc');
@@ -297,10 +313,9 @@ describe('atproto provider', () => {
     expect(parBody.get('login_hint')).toBe('alice.test');
 
     // The flow state cookie was set and round-trips through CookieManager.
-    const setCookie = res.headers.get('Set-Cookie') ?? '';
-    expect(setCookie).toContain('atproto_flow=');
-    const cookieValue = setCookie.split('atproto_flow=')[1].split(';')[0];
-    const flow = JSON.parse((await new CookieManager('dev-secret', 'atproto-flow').decrypt(cookieValue))!);
+    const flowValue = cookieValue(res, ATPROTO_FLOW_COOKIE);
+    expect(flowValue).not.toBe('');
+    const flow = JSON.parse((await new CookieManager('dev-secret', 'atproto-flow').decrypt(flowValue))!);
     expect(flow.did).toBe('did:plc:alicedid');
     expect(flow.tokenEndpoint).toBe('https://auth.test/token');
     expect(flow.returnUrl).toBe('/dashboard');
@@ -329,16 +344,16 @@ describe('atproto provider', () => {
 
     // 1. Start the flow to obtain a valid (encrypted) flow-state cookie + its state value.
     const startCtx = createExecutionContext();
-    const startRes = await api.fetch(new Request('http://example.com/users/auth/atproto?handle=alice.test'), env, startCtx);
+    const startRes = await api.fetch(toStart('http://example.com/users/auth/atproto?handle=alice.test'), env, startCtx);
     await waitOnExecutionContext(startCtx);
-    const flowCookie = (startRes.headers.get('Set-Cookie') ?? '').split('atproto_flow=')[1].split(';')[0];
+    const flowCookie = cookieValue(startRes, ATPROTO_FLOW_COOKIE);
     const flow = JSON.parse((await cm.forPurpose('atproto-flow').decrypt(flowCookie))!);
 
     // 2. Hit the callback with the matching state + issuer and the flow cookie.
     const cbCtx = createExecutionContext();
     const cbRes = await api.fetch(
       new Request(`http://example.com/users/auth/atproto/callback?code=authcode&state=${flow.state}&iss=https://auth.test`, {
-        headers: { Cookie: `atproto_flow=${flowCookie}` },
+        headers: { Cookie: `${ATPROTO_FLOW_COOKIE}=${flowCookie}` },
         redirect: 'manual',
       }),
       env,
@@ -365,7 +380,7 @@ describe('atproto provider', () => {
     // Session cookie set; transient flow cookie cleared.
     const cookies = cbRes.headers.getSetCookie();
     expect(cookies.some((c) => c.startsWith('session_id='))).toBe(true);
-    expect(cookies.some((c) => c.startsWith('atproto_flow=') && c.includes('Max-Age=0'))).toBe(true);
+    expect(cookies.some((c) => c.startsWith(`${ATPROTO_FLOW_COOKIE}=`) && c.includes('Max-Age=0'))).toBe(true);
 
     // Credential persisted under the atproto provider, keyed by DID.
     const credentialStub = env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto'));
@@ -440,14 +455,14 @@ describe('atproto provider', () => {
     const api = createStartupAPI(atprotoConfig);
 
     const startCtx = createExecutionContext();
-    const startRes = await api.fetch(new Request('http://example.com/users/auth/atproto?handle=alice.test'), env, startCtx);
+    const startRes = await api.fetch(toStart('http://example.com/users/auth/atproto?handle=alice.test'), env, startCtx);
     await waitOnExecutionContext(startCtx);
-    const flowCookie = (startRes.headers.get('Set-Cookie') ?? '').split('atproto_flow=')[1].split(';')[0];
+    const flowCookie = cookieValue(startRes, ATPROTO_FLOW_COOKIE);
 
     const cbCtx = createExecutionContext();
     const cbRes = await api.fetch(
       new Request('http://example.com/users/auth/atproto/callback?code=authcode&state=WRONG&iss=https://auth.test', {
-        headers: { Cookie: `atproto_flow=${flowCookie}` },
+        headers: { Cookie: `${ATPROTO_FLOW_COOKIE}=${flowCookie}` },
       }),
       env,
       cbCtx,
@@ -464,7 +479,7 @@ describe('atproto provider', () => {
 
     const api = createStartupAPI(atprotoConfig);
     const ctx = createExecutionContext();
-    const res = await api.fetch(new Request('http://example.com/users/auth/atproto?handle=ghost.invalid'), env, ctx);
+    const res = await api.fetch(toStart('http://example.com/users/auth/atproto?handle=ghost.invalid'), env, ctx);
     await waitOnExecutionContext(ctx);
 
     expect(res.status).toBe(400);
@@ -482,7 +497,7 @@ describe('atproto provider', () => {
     const api = createStartupAPI(atprotoConfig);
     const ctx = createExecutionContext();
     const malicious = encodeURIComponent('"><script>alert(1)</script>');
-    const res = await api.fetch(new Request(`http://example.com/users/auth/atproto?handle=${malicious}`), env, ctx);
+    const res = await api.fetch(toStart(`http://example.com/users/auth/atproto?handle=${malicious}`), env, ctx);
     await waitOnExecutionContext(ctx);
 
     const html = await res.text();
@@ -568,15 +583,15 @@ describe('atproto provider', () => {
       const api = createStartupAPI(atprotoConfig);
       const cm = new CookieManager('dev-secret');
       const startCtx = createExecutionContext();
-      const startRes = await api.fetch(new Request('http://example.com/users/auth/atproto?handle=alice.test'), env, startCtx);
+      const startRes = await api.fetch(toStart('http://example.com/users/auth/atproto?handle=alice.test'), env, startCtx);
       await waitOnExecutionContext(startCtx);
-      const flowCookie = (startRes.headers.get('Set-Cookie') ?? '').split('atproto_flow=')[1].split(';')[0];
+      const flowCookie = cookieValue(startRes, ATPROTO_FLOW_COOKIE);
       const flow = JSON.parse((await cm.forPurpose('atproto-flow').decrypt(flowCookie))!);
 
       const cbCtx = createExecutionContext();
       const res = await api.fetch(
         new Request(`http://example.com/users/auth/atproto/callback?code=authcode&state=${flow.state}${query}`, {
-          headers: { Cookie: `atproto_flow=${flowCookie}` },
+          headers: { Cookie: `${ATPROTO_FLOW_COOKIE}=${flowCookie}` },
           redirect: 'manual',
         }),
         env,
@@ -648,10 +663,10 @@ describe('atproto provider', () => {
             pushed_authorization_request_endpoint: 'https://auth.test/par',
           }),
       });
-      const res = await get(atprotoConfig, 'http://example.com/users/auth/atproto?handle=alice.test');
+      const res = await post(atprotoConfig, 'http://example.com/users/auth/atproto?handle=alice.test');
       expect(res.status).toBe(400);
       expect(await res.text()).toContain('does not match');
-      expect(res.headers.get('Set-Cookie') ?? '').not.toContain('atproto_flow=');
+      expect(cookieValue(res, ATPROTO_FLOW_COOKIE)).toBe('');
     });
   });
 
@@ -661,19 +676,26 @@ describe('atproto provider', () => {
       scope: 'atproto',
     })}`;
 
-    it('moves a flow started on localhost to 127.0.0.1, keeping the path and query', async () => {
+    it('shows the handle form on 127.0.0.1 when opened on localhost, keeping only the return_url', async () => {
       const res = await get(atprotoConfig, 'http://localhost:8273/users/auth/atproto?handle=alice.test&return_url=/app/');
-      expect(res.status).toBe(302);
-      expect(res.headers.get('Location')).toBe('http://127.0.0.1:8273/users/auth/atproto?handle=alice.test&return_url=/app/');
+      expect(res.status).toBe(303);
+      expect(res.headers.get('Location')).toBe('http://127.0.0.1:8273/users/auth/atproto?return_url=%2Fapp%2F');
+      expect(res.headers.get('Set-Cookie')).toBeNull();
+    });
+
+    it('moves a flow started on localhost to 127.0.0.1, keeping the path and query', async () => {
+      const res = await post(atprotoConfig, 'http://localhost:8273/users/auth/atproto?handle=alice.test&return_url=/app/');
+      expect(res.status).toBe(303);
+      expect(res.headers.get('Location')).toBe('http://127.0.0.1:8273/users/auth/atproto?return_url=%2Fapp%2F');
       expect(res.headers.get('Set-Cookie')).toBeNull();
     });
 
     it('uses http://localhost with the redirect URI and scope as the client_id', async () => {
       let parBody: URLSearchParams | undefined;
       installAtprotoMocks({ onPar: (init) => (parBody = new URLSearchParams((init.body as string) ?? '')) });
-      const res = await get(atprotoConfig, 'http://127.0.0.1:8273/users/auth/atproto?handle=alice.test');
+      const res = await post(atprotoConfig, 'http://127.0.0.1:8273/users/auth/atproto?handle=alice.test');
 
-      expect(res.status).toBe(302);
+      expect(res.status).toBe(303);
       const location = new URL(res.headers.get('Location')!);
       expect(location.origin + location.pathname).toBe('https://auth.test/authorize');
       expect(location.searchParams.get('client_id')).toBe(LOOPBACK_CLIENT_ID);
@@ -684,7 +706,7 @@ describe('atproto provider', () => {
     it('puts extra scopes in the client_id', async () => {
       let parBody: URLSearchParams | undefined;
       installAtprotoMocks({ onPar: (init) => (parBody = new URLSearchParams((init.body as string) ?? '')) });
-      await get({ providers: { atproto: { scopes: 'account:email' } } }, 'http://127.0.0.1:8273/users/auth/atproto?handle=alice.test');
+      await post({ providers: { atproto: { scopes: 'account:email' } } }, 'http://127.0.0.1:8273/users/auth/atproto?handle=alice.test');
 
       const clientId = new URL(parBody!.get('client_id')!);
       expect(clientId.searchParams.get('scope')).toBe('atproto account:email');
@@ -698,15 +720,15 @@ describe('atproto provider', () => {
       const cm = new CookieManager('dev-secret');
 
       const startCtx = createExecutionContext();
-      const startRes = await api.fetch(new Request('http://127.0.0.1:8273/users/auth/atproto?handle=alice.test'), env, startCtx);
+      const startRes = await api.fetch(toStart('http://127.0.0.1:8273/users/auth/atproto?handle=alice.test'), env, startCtx);
       await waitOnExecutionContext(startCtx);
-      const flowCookie = (startRes.headers.get('Set-Cookie') ?? '').split('atproto_flow=')[1].split(';')[0];
+      const flowCookie = cookieValue(startRes, ATPROTO_FLOW_COOKIE);
       const flow = JSON.parse((await cm.forPurpose('atproto-flow').decrypt(flowCookie))!);
 
       const cbCtx = createExecutionContext();
       const cbRes = await api.fetch(
         new Request(`http://127.0.0.1:8273/users/auth/atproto/callback?code=authcode&state=${flow.state}&iss=https://auth.test`, {
-          headers: { Cookie: `atproto_flow=${flowCookie}` },
+          headers: { Cookie: `${ATPROTO_FLOW_COOKIE}=${flowCookie}` },
           redirect: 'manual',
         }),
         env,
@@ -723,9 +745,9 @@ describe('atproto provider', () => {
     it('keeps an [::1] redirect URI as is', async () => {
       let parBody: URLSearchParams | undefined;
       installAtprotoMocks({ onPar: (init) => (parBody = new URLSearchParams((init.body as string) ?? '')) });
-      const res = await get(atprotoConfig, 'http://[::1]:8273/users/auth/atproto?handle=alice.test');
+      const res = await post(atprotoConfig, 'http://[::1]:8273/users/auth/atproto?handle=alice.test');
 
-      expect(res.status).toBe(302);
+      expect(res.status).toBe(303);
       expect(parBody!.get('redirect_uri')).toBe('http://[::1]:8273/users/auth/atproto/callback');
       expect(new URL(parBody!.get('client_id')!).searchParams.get('redirect_uri')).toBe('http://[::1]:8273/users/auth/atproto/callback');
     });
@@ -733,7 +755,7 @@ describe('atproto provider', () => {
     it('is not used over https, even on localhost', async () => {
       let parBody: URLSearchParams | undefined;
       installAtprotoMocks({ onPar: (init) => (parBody = new URLSearchParams((init.body as string) ?? '')) });
-      await get(atprotoConfig, 'https://localhost:8273/users/auth/atproto?handle=alice.test');
+      await post(atprotoConfig, 'https://localhost:8273/users/auth/atproto?handle=alice.test');
       expect(parBody!.get('client_id')).toBe('https://localhost:8273/oauth-client-metadata.json');
     });
   });
@@ -869,5 +891,180 @@ describe('atproto provider', () => {
       expect(() => createStartupAPI({ providers: { atproto: { typeahead: ['not a url'] } } })).toThrow();
       expect(() => createStartupAPI({ providers: { atproto: { typeahead: [] } } })).toThrow();
     });
+  });
+});
+
+describe('atproto: only our own pages start a login or a link', () => {
+  // Earlier tests logged alice in; start each test with her DID unknown.
+  beforeEach(async () => {
+    await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).delete('did:plc:alicedid');
+  });
+
+  async function send(request: Request): Promise<Response> {
+    const api = createStartupAPI(atprotoConfig);
+    const ctx = createExecutionContext();
+    const res = await api.fetch(request, env, ctx);
+    await waitOnExecutionContext(ctx);
+    return res;
+  }
+
+  /** A logged-in user with a Google login; returns the session cookie. */
+  async function loggedInUser(googleId: string): Promise<{ userId: string; session: string }> {
+    const id = env.USER.newUniqueId();
+    const stub = env.USER.get(id);
+    await stub.updateProfile({ name: 'Victim' });
+    await stub.addCredential('google', googleId);
+    await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('google')).put({ user_id: id.toString(), subject_id: googleId, profile_data: {} });
+    const { sessionId } = await stub.createSession({ provider: 'google' });
+    const encrypted = await new CookieManager('dev-secret').encrypt(`${sessionId}:${id.toString()}`);
+    return { userId: id.toString(), session: `session_id=${encrypted}` };
+  }
+
+  /** Start a flow for alice.test with a POST, optionally from a logged-in browser; returns the flow cookie and state. */
+  async function start(cookie?: string): Promise<{ flowCookie: string; state: string }> {
+    const res = await send(toStart('http://example.com/users/auth/atproto?handle=alice.test', cookie));
+    expect(res.status).toBe(303);
+    const flowCookie = cookieValue(res, ATPROTO_FLOW_COOKIE);
+    const flow = JSON.parse((await new CookieManager('dev-secret', 'atproto-flow').decrypt(flowCookie))!);
+    return { flowCookie, state: flow.state };
+  }
+
+  function callback(state: string, cookie: string): Request {
+    return new Request(`http://example.com/users/auth/atproto/callback?code=authcode&state=${state}&iss=https://auth.test`, {
+      headers: { Cookie: cookie },
+      redirect: 'manual',
+    });
+  }
+
+  it('a GET with ?handle= (a link from another site) shows an empty form and contacts no server', async () => {
+    const calls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input instanceof Request ? input.url : input));
+      return new Response('unexpected', { status: 500 });
+    }) as typeof fetch;
+
+    const res = await send(
+      new Request('http://example.com/users/auth/atproto?handle=attacker.example&return_url=/x', { redirect: 'manual' }),
+    );
+
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('method="POST"');
+    // The attacker's handle is not filled in: pressing Continue must not log in or link with it.
+    expect(html).not.toContain('attacker.example');
+    expect(html).toContain('name="return_url" value="/x"');
+    expect(res.headers.getSetCookie()).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it('tells a logged-in visitor that continuing adds the account to theirs, with their name escaped', async () => {
+    const user = await loggedInUser('atproto-notice-google');
+    await env.USER.get(env.USER.idFromString(user.userId)).updateProfile({ name: '<img src=x onerror=alert(1)>' });
+
+    const res = await send(new Request('http://example.com/users/auth/atproto', { headers: { Cookie: user.session } }));
+
+    const html = await res.text();
+    expect(html).toContain('Add your Atmosphere account');
+    expect(html).toContain('id="viewer-notice"');
+    expect(html).toContain('adds this Atmosphere account as a way to log in to your account');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).not.toContain('<img src=x');
+  });
+
+  it('shows no notice to a visitor who is not logged in', async () => {
+    const html = await (await send(new Request('http://example.com/users/auth/atproto'))).text();
+    expect(html).toContain('Login with your Atmosphere account');
+    expect(html).not.toContain('viewer-notice');
+  });
+
+  it('refuses the handle form posted by another site or a sibling subdomain', async () => {
+    for (const site of ['cross-site', 'same-site']) {
+      const res = await send(startRequest('http://example.com/users/auth/atproto', { handle: 'attacker.example' }, undefined, site));
+      expect(res.status).toBe(403);
+      expect(cookieValue(res, ATPROTO_FLOW_COOKIE)).toBe('');
+    }
+  });
+
+  it('keeps the flow cookie host-only (__Host-), so a sibling subdomain cannot plant one', async () => {
+    installAtprotoMocks();
+    const res = await send(toStart('http://example.com/users/auth/atproto?handle=alice.test'));
+    const line = res.headers.getSetCookie().find((c) => c.startsWith(`${ATPROTO_FLOW_COOKIE}=`))!;
+    expect(line).toContain('Path=/;');
+    expect(line).not.toContain('Domain=');
+    expect(line).toContain('Secure');
+  });
+
+  it("refuses an attacker's flow cookie in a logged-in victim's browser and links nothing", async () => {
+    installAtprotoMocks();
+    const victim = await loggedInUser('atproto-victim-google');
+    // The attacker starts a flow in their own, logged-out browser and gets the victim to finish it.
+    const { flowCookie, state } = await start();
+
+    const res = await send(callback(state, `${victim.session}; ${ATPROTO_FLOW_COOKIE}=${flowCookie}`));
+
+    expect(res.status).toBe(400);
+    expect(await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid')).toBeNull();
+    expect(res.headers.getSetCookie().some((c) => c.startsWith('session_id='))).toBe(false);
+    // The failed flow's cookie is cleared.
+    expect(res.headers.getSetCookie().some((c) => c.startsWith(`${ATPROTO_FLOW_COOKIE}=`) && c.includes('Max-Age=0'))).toBe(true);
+  });
+
+  it('links the atproto login to the user whose session posted the handle form', async () => {
+    installAtprotoMocks();
+    const user = await loggedInUser('atproto-linker-google');
+    const { flowCookie, state } = await start(user.session);
+
+    const res = await send(callback(state, `${user.session}; ${ATPROTO_FLOW_COOKIE}=${flowCookie}`));
+
+    expect(res.status).toBe(302);
+    expect((await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid'))?.user_id).toBe(user.userId);
+  });
+
+  it('refuses a flow cookie older than the flow lifetime, which a former server could have kept', async () => {
+    installAtprotoMocks();
+    const { flowCookie } = await start();
+    const cm = new CookieManager('dev-secret', 'atproto-flow');
+    const flow = JSON.parse((await cm.decrypt(flowCookie))!);
+    const old = await cm.encrypt(JSON.stringify({ ...flow, issuedAt: Date.now() - 11 * 60_000 }));
+
+    const res = await send(callback(flow.state, `${ATPROTO_FLOW_COOKIE}=${old}`));
+
+    expect(res.status).toBe(500);
+    expect(await res.text()).toContain('took too long');
+    expect(await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid')).toBeNull();
+  });
+
+  it('checks the account again at the callback: a server the account moved away from cannot finish its login', async () => {
+    installAtprotoMocks();
+    const { flowCookie, state } = await start();
+    // Between start and callback the account moves to another PDS with another authorization server.
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url;
+      if (url === 'https://plc.directory/did:plc:alicedid') {
+        return Response.json({
+          id: 'did:plc:alicedid',
+          alsoKnownAs: ['at://alice.test'],
+          service: [{ id: '#atproto_pds', type: 'AtprotoPersonalDataServer', serviceEndpoint: 'https://new-pds.test' }],
+        });
+      }
+      if (url === 'https://new-pds.test/.well-known/oauth-protected-resource')
+        return Response.json({ authorization_servers: ['https://new-auth.test'] });
+      if (url === 'https://new-auth.test/.well-known/oauth-authorization-server') {
+        return Response.json({
+          issuer: 'https://new-auth.test',
+          authorization_endpoint: 'https://new-auth.test/authorize',
+          token_endpoint: 'https://new-auth.test/token',
+          pushed_authorization_request_endpoint: 'https://new-auth.test/par',
+        });
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+
+    const res = await send(callback(state, `${ATPROTO_FLOW_COOKIE}=${flowCookie}`));
+
+    expect(res.status).toBe(500);
+    expect(await res.text()).toContain('not authoritative');
+    expect(await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid')).toBeNull();
   });
 });

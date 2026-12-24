@@ -12,13 +12,12 @@ import {
   type RefreshContext,
   type UserProfile,
 } from './OAuthProvider';
+import { clearFlowCookie, flowExpired, readCookie, setFlowCookie } from './flowCookie';
 import { dpopFetch, generateDpopKey, generatePkce, randomToken } from './atproto/crypto';
 import { fetchProfile, fetchSession, resolveIdentity, type ResolverOptions } from './atproto/identity';
 import { DEFAULT_TYPEAHEAD_HOSTS, normalizeTypeaheadQuery, searchActorsTypeahead } from './atproto/typeahead';
 
-const FLOW_COOKIE = 'atproto_flow';
-// Transient flow state lives only for the duration of the redirect round-trip.
-const FLOW_TTL_SECONDS = 600;
+const FLOW_COOKIE = '__Host-atproto_flow';
 
 /**
  * Encrypted, cookie-stored state that must survive the redirect from the authorization server back to
@@ -36,6 +35,10 @@ interface AtprotoFlowState {
   did: string;
   handle?: string;
   returnUrl: string | null;
+  /** When the flow started (ms). */
+  issuedAt: number;
+  /** The session the flow was started in, see `AuthContext.sessionBinding`. */
+  startedBy: string | null;
 }
 
 /**
@@ -84,6 +87,10 @@ export function isAtprotoEnabled(options?: ProviderOptions, env?: Pick<StartupAP
  * redirect URI uses `127.0.0.1` because the spec doesn't allow the `localhost` hostname there.
  */
 export class AtprotoProvider extends OAuthProvider {
+  flowCookieName(): string {
+    return FLOW_COOKIE;
+  }
+
   /** Conventional root path for an atproto client-metadata document (auth servers show just the host). */
   static readonly ROOT_METADATA_PATH = '/oauth-client-metadata.json';
 
@@ -186,21 +193,40 @@ export class AtprotoProvider extends OAuthProvider {
   }
 
   /**
-   * Authorization start. Requires an identifier (`?handle=`); without one we serve a small handle-entry
-   * form (the standard atproto UX) so we never hardcode any authorization server. With a handle we
-   * resolve the identity, run a DPoP-protected PAR, persist the flow state in an encrypted cookie, and
-   * redirect to the discovered authorization endpoint.
+   * Loopback client mode: the callback arrives on 127.0.0.1, so the flow must start there too, or the
+   * flow cookie (and later the session cookie) would belong to `localhost` and be missing on return.
+   * Sends the browser to the handle form on the loopback origin, keeping only the return_url: the form
+   * is opened with a GET, which never fills in a handle (see renderStartPage).
+   */
+  private loopbackRedirect(ctx: AuthContext): Response | null {
+    if (!this.loopbackOrigin || ctx.url.origin === this.loopbackOrigin) return null;
+    const target = new URL(ctx.url.pathname, this.loopbackOrigin);
+    const returnUrl = ctx.params.get('return_url');
+    if (returnUrl) target.searchParams.set('return_url', returnUrl);
+    return new Response(null, { status: 303, headers: { Location: target.toString() } });
+  }
+
+  /**
+   * A GET to the start route shows the handle-entry form (the standard atproto UX, so we never hardcode
+   * an authorization server), always empty. Only the form's own POST starts a flow, and a `?handle=`
+   * is ignored: a link from another site must not fill in an account (one its own server approves at
+   * once) that the visitor then logs in with, or adds to their account, by pressing Continue.
+   */
+  renderStartPage(ctx: AuthContext): Response {
+    return this.loopbackRedirect(ctx) ?? this.renderHandleForm(ctx, ctx.params.get('return_url'));
+  }
+
+  /**
+   * Authorization start, from the handle form's POST. We resolve the identity, run a DPoP-protected
+   * PAR, persist the flow state in an encrypted cookie, and redirect to the discovered authorization
+   * endpoint.
    */
   async authorize(ctx: AuthContext): Promise<Response> {
-    // Loopback client mode: the callback arrives on 127.0.0.1, so start there too. Otherwise the flow
-    // cookie (and later the session cookie) would belong to `localhost` and be missing on return.
-    if (this.loopbackOrigin && ctx.url.origin !== this.loopbackOrigin) {
-      const target = new URL(ctx.url.pathname + ctx.url.search, this.loopbackOrigin);
-      return new Response(null, { status: 302, headers: { Location: target.toString() } });
-    }
+    const loopback = this.loopbackRedirect(ctx);
+    if (loopback) return loopback;
 
-    const identifier = ctx.url.searchParams.get('handle');
-    const returnUrl = ctx.url.searchParams.get('return_url');
+    const identifier = ctx.params.get('handle');
+    const returnUrl = ctx.params.get('return_url');
     if (!identifier || !identifier.trim()) {
       return this.renderHandleForm(ctx, returnUrl);
     }
@@ -258,6 +284,8 @@ export class AtprotoProvider extends OAuthProvider {
       did: identity.did,
       handle: identity.handle,
       returnUrl,
+      issuedAt: Date.now(),
+      startedBy: ctx.sessionBinding,
     };
     const encrypted = await ctx.cookieManager.forPurpose('atproto-flow').encrypt(JSON.stringify(flow));
 
@@ -267,11 +295,9 @@ export class AtprotoProvider extends OAuthProvider {
 
     const headers = new Headers();
     headers.set('Location', authUrl.toString());
-    headers.append(
-      'Set-Cookie',
-      `${FLOW_COOKIE}=${encrypted}; Path=${ctx.authPath}/atproto; HttpOnly; Secure; SameSite=Lax; Max-Age=${FLOW_TTL_SECONDS}`,
-    );
-    return new Response(null, { status: 302, headers });
+    headers.append('Set-Cookie', setFlowCookie(FLOW_COOKIE, encrypted));
+    // 303: the browser follows a POST's redirect with a GET.
+    return new Response(null, { status: 303, headers });
   }
 
   /**
@@ -296,6 +322,7 @@ export class AtprotoProvider extends OAuthProvider {
     const decrypted = await ctx.cookieManager.forPurpose('atproto-flow').decrypt(encrypted);
     const flow = decrypted ? (JSON.parse(decrypted) as AtprotoFlowState) : null;
     if (!flow) throw new Error('Invalid atproto flow state');
+    if (flowExpired(flow.issuedAt)) throw new Error('The atproto login took too long. Please try logging in again.');
 
     if (flow.state !== ctx.url.searchParams.get('state')) throw new Error('State mismatch');
     // atproto authorization servers always send `iss` (RFC 9207); a missing one is treated as a mismatch.
@@ -347,8 +374,13 @@ export class AtprotoProvider extends OAuthProvider {
       dpop_key: JSON.stringify(flow.dpopKey),
     };
 
-    const clearCookie = `${FLOW_COOKIE}=; Path=${ctx.authPath}/atproto; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
-    return { token, profile, returnUrl: flow.returnUrl ?? null, setCookies: [clearCookie] };
+    return {
+      token,
+      profile,
+      returnUrl: flow.returnUrl ?? null,
+      setCookies: [clearFlowCookie(FLOW_COOKIE)],
+      startedBy: flow.startedBy ?? null,
+    };
   }
 
   /**
@@ -391,16 +423,14 @@ export class AtprotoProvider extends OAuthProvider {
    * malicious server could return any DID (including a victim's). Per the atproto OAuth spec, accept
    * `sub` only if that DID's own PDS names this same authorization server as its issuer.
    *
-   * When `sub` is the DID resolved at the start of the flow, that resolution already established the
-   * issuer. Otherwise (the user picked a different account on the authorization server) the DID is
-   * resolved again and its PDS/handle are used from then on.
+   * The DID is resolved again even when it is the one resolved at the start of the flow: the check must
+   * hold when the login completes, not only when it started (an account can move to another server).
    */
   private async verifySubject(
     sub: string | undefined,
     flow: AtprotoFlowState,
   ): Promise<{ did: string; pds: string; handle: string | undefined }> {
     if (!sub || !sub.startsWith('did:')) throw new Error('Token response is missing the account DID (sub)');
-    if (sub === flow.did) return { did: flow.did, pds: flow.pds, handle: flow.handle };
 
     let identity;
     try {
@@ -420,9 +450,17 @@ export class AtprotoProvider extends OAuthProvider {
    * `options.handle` pre-fills the input so the user can correct and retry without leaving the page.
    */
   private renderHandleForm(ctx: AuthContext, returnUrl: string | null, options: { error?: string; handle?: string } = {}): Response {
-    const action = `${ctx.authPath}/atproto`;
+    // Not the page's own URL: Firefox replaces the history entry of a form posted to the URL it was
+    // loaded from, so Back from the authorization server would skip the form.
+    const action = `${ctx.authPath}/atproto?start`;
     const returnField = returnUrl ? safeHtml`<input type="hidden" name="return_url" value="${returnUrl}" />` : '';
     const errorBanner = options.error ? safeHtml`<div class="error" id="handle-error" role="alert">${options.error}</div>` : '';
+    // Logged in: continuing adds this account as a login method of the user's account, so say so (a
+    // visitor might otherwise be talked into typing someone else's handle as if to log in).
+    const loggedIn = typeof ctx.viewerName === 'string';
+    const viewerNotice = loggedIn
+      ? safeHtml`<p class="notice" id="viewer-notice">You're logged in${ctx.viewerName ? safeHtml` as <strong>${ctx.viewerName}</strong>` : ''}. Continuing adds this Atmosphere account as a way to log in to your account. Only add an account that is yours.</p>`
+      : '';
     // The hint always describes the field; a failed attempt's error does too, and marks it invalid.
     const describedBy = options.error ? 'handle-hint handle-error' : 'handle-hint';
     const invalidAttr = options.error ? safeHtml` aria-invalid="true"` : '';
@@ -432,7 +470,7 @@ export class AtprotoProvider extends OAuthProvider {
     // valid identifier, shows progress once submitted, and (with typeahead on) suggests accounts.
     // Without it the form works unchanged.
     const typeahead = this.typeaheadHosts.length > 0;
-    const typeaheadAttr = typeahead ? safeHtml` data-typeahead="${action}/typeahead"` : '';
+    const typeaheadAttr = typeahead ? safeHtml` data-typeahead="${`${ctx.authPath}/atproto/typeahead`}"` : '';
     const loginScript = safeHtml`<script src="${ctx.usersPath}atproto-login.js" defer></script>`;
     const page = safeHtml`<!doctype html>
 <html lang="en">
@@ -471,12 +509,14 @@ export class AtprotoProvider extends OAuthProvider {
   .auth-card .names { min-width: 0; display: flex; flex-direction: column; }
   .auth-card .display-name { font-size: 0.9rem; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .auth-card .handle { font-size: 0.8rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .auth-card .notice { background: var(--surface-alt); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 0.6rem 0.7rem; font-size: 0.82rem; margin: 0 0 1rem; }
   .auth-card .error { background: var(--danger-soft-bg); border: 1px solid var(--danger); color: var(--danger); border-radius: 8px; padding: 0.6rem 0.7rem; font-size: 0.82rem; margin-bottom: 1rem; word-break: break-word; }
 </style>
 </head>
 <body>
-  <form class="auth-card" method="GET" action="${action}">
-    <h1>Login with your Atmosphere account</h1>
+  <form class="auth-card" method="POST" action="${action}">
+    <h1>${loggedIn ? 'Add your Atmosphere account' : 'Login with your Atmosphere account'}</h1>
+    ${viewerNotice}
     ${errorBanner}
     <label for="handle">Your handle or DID</label>
     <p class="hint" id="handle-hint">For example alice.bsky.social. Your account's own server handles the login.</p>
@@ -509,14 +549,4 @@ export class AtprotoProvider extends OAuthProvider {
       },
     });
   }
-}
-
-/** Read a single cookie value from a Cookie header, or undefined. */
-function readCookie(header: string | null, name: string): string | undefined {
-  if (!header) return undefined;
-  for (const part of header.split(';')) {
-    const [key, ...rest] = part.split('=');
-    if (key.trim() === name) return rest.join('=').trim();
-  }
-  return undefined;
 }
