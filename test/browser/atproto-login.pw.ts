@@ -57,11 +57,16 @@ async function mount(page: Page, options: MountOptions = {}) {
     if (url.origin === 'https://cdn.test') return route.fulfill({ contentType: 'image/png', body: AVATAR });
     switch (url.pathname) {
       case '/users/auth/atproto':
-        if (url.searchParams.has('handle')) {
-          submitted.push(url.searchParams.get('handle')!);
-          return route.fulfill({ body: 'submitted' });
+        // The form starts the login with a POST. The server answers with a 303 to the account's
+        // authorization server; WebKit can't be given a mocked redirect, so the page replaces itself,
+        // which leaves the same history.
+        if (route.request().method() === 'POST') {
+          submitted.push(new URLSearchParams(route.request().postData() ?? '').get('handle')!);
+          return route.fulfill({ contentType: 'text/html', body: '<script>location.replace("/authorize")</script>' });
         }
         return route.fulfill({ status: form.status, headers: formHeaders, body: formHtml });
+      case '/authorize':
+        return route.fulfill({ body: 'submitted' });
       case '/users/atproto-login.js':
         return route.fulfill({ contentType: 'text/javascript', body: SCRIPT });
       case '/users/style.css':

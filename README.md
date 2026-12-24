@@ -271,6 +271,13 @@ Reading the table:
 
 Independently of the provider, StartupAPI keeps provider tokens only when something uses them and encrypts them at rest (see [Provider tokens and API access](#provider-tokens-and-api-access)), and keeps the login `state` in an encrypted, HttpOnly cookie.
 
+**How a login or a link starts and finishes.** The same rules apply to every provider:
+
+- **Only our own pages start one.** A login, or adding a login method to the account you're logged in to, starts only with a `POST` from a page of this site: the login page, the power strip, the profile page, or atproto's handle form. Other sites, sibling subdomains included, are refused like any state-changing `/users/` request. A `GET` to `/users/auth/<provider>` never starts anything: it shows the login page (atproto: the handle form, filled in from `?handle=` but not sent). So a link or a hidden frame on another site can't log a visitor in to an account it chose, or add its own login method to the visitor's account, even with an atproto server that approves at once.
+- **It finishes in the session it started in.** The flow records which session started it (or that none did), and the callback is refused when that changed. Only then is a new login method added to the logged-in account. A flow left over from before a login or logout, or one planted in the browser, can't add a login to someone else's account.
+- **Flow cookies are host-only and short-lived.** They use the `__Host-` prefix, so no other subdomain can set them, and the worker refuses a flow older than 10 minutes, even with a cookie that someone kept. A failed callback deletes the flow.
+- **atproto checks the account at the end, too.** The account in the token must still be hosted where the server that issued the token says, when the login finishes, not only when it started. A server an account has moved away from can't finish a login for it.
+
 Where this comes from, so you can check it:
 
 - The standards: [OAuth 2.0 (RFC 6749)](https://www.rfc-editor.org/rfc/rfc6749), [OAuth 2.0 Security Best Current Practice (RFC 9700)](https://www.rfc-editor.org/rfc/rfc9700), and the [OAuth 2.1 draft](https://datatracker.ietf.org/doc/draft-ietf-oauth-v2-1/), which folds PKCE into the core. [oauth.net](https://oauth.net/2/) has short introductions to each.
@@ -372,7 +379,16 @@ If you upgrade an existing deployment and do not add the binding, avatars keep w
 - **Logged in:** it sends people on to `return_url`, or to the admin dashboard (admins) or their profile (everyone else).
 - **Nothing configured yet:** it says which settings are missing.
 
-When a page requires login and several login methods are configured, the access policy sends visitors to `/users/?return_url=…` (with a single method, straight to that provider). A plain link to `/users/` works as a "Log in" link anywhere on your site.
+When a page requires login, the access policy sends visitors to `/users/?return_url=…`. A plain link to `/users/` works as a "Log in" link anywhere on your site.
+
+A login starts only when one of these buttons is pressed: it's a `POST` from this page (see [How a login or a link starts and finishes](#login-security-by-provider)). A link to `/users/auth/<provider>` lands on this page instead. To start a login with one click from your own page, use a form on the same origin:
+
+```html
+<form method="POST" action="/users/auth/google">
+  <input type="hidden" name="return_url" value="/dashboard" />
+  <button type="submit">Log in with Google</button>
+</form>
+```
 
 ### Logging out
 
@@ -404,7 +420,7 @@ For apps with their own header or top bar, `variant="compact"` turns the power s
 </header>
 ```
 
-- **One provider, one click.** With a single provider, "Log in" links straight to it; with several it opens the provider dialog. Both log-in and log-out return to the page they were clicked on.
+- **One provider, one click.** With a single provider, "Log in" starts that login (a `POST`, like every login); with several it opens the provider dialog. Both log-in and log-out return to the page they were clicked on.
 - **Right on the first paint.** The worker writes `auth-state="signed-in|signed-out"` onto the element from the request's session, and the component remembers the last profile it showed (name and picture only, in `localStorage`), so a returning visitor's control appears in its final shape before `/api/me` answers. Pages that carry `auth-state` are sent with `Cache-Control: private`, since they now differ per visitor.
 - **No request while hidden.** A compact control that is hidden (`display: none`) waits to call `/api/me` until it is shown.
 

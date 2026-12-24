@@ -4,6 +4,8 @@ import { CookieManager } from '../CookieManager';
 import { DEFAULT_SESSION_TTL_MS } from '../schemas/config';
 import { personalAccountName } from '../schemas/account';
 import { CLEAR_BACKUP_SESSION_COOKIE, getUserFromSession, sessionSetCookie } from '../handlers/utils';
+import { sha256Hex } from '../crypto/keys';
+import { clearFlowCookie } from './flowCookie';
 import { refreshEntitlements } from '../entitlements/service';
 import { renderAuthError } from './errorPage';
 import { fetchAvatar, processAvatar } from '../images/avatar';
@@ -20,12 +22,40 @@ function createAuthContext(
   usersPath: string,
   cookieManager: CookieManager,
   sessionTtlMs: number,
+  params: URLSearchParams = new URLSearchParams(),
+  sessionBinding: string | null = null,
 ): AuthContext {
   const origin = env.AUTH_ORIGIN && env.AUTH_ORIGIN !== '' ? env.AUTH_ORIGIN : url.origin;
   // Standardize redirectBase; authPath is its path, used for internal route matching.
   const redirectBase = computeRedirectBase(env, origin, usersPath);
   const authPath = new URL(redirectBase).pathname;
-  return { request, env, url, redirectBase, authPath, usersPath, origin, cookieManager, sessionTtlMs };
+  return { request, env, url, redirectBase, authPath, usersPath, origin, cookieManager, sessionTtlMs, params, sessionBinding };
+}
+
+/** The largest flow-start form we read: it holds only a return_url and an atproto handle. */
+const MAX_START_FORM_BYTES = 8 * 1024;
+
+/** The parameters of a flow start: the POSTed form's fields over the query string's. */
+async function readStartParams(request: Request, url: URL): Promise<URLSearchParams | Response> {
+  const params = new URLSearchParams(url.search);
+  if (request.method !== 'POST') return params;
+  const type = (request.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
+  if (type !== 'application/x-www-form-urlencoded') return new Response('Unsupported Media Type', { status: 415 });
+  const declared = Number(request.headers.get('Content-Length') ?? '0');
+  if (declared > MAX_START_FORM_BYTES) return new Response('Payload Too Large', { status: 413 });
+  const body = await request.text();
+  if (body.length > MAX_START_FORM_BYTES) return new Response('Payload Too Large', { status: 413 });
+  for (const [key, value] of new URLSearchParams(body)) params.set(key, value);
+  return params;
+}
+
+/**
+ * What a flow records about the session it was started in: a hash of the session id, or null when the
+ * browser isn't logged in. The callback must see the same value, so a flow can't be finished in another
+ * session (a flow cookie planted in a victim's browser, or one the victim had left from before).
+ */
+async function sessionBindingOf(user: { sessionId?: string } | null): Promise<string | null> {
+  return user?.sessionId ? sha256Hex(`login-flow:${user.sessionId}`) : null;
 }
 
 /**
@@ -60,16 +90,35 @@ export async function handleAuth(
   sessionTtlMs: number = DEFAULT_SESSION_TTL_MS,
 ): Promise<Response> {
   const path = url.pathname;
-  const ctx = createAuthContext(request, env, url, usersPath, cookieManager, sessionTtlMs);
-  const { authPath } = ctx;
+  const baseCtx = createAuthContext(request, env, url, usersPath, cookieManager, sessionTtlMs);
+  const { authPath } = baseCtx;
 
   // Instantiate active providers
-  const activeProviders = createProviders(env, ctx.redirectBase, providerConfigs);
+  const activeProviders = createProviders(env, baseCtx.redirectBase, providerConfigs);
 
-  // Handle Auth Start
+  // Handle Auth Start. Only a POST starts a login or a link: it comes from one of our own pages, since
+  // the cross-origin check refuses a POST sent by any other site (including sibling subdomains). A GET
+  // never starts a flow, so a link or a redirect from elsewhere can't start one in a visitor's browser.
   for (const provider of activeProviders) {
     if (provider.isMatch(path, authPath)) {
+      const params = await readStartParams(request, url);
+      if (params instanceof Response) return params;
+      if (request.method === 'GET' || request.method === 'HEAD') {
+        const ctx = createAuthContext(request, env, url, usersPath, cookieManager, sessionTtlMs, params);
+        const page = provider.renderStartPage(ctx);
+        if (page) return page;
+        // Plain providers have no start page: send the browser to the login page, keeping return_url.
+        const login = new URL(usersPath, url);
+        const returnUrl = params.get('return_url');
+        if (returnUrl) login.searchParams.set('return_url', returnUrl);
+        return new Response(null, { status: 303, headers: { Location: login.pathname + login.search, 'Cache-Control': 'no-store' } });
+      }
+      if (request.method !== 'POST') {
+        return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET, HEAD, POST' } });
+      }
       try {
+        const current = await getUserFromSession(request, env, cookieManager);
+        const ctx = createAuthContext(request, env, url, usersPath, cookieManager, sessionTtlMs, params, await sessionBindingOf(current));
         return await provider.authorize(ctx);
       } catch (e) {
         return renderAuthError(e instanceof Error ? e.message : String(e), 500, usersPath);
@@ -82,11 +131,15 @@ export async function handleAuth(
     if (provider.isCallback(path, authPath)) {
       console.log(`[Auth] Callback received for ${provider.name}`);
       try {
-        const result = await provider.exchange(ctx);
-        return await finishLogin(provider, result, ctx, keepsTokens(provider, providerConfigs));
+        const result = await provider.exchange(baseCtx);
+        return await finishLogin(provider, result, baseCtx, keepsTokens(provider, providerConfigs));
       } catch (e) {
         const status = (e as { status?: number })?.status ?? 500;
-        return renderAuthError(e instanceof Error ? e.message : String(e), status, usersPath);
+        const page = renderAuthError(e instanceof Error ? e.message : String(e), status, usersPath);
+        // A failed callback ends the flow: its state must not be tried again.
+        const headers = new Headers(page.headers);
+        headers.append('Set-Cookie', clearFlowCookie(provider.flowCookieName()));
+        return new Response(page.body, { status: page.status, headers });
       }
     }
   }
@@ -106,6 +159,16 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
 
   const systemStub = env.SYSTEM.get(env.SYSTEM.idFromName('global'));
 
+  // 0. The flow must finish in the session it was started in. Its start was a POST from our own page
+  // (see handleAuth), so that session asked for this login or link. A flow cookie that came from
+  // anywhere else (planted in this browser, or left from before a login or logout) is refused.
+  const current = await getUserFromSession(request, env, cookieManager);
+  if ((await sessionBindingOf(current)) !== result.startedBy) {
+    const err = new Error('You logged in or out while this login was in progress. Please try again.') as Error & { status?: number };
+    err.status = 400;
+    throw err;
+  }
+
   // 1. Try to resolve existing user by credential
   const credentialStub = env.CREDENTIAL.get(env.CREDENTIAL.idFromName(provider.name));
   const resolveData = await credentialStub.get(profile.id);
@@ -119,9 +182,8 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
     if (Object.keys(profileData).length > 0) userIdStr = resolveData.user_id;
   } else {
     // 2. A credential we haven't seen: link it to the user who is logged in on this browser, if any.
-    // The session must be valid (not merely a cookie that decrypts), so a stolen cookie from a session
-    // that was logged out or expired can't be used to attach an attacker's login to the account.
-    const current = await getUserFromSession(request, env, cookieManager);
+    // That session started this flow (checked above), and the session is valid (not merely a cookie
+    // that decrypts), so a stolen cookie from a session that was logged out or expired can't be used.
     if (current?.impersonator) {
       const err = new Error('Stop impersonating before linking another login method.') as Error & { status?: number };
       err.status = 400;

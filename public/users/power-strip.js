@@ -832,6 +832,13 @@ class PowerStrip extends HTMLElement {
     super();
     this.attachShadow({ mode: 'open' });
     this.basePath = this.detectBasePath();
+    // Login buttons start the login with a POST on a plain click; their link is the fallback (see startLogin()).
+    this.shadowRoot.addEventListener('click', (e) => {
+      const link = e.target.closest ? e.target.closest('a[data-login]') : null;
+      if (!link || !isPlainClick(e) || link.dataset.login === 'atproto') return;
+      e.preventDefault();
+      this.startLogin(link.dataset.login);
+    });
     this.user = null;
     this.accounts = [];
     // Theme watchers, wired up once on connect and torn down on disconnect.
@@ -1260,6 +1267,25 @@ class PowerStrip extends HTMLElement {
       .filter(Boolean);
   }
 
+  /**
+   * Start a login with a POST: the server starts a login (or a link) only from a POST sent by one of its
+   * own pages, so another site can't start one in a visitor's browser. The link it replaces is the
+   * fallback: a GET shows the login page (or atproto's handle form, which posts itself).
+   */
+  startLogin(provider) {
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = `${this.basePath}/auth/${encodeURIComponent(provider)}`;
+    form.hidden = true;
+    const returnUrl = document.createElement('input');
+    returnUrl.type = 'hidden';
+    returnUrl.name = 'return_url';
+    returnUrl.value = window.location.href;
+    form.appendChild(returnUrl);
+    document.body.appendChild(form);
+    form.submit();
+  }
+
   _loginHref(provider) {
     return `${this.basePath}/auth/${provider}?return_url=${encodeURIComponent(window.location.href)}`;
   }
@@ -1370,7 +1396,7 @@ class PowerStrip extends HTMLElement {
     if (view.providers.length === 1) {
       const provider = view.providers[0];
       const title = `Log in with ${PROVIDER_NAMES[provider] || provider}`;
-      return safeHtml`<a class="login" part="login" data-action="login" aria-label="Log in" title="${title}"
+      return safeHtml`<a class="login" part="login" data-action="login" data-login="${provider}" aria-label="Log in" title="${title}"
         href="${this._loginHref(provider)}">${content}</a>`;
     }
     return safeHtml`<button type="button" class="login" part="login" data-action="open-login" aria-haspopup="dialog"
@@ -1655,7 +1681,7 @@ class PowerStrip extends HTMLElement {
     const authButtons = [];
     if (providers.includes('google')) {
       authButtons.push(safeHtml`
-                <a href="${googleLink}" class="auth-btn google">
+                <a href="${googleLink}" class="auth-btn google" data-login="google">
                     <svg viewBox="0 0 24 24">
                       <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
                       <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
@@ -1667,7 +1693,7 @@ class PowerStrip extends HTMLElement {
     }
     if (providers.includes('twitch')) {
       authButtons.push(safeHtml`
-                <a href="${twitchLink}" class="auth-btn twitch">
+                <a href="${twitchLink}" class="auth-btn twitch" data-login="twitch">
                     <svg viewBox="0 0 24 24">
                       <path d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714z" fill="currentColor"/>
                     </svg>
@@ -1676,7 +1702,7 @@ class PowerStrip extends HTMLElement {
     }
     if (providers.includes('patreon')) {
       authButtons.push(safeHtml`
-                <a href="${patreonLink}" class="auth-btn patreon">
+                <a href="${patreonLink}" class="auth-btn patreon" data-login="patreon">
                     <svg viewBox="0 0 24 24">
                       <path d="M14.82 2.41c3.96 0 7.18 3.24 7.18 7.21 0 3.96-3.22 7.18-7.18 7.18-3.97 0-7.21-3.22-7.21-7.18 0-3.97 3.24-7.21 7.21-7.21M2 21.6h3.5V2.41H2V21.6z" fill="currentColor"/>
                     </svg>
@@ -1685,7 +1711,7 @@ class PowerStrip extends HTMLElement {
     }
     if (providers.includes('atproto')) {
       authButtons.push(safeHtml`
-                <a href="${atprotoLink}" class="auth-btn atproto">
+                <a href="${atprotoLink}" class="auth-btn atproto" data-login="atproto">
                     <svg viewBox="0 0 32 32">
                       <path fill-rule="evenodd" clip-rule="evenodd" d="${ATMOSPHERE_MARK_PATH}" fill="currentColor"/>
                     </svg>

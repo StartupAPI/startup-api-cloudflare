@@ -23,8 +23,25 @@ async function fetchWith(path: string, envOverrides: Record<string, unknown>, co
   return res;
 }
 
+const decode = (value: string) =>
+  value
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+
+/**
+ * Each login button as [provider, where it goes with its return_url]. The OAuth providers are forms that
+ * POST the return_url (a login starts only with a POST); atproto links to its handle form.
+ */
 const hrefs = (html: string) =>
-  Array.from(html.matchAll(/class="auth-btn (\w+)" href="([^"]+)"/g), (m) => [m[1], m[2].replace(/&amp;/g, '&')]);
+  Array.from(
+    html.matchAll(
+      /<form method="POST" action="([^"]+)"><input type="hidden" name="return_url" value="([^"]*)" \/><button type="submit" class="auth-btn (\w+)">|class="auth-btn (\w+)" href="([^"]+)"/g,
+    ),
+    (m) => (m[3] ? [m[3], `${decode(m[1])}?return_url=${encodeURIComponent(decode(m[2]))}`] : [m[4], decode(m[5])]),
+  );
 
 describe('/users/ when logged out', () => {
   it('is a login page with every configured provider, returning to the home page by default', async () => {
@@ -113,7 +130,7 @@ describe('access policy login redirects', () => {
   beforeEach(() => AccessPolicy.reset());
   afterAll(() => AccessPolicy.reset());
 
-  it('send people to /users/ when there are several login methods', async () => {
+  it('send people to the /users/ login page (a login starts only from its buttons)', async () => {
     const policy = {
       rules: [{ pattern: '/premium/*', requirement: { mode: 'authenticated' as const } }],
       default: { mode: 'public' as const },

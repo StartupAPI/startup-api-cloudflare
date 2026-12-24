@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { CookieManager } from '../src/CookieManager';
 import { createStartupAPI } from '../src/createStartupAPI';
 import { personalAccountName } from '../src/schemas/account';
+import { startRequest } from './helpers/authFlow';
 
 describe('Integration Tests', () => {
   const cookieManager = new CookieManager(env.SESSION_SECRET);
@@ -131,6 +132,23 @@ describe('Integration Tests', () => {
     });
     const credentials = (await listRes.json()) as any[];
     expect(credentials.length).toBe(2);
+    const subjectOf = (provider: string) => String(credentials.find((c) => c.provider === provider).subject_id);
+
+    // The request must name the login to remove, not only its provider.
+    const providerOnly = await SELF.fetch('http://example.com/users/api/me/credentials', {
+      method: 'DELETE',
+      headers: { Cookie: `session_id=${encryptedCookie}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: 'twitch' }),
+    });
+    expect(providerOnly.status).toBe(400);
+
+    // A login of this provider that isn't this user's is not found.
+    const notMine = await SELF.fetch('http://example.com/users/api/me/credentials', {
+      method: 'DELETE',
+      headers: { Cookie: `session_id=${encryptedCookie}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: 'twitch', subject_id: 'someone-else' }),
+    });
+    expect(notMine.status).toBe(404);
 
     // Delete one
     const deleteRes = await SELF.fetch('http://example.com/users/api/me/credentials', {
@@ -139,7 +157,7 @@ describe('Integration Tests', () => {
         Cookie: `session_id=${encryptedCookie}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ provider: 'twitch' }),
+      body: JSON.stringify({ provider: 'twitch', subject_id: subjectOf('twitch') }),
     });
     expect(deleteRes.status).toBe(200);
 
@@ -150,10 +168,34 @@ describe('Integration Tests', () => {
         Cookie: `session_id=${encryptedCookie}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ provider: 'google' }),
+      body: JSON.stringify({ provider: 'google', subject_id: subjectOf('google') }),
     });
     expect(deleteLastRes.status).toBe(400);
     expect(await deleteLastRes.text()).toBe('Cannot delete the last credential');
+  });
+
+  it('removes exactly the login named, when the user has two of the same provider', async () => {
+    const id = env.USER.newUniqueId();
+    const doId = id.toString();
+    const userStub = env.USER.get(id);
+    const atproto = env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto'));
+    for (const did of ['did:plc:ownaaaa', 'did:web:zz-added.example']) {
+      await atproto.put({ user_id: doId, subject_id: did, profile_data: { handle: did } });
+      await userStub.addCredential('atproto', did);
+    }
+    const { sessionId } = await userStub.createSession({ provider: 'atproto' });
+    const cookie = `session_id=${await cookieManager.encrypt(`${sessionId}:${doId}`)}`;
+
+    const res = await SELF.fetch('http://example.com/users/api/me/credentials', {
+      method: 'DELETE',
+      headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: 'atproto', subject_id: 'did:web:zz-added.example' }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(await atproto.get('did:web:zz-added.example')).toBeNull();
+    expect((await atproto.get('did:plc:ownaaaa'))?.user_id).toBe(doId);
+    expect((await userStub.listCredentials()).map((c: any) => c.subject_id)).toEqual(['did:plc:ownaaaa']);
   });
 
   it('should serve avatar image from /me/avatar', async () => {
@@ -411,9 +453,9 @@ describe('Integration Tests', () => {
   it('should append additional scopes configured via the factory to the OAuth auth URL', async () => {
     const api = createStartupAPI({ providers: { patreon: { scopes: 'identity.memberships' } } });
     const ctx = createExecutionContext();
-    const res = await api.fetch(new Request('http://example.com/users/auth/patreon'), env, ctx);
+    const res = await api.fetch(startRequest('http://example.com/users/auth/patreon'), env, ctx);
 
-    expect(res.status).toBe(302);
+    expect(res.status).toBe(303);
     const scope = new URL(res.headers.get('location') || '').searchParams.get('scope') || '';
 
     // Base scopes are preserved and the configured extra scope is merged in
@@ -422,9 +464,9 @@ describe('Integration Tests', () => {
 
   it('should not append extra scopes for a provider without configured scopes', async () => {
     // The default instance has no scopes configured, so only the base scope should be present.
-    const res = await SELF.fetch('http://example.com/users/auth/twitch', { redirect: 'manual' });
+    const res = await SELF.fetch(startRequest('http://example.com/users/auth/twitch'));
 
-    expect(res.status).toBe(302);
+    expect(res.status).toBe(303);
     const scope = new URL(res.headers.get('location') || '').searchParams.get('scope') || '';
 
     expect(scope).toBe('user:read:email');

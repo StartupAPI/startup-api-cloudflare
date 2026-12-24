@@ -181,7 +181,6 @@ function denyResponse(
   ctx: {
     usersPath: string;
     returnUrl: string;
-    activeProviders: string[];
     authenticated: boolean;
     request: Request;
     env: StartupAPIEnv;
@@ -205,12 +204,8 @@ function denyResponse(
   }
   // 'login' (default): send the user to authenticate, preserving where they were going.
   const ret = encodeURIComponent(ctx.returnUrl);
-  // One provider: straight to it. Several: the framework's own login page lists them all.
-  const target =
-    ctx.activeProviders.length === 1
-      ? `${ctx.usersPath}auth/${ctx.activeProviders[0]}?return_url=${ret}`
-      : `${ctx.usersPath}?return_url=${ret}`;
-  return new Response(null, { status: 302, headers: { Location: target } });
+  // The framework's own login page: a login starts only with a POST from one of its buttons.
+  return new Response(null, { status: 302, headers: { Location: `${ctx.usersPath}?return_url=${ret}` } });
 }
 
 /**
@@ -573,7 +568,6 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
         return denyResponse(decision, {
           usersPath,
           returnUrl,
-          activeProviders: getActiveProviders(env, providerConfigs),
           authenticated,
           request,
           env,

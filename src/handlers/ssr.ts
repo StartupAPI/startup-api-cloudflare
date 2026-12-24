@@ -252,19 +252,33 @@ function getProviderIcon(provider: string, size = 24): SafeMarkup | '' {
   return '';
 }
 
+/**
+ * The buttons that link another login method. Each is a form, not a link: a link starts only with a
+ * POST from our own page (see handleAuth). atproto's start page is its handle form, which posts itself.
+ */
 function renderLinkCredentialsList(providers: string[], returnUrl?: string): SafeMarkup {
   if (providers.length === 0) {
     return safeHtml``;
   }
 
-  const query = returnUrl ? `?return_url=${encodeURIComponent(returnUrl)}` : '';
-
   return safeHtml`${providers.map((provider) => {
-    return safeHtml`
-      <a href="/users/auth/${provider}${query}" class="link-account-btn ${provider}">
-        ${getProviderIcon(provider, 20)}
-        ${provider.charAt(0).toUpperCase() + provider.slice(1)}
+    const label = safeHtml`${getProviderIcon(provider, 20)}
+        ${provider.charAt(0).toUpperCase() + provider.slice(1)}`;
+    if (provider === 'atproto') {
+      const query = returnUrl ? `?return_url=${encodeURIComponent(returnUrl)}` : '';
+      return safeHtml`
+      <a href="${`/users/auth/${provider}${query}`}" class="link-account-btn ${provider}">
+        ${label}
       </a>
+    `;
+    }
+    return safeHtml`
+      <form method="POST" action="/users/auth/${provider}" class="link-account-form">
+        ${returnUrl ? safeHtml`<input type="hidden" name="return_url" value="${returnUrl}" />` : ''}
+        <button type="submit" class="link-account-btn ${provider}">
+          ${label}
+        </button>
+      </form>
     `;
   })}`;
 }

@@ -435,7 +435,7 @@
                     <div style="font-size: 0.8rem; color: var(--text-faint);">${credentialIdentifier(c)}</div>
                   </div>
                 </div>
-                <button class="remove-btn" data-provider="${c.provider}" onclick="removeCredential(this.dataset.provider)" ${locked}>
+                <button class="remove-btn" data-provider="${c.provider}" data-subject-id="${c.subject_id}" data-label="${c.handle ? `@${c.handle}` : c.email || c.subject_id}" onclick="removeCredential(this.dataset)" ${locked}>
                   Remove
                 </button>
               </div>
@@ -446,14 +446,15 @@
         }
       }
 
-      async function removeCredential(provider) {
-        if (!confirm(`Are you sure you want to remove ${provider} as a login method?`)) return;
+      // Names the exact login to remove: a user can have more than one login with the same provider.
+      async function removeCredential({ provider, subjectId, label }) {
+        if (!confirm(`Are you sure you want to remove ${providerLabel(provider)} login ${label} as a login method?`)) return;
 
         try {
           const res = await fetch(`${API_BASE}/me/credentials`, {
             method: 'DELETE',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ provider }),
+            body: JSON.stringify({ provider, subject_id: subjectId }),
           });
 
           if (res.ok) {

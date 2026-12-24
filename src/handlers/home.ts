@@ -75,15 +75,18 @@ export async function handleUsersHome(
   }
 
   const providers = getActiveProviders(env, providerConfigs);
-  const returnParam = `?return_url=${encodeURIComponent(back ?? new URL('/', url).toString())}`;
+  const returnTo = back ?? new URL('/', url).toString();
   const body = providers.length
     ? safeHtml`<h1>Log in</h1>
     <nav class="providers" aria-label="Log in with">
       ${providers
         .filter((p) => PROVIDERS[p])
-        .map(
-          (p, i) =>
-            safeHtml`${i > 0 ? '\n      ' : ''}<a class="auth-btn ${p}" href="${usersPath}auth/${p}${returnParam}">${PROVIDERS[p].icon}<span>${PROVIDERS[p].label}</span></a>`,
+        .map((p, i) =>
+          // A form, not a link: a login starts only with a POST from our own page (see handleAuth).
+          // atproto's start page is its handle form, which posts itself.
+          p === 'atproto'
+            ? safeHtml`${i > 0 ? '\n      ' : ''}<a class="auth-btn ${p}" href="${`${usersPath}auth/${p}?return_url=${encodeURIComponent(returnTo)}`}">${PROVIDERS[p].icon}<span>${PROVIDERS[p].label}</span></a>`
+            : safeHtml`${i > 0 ? '\n      ' : ''}<form method="POST" action="${usersPath}auth/${p}"><input type="hidden" name="return_url" value="${returnTo}" /><button type="submit" class="auth-btn ${p}">${PROVIDERS[p].icon}<span>${PROVIDERS[p].label}</span></button></form>`,
         )}
     </nav>`
     : safeHtml`<h1>Setup needed</h1>
@@ -105,7 +108,8 @@ export async function handleUsersHome(
   p { font-size: 0.9rem; line-height: 1.5; color: var(--text-secondary); margin: 0; }
   code { font-size: 0.85em; }
   .providers { display: flex; flex-direction: column; gap: 0.75rem; }
-  .auth-btn { display: flex; align-items: center; justify-content: center; gap: 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--border); border-radius: 0.375rem; font-weight: 500; font-size: 0.95rem; text-decoration: none; color: var(--text); background: var(--surface); }
+  .providers form { display: contents; }
+  .auth-btn { width: 100%; font: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--border); border-radius: 0.375rem; font-weight: 500; font-size: 0.95rem; text-decoration: none; color: var(--text); background: var(--surface); }
   .auth-btn:hover { background: var(--hover-bg); }
   .auth-btn:focus-visible { outline: 2px solid #4a8ad4; outline-offset: 2px; }
   .auth-btn svg { width: 1.5rem; height: 1.5rem; flex-shrink: 0; }
@@ -128,7 +132,8 @@ export async function handleUsersHome(
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Content-Security-Policy':
-        "default-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        // No form-action: it applies to the whole redirect chain, and a login form's POST redirects to the provider.
+        "default-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'same-origin',
       // Differs per visitor (logged in → redirect) and carries the return_url.

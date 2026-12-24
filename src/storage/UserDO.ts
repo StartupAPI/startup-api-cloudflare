@@ -299,7 +299,8 @@ export class UserDO extends DurableObject {
     return credentials;
   }
 
-  async deleteCredential(provider: string): Promise<{ success: boolean }> {
+  /** Remove one login method: the one with this provider and subject id, never another of the same provider. */
+  async deleteCredential(provider: string, subjectId: string): Promise<{ success: boolean }> {
     const result = this.sql.exec('SELECT provider, subject_id FROM user_credentials');
     const all = Array.from(result) as any[];
 
@@ -307,7 +308,7 @@ export class UserDO extends DurableObject {
       throw new Error('Cannot delete the last credential');
     }
 
-    const cred = all.find((c) => c.provider === provider);
+    const cred = all.find((c) => c.provider === provider && String(c.subject_id) === subjectId);
     if (cred) {
       const stub = this.env.CREDENTIAL.get(this.env.CREDENTIAL.idFromName(cred.provider));
       await stub.delete(cred.subject_id);

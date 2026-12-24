@@ -6,6 +6,7 @@ import { TokenCipher } from '../src/crypto/tokenCipher';
 import { sha256Hex, toBase64Url } from '../src/crypto/keys';
 import type { CredentialDO } from '../src/storage/CredentialDO';
 import type { UserDO } from '../src/storage/UserDO';
+import { cookieValue, startRequest, stateCookieName } from './helpers/authFlow';
 
 const SECRET = 'dev-secret';
 const realFetch = globalThis.fetch;
@@ -192,11 +193,11 @@ async function googleLogin(subject: string, config: Record<string, unknown> = {}
     await waitOnExecutionContext(ctx);
     return res;
   };
-  const start = await run(new Request('http://example.com/users/auth/google', { redirect: 'manual' }));
+  const start = await run(startRequest('http://example.com/users/auth/google', {}, cookies || undefined));
   const authUrl = new URL(start.headers.get('Location')!);
   const state = authUrl.searchParams.get('state') ?? '';
-  const stateCookie = (start.headers.get('Set-Cookie') ?? '').match(/oauth_state=([^;]+)/)?.[1];
-  const all = [cookies, stateCookie ? `oauth_state=${stateCookie}` : ''].filter(Boolean).join('; ');
+  const stateCookie = cookieValue(start, stateCookieName('google'));
+  const all = [cookies, stateCookie ? `${stateCookieName('google')}=${stateCookie}` : ''].filter(Boolean).join('; ');
   const callback = await run(
     new Request(`http://example.com/users/auth/google/callback?code=c&state=${state}`, {
       headers: all ? { Cookie: all } : {},
@@ -269,7 +270,7 @@ describe('revoking tokens', () => {
     const res = await send('/users/api/me/credentials', {
       method: 'DELETE',
       headers: { Cookie: cookie, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: 'google' }),
+      body: JSON.stringify({ provider: 'google', subject_id: subject }),
     });
     expect(res.status).toBe(200);
     expect(revoked).toEqual(['RT-r', 'AT-r']);

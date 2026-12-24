@@ -21,12 +21,15 @@ test.describe('signed out', () => {
     expect(await login(page).evaluate((el) => el.tagName)).toBe('A');
     await expect(login(page)).toHaveAttribute('href', `/users/auth/patreon?return_url=${encodeURIComponent(`${ORIGIN}/`)}`);
 
-    // The page changes its URL after load: the link follows it on click.
+    // A click starts the login with a POST (a GET never starts one), returning to the page's URL at the
+    // time of the click.
     await page.evaluate(() => history.pushState(null, '', '/projects/42?x=1'));
     const auth = page.waitForRequest((r) => r.url().includes('/users/auth/patreon'));
     await login(page).click();
-    const url = new URL((await auth).url());
-    expect(url.searchParams.get('return_url')).toBe(`${ORIGIN}/projects/42?x=1`);
+    const request = await auth;
+    expect(request.method()).toBe('POST');
+    expect(new URL(request.url()).pathname).toBe('/users/auth/patreon');
+    expect(new URLSearchParams(request.postData() ?? '').get('return_url')).toBe(`${ORIGIN}/projects/42?x=1`);
   });
 
   test('several providers: "Log in" opens the provider dialog', async ({ page }) => {
@@ -39,6 +42,15 @@ test.describe('signed out', () => {
     const dialog = page.locator('power-strip #login-dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('.auth-btn')).toHaveCount(2);
+    // Each provider button posts the login too.
+    const auth = page.waitForRequest((r) => r.url().includes('/users/auth/google'));
+    await dialog.locator('.auth-btn.google').click();
+    expect((await auth).method()).toBe('POST');
+    await mount(page, {
+      me: null,
+      element: '<power-strip variant="compact" providers="google,patreon"></power-strip>',
+    });
+    await login(page).click();
     await dialog.locator('#close-dialog').click();
     await expect(dialog).toBeHidden();
   });
