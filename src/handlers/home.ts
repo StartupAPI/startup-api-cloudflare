@@ -70,7 +70,7 @@ export async function handleUsersHome(
   const back = sameOriginReturn(env, url);
   const user = await getUserFromSession(request, env, cookieManager);
   if (user) {
-    const next = back ?? (isAdmin(user, env) ? `${usersPath}admin/` : `${usersPath}profile.html`);
+    const next = back ?? (isAdmin(user, env) ? `${usersPath}admin/` : `${usersPath}profile`);
     return new Response(null, { status: 302, headers: { Location: next, 'Cache-Control': 'private, no-store' } });
   }
 

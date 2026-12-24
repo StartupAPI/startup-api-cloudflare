@@ -158,7 +158,7 @@ describe('name length limits come from one place', () => {
   it('puts the limits on the forms', async () => {
     const { id, cookie } = await userWithSession();
     await ownAccount(id);
-    const profile = await (await SELF.fetch('http://example.com/users/profile.html', { headers: { Cookie: cookie } })).text();
+    const profile = await (await SELF.fetch('http://example.com/users/profile', { headers: { Cookie: cookie } })).text();
     expect(profile).toContain(`maxlength="${USER_NAME_MAX_LENGTH}"`);
   });
 });

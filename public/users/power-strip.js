@@ -1462,7 +1462,7 @@ class PowerStrip extends HTMLElement {
       if ((current && current.role === 1) || view.isAdmin) {
         parts.push(item(safeHtml`href="${base}/accounts.html"`, 'Account settings'));
       }
-      parts.push(item(safeHtml`href="${base}/profile.html"`, 'Profile'));
+      parts.push(item(safeHtml`href="${base}/profile"`, 'Profile'));
       if (view.isAdmin) {
         parts.push(item(safeHtml`href="${base}/admin/" target="startup-api-admin"`, 'Admin', 'danger'));
       }
@@ -1820,7 +1820,7 @@ class PowerStrip extends HTMLElement {
                   </div>
               </div>
               <div class="user-info">
-                  <a href="${this.basePath}/profile.html" class="user-name" title="Edit Profile">${this.user.profile.name}</a>
+                  <a href="${this.basePath}/profile" class="user-name" title="Edit Profile">${this.user.profile.name}</a>
               </div>
               <a href="${logoutLink}" class="trigger logout-btn" title="Logout">Logout</a>
             </div>

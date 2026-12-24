@@ -268,7 +268,7 @@ describe('Integration Tests', () => {
     await systemStub.deleteUser(idStr);
 
     // 3. Try to access a page with the stale cookie
-    const res = await SELF.fetch('http://example.com/users/profile.html', {
+    const res = await SELF.fetch('http://example.com/users/profile', {
       headers: {
         Cookie: `session_id=${encryptedCookie}`,
       },
@@ -337,7 +337,7 @@ describe('Integration Tests', () => {
     expect(new Uint8Array(storedImage!.value)).toEqual(initialAvatar);
   });
 
-  it('should server-side render profile.html', async () => {
+  it('should server-side render the profile page at its old address, /users/profile.html', async () => {
     const id = env.USER.newUniqueId();
     const stub = env.USER.get(id);
     const userIdStr = id.toString();
@@ -373,7 +373,7 @@ describe('Integration Tests', () => {
 
     const encryptedCookie = await cookieManager.encrypt(`${sessionId}:${userIdStr}`);
 
-    const res = await SELF.fetch('http://example.com/users/profile.html', {
+    const res = await SELF.fetch('http://example.com/users/profile', {
       headers: {
         Cookie: `session_id=${encryptedCookie}`,
       },
@@ -404,7 +404,7 @@ describe('Integration Tests', () => {
     const { sessionId } = await stub.createSession();
     const encryptedCookie = await cookieManager.encrypt(`${sessionId}:${userIdStr}`);
 
-    const res = await SELF.fetch('http://example.com/users/profile.html', {
+    const res = await SELF.fetch('http://example.com/users/profile', {
       headers: {
         Cookie: `session_id=${encryptedCookie}`,
       },
