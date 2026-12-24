@@ -223,7 +223,7 @@ describe('starting a login or a link', () => {
     );
 
     expect(res.status).toBe(303);
-    expect(res.headers.get('Location')).toBe('/users/profile.html');
+    expect(res.headers.get('Location')).toBe('/users/profile');
     expect(cookieValue(res, GOOGLE_STATE)).toBe('');
   });
 

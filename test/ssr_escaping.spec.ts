@@ -44,7 +44,7 @@ describe('server-rendered pages escape user-controlled values', () => {
     });
     await stub.addCredential('atproto', 'did:plc:xss');
 
-    const res = await SELF.fetch('http://example.com/users/profile.html', { headers: { Cookie: await sessionCookie(id) } });
+    const res = await SELF.fetch('http://example.com/users/profile', { headers: { Cookie: await sessionCookie(id) } });
     const html = await res.text();
 
     expect(html).not.toContain(XSS_NAME);

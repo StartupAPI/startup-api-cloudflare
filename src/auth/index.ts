@@ -115,7 +115,7 @@ export async function handleAuth(
         // which returns to return_url after the login.
         const noStore = { 'Cache-Control': 'private, no-store' };
         if (current) {
-          return new Response(null, { status: 303, headers: { Location: `${usersPath}profile.html`, ...noStore } });
+          return new Response(null, { status: 303, headers: { Location: `${usersPath}profile`, ...noStore } });
         }
         const login = new URL(usersPath, url);
         const returnUrl = params.get('return_url');
@@ -326,7 +326,7 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
     headers.append('Set-Cookie', cookie);
   }
 
-  let redirectUrl = !isNewUser ? usersPath + 'profile.html' : '/';
+  let redirectUrl = !isNewUser ? usersPath + 'profile' : '/';
   if (returnUrl) {
     try {
       const parsedReturn = new URL(returnUrl, origin);

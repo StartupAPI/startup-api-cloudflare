@@ -94,7 +94,7 @@ describe('/users/ when logged in', () => {
   it('goes to the profile', async () => {
     const res = await get('/users/', await sessionCookie(env.USER.newUniqueId()));
     expect(res.status).toBe(302);
-    expect(res.headers.get('Location')).toBe('/users/profile.html');
+    expect(res.headers.get('Location')).toBe('/users/profile');
   });
 
   it('goes to the admin dashboard for admins', async () => {
@@ -105,7 +105,7 @@ describe('/users/ when logged in', () => {
   it('goes on to a same-origin return_url', async () => {
     const cookie = await sessionCookie(env.USER.newUniqueId());
     expect((await get('/users/?return_url=%2Fdashboard', cookie)).headers.get('Location')).toBe('http://example.com/dashboard');
-    expect((await get('/users/?return_url=https%3A%2F%2Fevil.test%2F', cookie)).headers.get('Location')).toBe('/users/profile.html');
+    expect((await get('/users/?return_url=https%3A%2F%2Fevil.test%2F', cookie)).headers.get('Location')).toBe('/users/profile');
   });
 });
 
