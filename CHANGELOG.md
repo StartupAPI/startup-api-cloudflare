@@ -18,6 +18,7 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 - A login finishes only in the session it was started in, and adds a login method only then. A flow cookie planted in a browser, or left over from before a login or logout, is refused.
 - Flow cookies use the `__Host-` prefix, so a sibling subdomain can't set them, and a flow older than 10 minutes is refused on the server, not only by the browser. A failed callback deletes the flow.
 - atproto checks again, when the login finishes, that the account is hosted where its authorization server says. Before, a server an account had moved away from could still finish a login for it with a flow it had started earlier.
+- The atproto handle form is never filled in from a link, and when you're logged in it says that continuing adds the account to yours.
 - Removing a login method removes exactly the one chosen. With two logins of the same provider, it could remove the other one.
 
 ## 0.13.16

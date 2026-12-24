@@ -53,6 +53,11 @@ export interface AuthContext {
    * the start, and the callback is accepted only in that same session (see `finishLogin`).
    */
   sessionBinding: string | null;
+  /**
+   * On a flow start: the name of the user this browser is logged in as (empty when the profile has
+   * none), or null when it isn't. A start page uses it to say that continuing adds a login method.
+   */
+  viewerName: string | null;
 }
 
 /**

@@ -455,6 +455,12 @@ export class AtprotoProvider extends OAuthProvider {
     const action = `${ctx.authPath}/atproto?start`;
     const returnField = returnUrl ? safeHtml`<input type="hidden" name="return_url" value="${returnUrl}" />` : '';
     const errorBanner = options.error ? safeHtml`<div class="error" id="handle-error" role="alert">${options.error}</div>` : '';
+    // Logged in: continuing adds this account as a login method of the user's account, so say so (a
+    // visitor might otherwise be talked into typing someone else's handle as if to log in).
+    const loggedIn = typeof ctx.viewerName === 'string';
+    const viewerNotice = loggedIn
+      ? safeHtml`<p class="notice" id="viewer-notice">You're logged in${ctx.viewerName ? safeHtml` as <strong>${ctx.viewerName}</strong>` : ''}. Continuing adds this Atmosphere account as a way to log in to your account. Only add an account that is yours.</p>`
+      : '';
     // The hint always describes the field; a failed attempt's error does too, and marks it invalid.
     const describedBy = options.error ? 'handle-hint handle-error' : 'handle-hint';
     const invalidAttr = options.error ? safeHtml` aria-invalid="true"` : '';
@@ -503,12 +509,14 @@ export class AtprotoProvider extends OAuthProvider {
   .auth-card .names { min-width: 0; display: flex; flex-direction: column; }
   .auth-card .display-name { font-size: 0.9rem; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .auth-card .handle { font-size: 0.8rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .auth-card .notice { background: var(--surface-alt); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 0.6rem 0.7rem; font-size: 0.82rem; margin: 0 0 1rem; }
   .auth-card .error { background: var(--danger-soft-bg); border: 1px solid var(--danger); color: var(--danger); border-radius: 8px; padding: 0.6rem 0.7rem; font-size: 0.82rem; margin-bottom: 1rem; word-break: break-word; }
 </style>
 </head>
 <body>
   <form class="auth-card" method="POST" action="${action}">
-    <h1>Login with your Atmosphere account</h1>
+    <h1>${loggedIn ? 'Add your Atmosphere account' : 'Login with your Atmosphere account'}</h1>
+    ${viewerNotice}
     ${errorBanner}
     <label for="handle">Your handle or DID</label>
     <p class="hint" id="handle-hint">For example alice.bsky.social. Your account's own server handles the login.</p>

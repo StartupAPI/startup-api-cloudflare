@@ -957,6 +957,26 @@ describe('atproto: only our own pages start a login or a link', () => {
     expect(calls).toEqual([]);
   });
 
+  it('tells a logged-in visitor that continuing adds the account to theirs, with their name escaped', async () => {
+    const user = await loggedInUser('atproto-notice-google');
+    await env.USER.get(env.USER.idFromString(user.userId)).updateProfile({ name: '<img src=x onerror=alert(1)>' });
+
+    const res = await send(new Request('http://example.com/users/auth/atproto', { headers: { Cookie: user.session } }));
+
+    const html = await res.text();
+    expect(html).toContain('Add your Atmosphere account');
+    expect(html).toContain('id="viewer-notice"');
+    expect(html).toContain('adds this Atmosphere account as a way to log in to your account');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).not.toContain('<img src=x');
+  });
+
+  it('shows no notice to a visitor who is not logged in', async () => {
+    const html = await (await send(new Request('http://example.com/users/auth/atproto'))).text();
+    expect(html).toContain('Login with your Atmosphere account');
+    expect(html).not.toContain('viewer-notice');
+  });
+
   it('refuses the handle form posted by another site or a sibling subdomain', async () => {
     for (const site of ['cross-site', 'same-site']) {
       const res = await send(startRequest('http://example.com/users/auth/atproto', { handle: 'attacker.example' }, undefined, site));

@@ -24,12 +24,13 @@ function createAuthContext(
   sessionTtlMs: number,
   params: URLSearchParams = new URLSearchParams(),
   sessionBinding: string | null = null,
+  viewerName: string | null = null,
 ): AuthContext {
   const origin = env.AUTH_ORIGIN && env.AUTH_ORIGIN !== '' ? env.AUTH_ORIGIN : url.origin;
   // Standardize redirectBase; authPath is its path, used for internal route matching.
   const redirectBase = computeRedirectBase(env, origin, usersPath);
   const authPath = new URL(redirectBase).pathname;
-  return { request, env, url, redirectBase, authPath, usersPath, origin, cookieManager, sessionTtlMs, params, sessionBinding };
+  return { request, env, url, redirectBase, authPath, usersPath, origin, cookieManager, sessionTtlMs, params, sessionBinding, viewerName };
 }
 
 /** The largest flow-start form we read: it holds only a return_url and an atproto handle. */
@@ -103,15 +104,17 @@ export async function handleAuth(
     if (provider.isMatch(path, authPath)) {
       const params = await readStartParams(request, url);
       if (params instanceof Response) return params;
+      const current = await getUserFromSession(request, env, cookieManager);
+      const viewerName: string | null = current ? String(current.profile?.name ?? '') : null;
       if (request.method === 'GET' || request.method === 'HEAD') {
-        const ctx = createAuthContext(request, env, url, usersPath, cookieManager, sessionTtlMs, params);
+        const ctx = createAuthContext(request, env, url, usersPath, cookieManager, sessionTtlMs, params, null, viewerName);
         const page = provider.renderStartPage(ctx);
         if (page) return page;
         // Plain providers have no start page. Logged in: the profile page, whose buttons link another
         // login method (no login happens, so return_url doesn't apply). Logged out: the login page,
         // which returns to return_url after the login.
         const noStore = { 'Cache-Control': 'private, no-store' };
-        if (await getUserFromSession(request, env, cookieManager)) {
+        if (current) {
           return new Response(null, { status: 303, headers: { Location: `${usersPath}profile.html`, ...noStore } });
         }
         const login = new URL(usersPath, url);
@@ -123,8 +126,17 @@ export async function handleAuth(
         return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET, HEAD, POST' } });
       }
       try {
-        const current = await getUserFromSession(request, env, cookieManager);
-        const ctx = createAuthContext(request, env, url, usersPath, cookieManager, sessionTtlMs, params, await sessionBindingOf(current));
+        const ctx = createAuthContext(
+          request,
+          env,
+          url,
+          usersPath,
+          cookieManager,
+          sessionTtlMs,
+          params,
+          await sessionBindingOf(current),
+          viewerName,
+        );
         return await provider.authorize(ctx);
       } catch (e) {
         return renderAuthError(e instanceof Error ? e.message : String(e), 500, usersPath);
