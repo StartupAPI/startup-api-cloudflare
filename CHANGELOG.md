@@ -4,6 +4,12 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## 0.13.20
+
+### Security
+
+- A provider's `scope` is kept only when it is a string or a list of strings of normal size, at login and on token refresh. Before, an atproto authorization server, which anyone can run, could send a huge array of non-strings that made zod build one error per element ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)), and so exhaust the memory of the storage every atproto login uses. zod 3 has no fixed release; moving to zod 4 is a separate change.
+
 ## 0.13.19
 
 ### Security

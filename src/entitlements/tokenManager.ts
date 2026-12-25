@@ -1,6 +1,7 @@
 import type { StartupAPIEnv } from '../StartupAPIEnv';
 import { OAuthHttpError } from '../auth/OAuthProvider';
 import type { OAuthProvider } from '../auth/OAuthProvider';
+import { normalizeScope } from '../schemas/credential';
 
 /** Refresh the access token this many ms before its actual expiry, to avoid edge-of-expiry failures. */
 const EXPIRY_SKEW_MS = 60_000;
@@ -86,7 +87,8 @@ export async function getValidAccessToken(
       return stored.access_token ?? null;
     }
 
-    const scope = Array.isArray(refreshed.scope) ? refreshed.scope.join(' ') : refreshed.scope;
+    // Refreshes come from providers too (for atproto, from a server anyone can run): same checks as at login.
+    const scope = normalizeScope(refreshed.scope);
     await credentialStub.updateTokens(subjectId, {
       access_token: refreshed.access_token,
       // A provider that doesn't rotate refresh tokens sends none back: the old one stays valid.

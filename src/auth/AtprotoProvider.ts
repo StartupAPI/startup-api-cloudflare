@@ -2,6 +2,7 @@ import { ATMOSPHERE_MARK_PATH } from './atmosphereMark';
 import { safeHtml } from '../safeHtml';
 import type { StartupAPIEnv } from '../StartupAPIEnv';
 import type { ProviderOptions } from '../schemas/config';
+import { normalizeScope } from '../schemas/credential';
 
 import {
   OAuthHttpError,
@@ -361,7 +362,7 @@ export class AtprotoProvider extends OAuthProvider {
       access_token: tokenData.access_token,
       refresh_token: tokenData.refresh_token,
       expires_in: tokenData.expires_in,
-      scope: tokenData.scope,
+      scope: normalizeScope(tokenData.scope) ?? undefined,
       token_type: tokenData.token_type,
       // The tokens are DPoP-bound: useless without this key, which is stored only with apiAccess.
       dpop_key: JSON.stringify(flow.dpopKey),
@@ -405,7 +406,7 @@ export class AtprotoProvider extends OAuthProvider {
       access_token: tokenData.access_token,
       refresh_token: tokenData.refresh_token,
       expires_in: tokenData.expires_in,
-      scope: tokenData.scope,
+      scope: normalizeScope(tokenData.scope) ?? undefined,
       token_type: tokenData.token_type,
     };
   }

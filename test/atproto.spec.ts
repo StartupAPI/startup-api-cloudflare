@@ -411,6 +411,30 @@ describe('atproto provider', () => {
     expect(jwk.d).toBeDefined(); // the private part, needed to sign DPoP proofs later
   });
 
+  it("logs in when the authorization server sends a scope that isn't a string, and stores none", async () => {
+    installAtprotoMocks();
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url;
+      if (url === 'https://auth.test/token') {
+        return Response.json({
+          access_token: 'atproto-access-token',
+          token_type: 'DPoP',
+          expires_in: 3600,
+          scope: new Array(50_000).fill(0),
+          sub: 'did:plc:alicedid',
+        });
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+
+    const cbRes = await completeLogin(createStartupAPI({ providers: { atproto: { apiAccess: true } } }));
+
+    expect(cbRes.status).toBe(302);
+    const cred = await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid');
+    expect(cred.scope ?? null).toBeNull();
+  });
+
   it('logs in without an email when the PDS omits it (no account:email grant)', async () => {
     installAtprotoMocks({ sessionEmail: false });
     const cbRes = await completeLogin(createStartupAPI(atprotoConfig));
