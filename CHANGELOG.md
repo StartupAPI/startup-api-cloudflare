@@ -4,6 +4,12 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## 0.13.19
+
+### Security
+
+- With `providers.patreon.campaignId` set, a membership counts only when Patreon names it as a membership of that campaign. Before, the entitlement request didn't ask Patreon for each membership's campaign, and a membership without one was counted, so a patron of another creator's campaign could pass `active_patron` gates.
+
 ## 0.13.18
 
 ### Security

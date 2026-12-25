@@ -94,7 +94,10 @@ export class PatreonProvider extends OAuthProvider {
 
   async fetchEntitlements(accessToken: string): Promise<Partial<Entitlements>> {
     const params = new URLSearchParams({
-      include: 'memberships,memberships.currently_entitled_tiers,memberships.currently_entitled_tiers.benefits',
+      // memberships.campaign: Patreon names each membership's campaign only when asked, and the
+      // campaignId filter depends on it.
+      include: 'memberships,memberships.campaign,memberships.currently_entitled_tiers,memberships.currently_entitled_tiers.benefits',
+      'fields[campaign]': 'creation_name',
       'fields[member]': 'patron_status,currently_entitled_amount_cents',
       'fields[tier]': 'title',
       'fields[benefit]': 'title',
