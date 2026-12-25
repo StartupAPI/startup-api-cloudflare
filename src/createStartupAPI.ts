@@ -78,10 +78,13 @@ const hasOrigin = (env: StartupAPIEnv, resolver?: OriginResolver): boolean => !!
  * so it must only ever see the ones this worker sets; a client-supplied `X-StartupAPI-User-Id` would
  * otherwise reach it unchanged whenever the worker doesn't overwrite it (logged out, no current account,
  * bypass paths).
+ *
+ * Underscore spellings (`X_StartupAPI_User_Id`) go too: CGI-style stacks (PHP, WSGI, Rack) turn `-` and
+ * `_` alike into `HTTP_X_STARTUPAPI_USER_ID`, so the origin would read a forged one as ours.
  */
 function stripStartupAPIHeaders(headers: Headers): void {
   for (const name of [...headers.keys()]) {
-    if (name.startsWith('x-startupapi-')) headers.delete(name);
+    if (name.replace(/_/g, '-').startsWith('x-startupapi-')) headers.delete(name);
   }
 }
 

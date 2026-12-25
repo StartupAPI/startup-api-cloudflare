@@ -160,6 +160,29 @@ describe('Custom Headers Tests', () => {
     }
   });
 
+  it('should strip underscore spellings, which CGI-style origins read as the same header', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('OK', { status: 200 }));
+
+    try {
+      const res = await SELF.fetch('http://example.com/forged-underscore', {
+        headers: {
+          X_StartupAPI_User_Id: 'forged-user',
+          'x_startupapi-account_id': 'forged-account',
+          X_STARTUPAPI_ENTITLEMENTS: '{"forged":true}',
+          'X-Other_Header': 'kept',
+        },
+      });
+      expect(res.status).toBe(200);
+
+      const outbound = fetchSpy.mock.calls.at(-1)![0] as Request;
+      const names = [...outbound.headers.keys()];
+      expect(names.filter((n) => n.replace(/_/g, '-').startsWith('x-startupapi-') && n !== 'x-startupapi-authenticated')).toEqual([]);
+      expect(outbound.headers.get('X-Other_Header')).toBe('kept');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('should strip a client-supplied X-StartupAPI-Account-Id when the user has no current account', async () => {
     const userId = env.USER.newUniqueId();
     const userStub = env.USER.get(userId);

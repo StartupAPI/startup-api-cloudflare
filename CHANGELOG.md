@@ -4,7 +4,11 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
-## Unreleased
+## 0.13.18
+
+### Security
+
+- Client-supplied headers spelled with underscores, such as `X_StartupAPI_User_Id`, are removed before a request reaches the origin, like the hyphen spelling. Origins built on PHP, WSGI, Rack or other CGI-style stacks read both spellings as the same header, so a logged-out visitor could pass a made-up user or account id to them.
 
 ### Added
 
