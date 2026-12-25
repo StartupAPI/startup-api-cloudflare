@@ -86,7 +86,7 @@ This package handles login, sessions, accounts and billing for every app built o
 - Validate the session (`getUserFromSession` / `validateSession`) before acting on it. A cookie that decrypts is not a valid session.
 - Linking a credential to an existing user must only happen in a flow the user started and completed in this browser.
 - A login or a link starts only with a `POST` from our own pages, which the cross-origin check covers. A `GET` to a start route shows a page and never starts a flow (`renderStartPage`), so a link from another site can't start one. A flow records the session it was started in (`sessionBinding`), and `finishLogin` refuses the callback in any other session. Flow cookies carry an issue time that is checked on the server, use the `__Host-` prefix (`src/auth/flowCookie.ts`), and are cleared when the callback fails. A new provider must keep all of this.
-- Logout and impersonation must clean up every session cookie they create, and delete server-side sessions they no longer need.
+- Logout and impersonation must clean up every session cookie they create, and delete server-side sessions they no longer need. Removing a login method ends the sessions it created (sessions record `provider` and `subject_id` in their meta); keep both in the meta of any new kind of login session.
 - Session-related cookies: `HttpOnly; Secure; SameSite=Lax` (or stricter), narrowest `Path` that works, short `Max-Age` for transient flow state. The only place that removes `Secure` is the opt-in local-development wrapper in `src/loopbackCookies.ts` (plain `http://` to a loopback host only); don't add another.
 
 ### Authorization
