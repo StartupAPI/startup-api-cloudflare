@@ -14,6 +14,10 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 
 - The profile page marks only the login you are logged in with as current. With two logins of the same provider, both were locked, so neither could be removed. The server-rendered Remove buttons also send which login to remove, as the page's script already did.
 
+### Upgrade notes
+
+- Sessions created before this version don't record which login of a provider they came from. When a user removes a login, every such session of the same provider is ended, including one in the browser they're using if they logged in with another login of that provider. They log in again; nothing else is lost. Sessions created after the upgrade end only when their own login is removed.
+
 ## 0.13.20
 
 ### Security
