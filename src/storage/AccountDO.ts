@@ -3,6 +3,7 @@ import { initPlans } from '../billing/plansConfig';
 import { Plan } from '../billing/Plan';
 import { MockPaymentEngine } from '../billing/PaymentEngine';
 import { StartupAPIEnv } from '../StartupAPIEnv';
+import { isAdmin } from '../handlers/utils';
 import { ACCOUNT_NAME_MAX_LENGTH, AccountInfoSchema, MemberSchema } from '../schemas/account';
 import { BillingStateSchema } from '../schemas/billing';
 import type { AccountInfo, Member } from '../schemas/account';
@@ -331,12 +332,13 @@ export class AccountDO extends DurableObject {
   async getInvitation(token: string): Promise<{ id: string; role: number; expires_at: number } | null> {
     const row = this.sql
       .exec(
-        'SELECT id, role, expires_at FROM invitations WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
+        'SELECT id, role, expires_at, created_by FROM invitations WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
         await sha256Hex(token),
         Date.now(),
       )
       .next().value as any;
-    return row ? { id: row.id, role: row.role, expires_at: row.expires_at } : null;
+    if (!row || !this.creatorCanStillInvite(row.created_by)) return null;
+    return { id: row.id, role: row.role, expires_at: row.expires_at };
   }
 
   /**
@@ -352,12 +354,12 @@ export class AccountDO extends DurableObject {
     const now = Date.now();
     const invite = this.sql
       .exec(
-        'SELECT id, role FROM invitations WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
+        'SELECT id, role, created_by FROM invitations WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
         tokenHash,
         now,
       )
       .next().value as any;
-    if (!invite) return { status: 'invalid' };
+    if (!invite || !this.creatorCanStillInvite(invite.created_by)) return { status: 'invalid' };
 
     const existing = this.sql.exec('SELECT role FROM members WHERE user_id = ?', userId).next().value as any;
     if (existing) return { status: 'already_member', role: existing.role };
@@ -371,8 +373,36 @@ export class AccountDO extends DurableObject {
     return { status: 'joined', role: invite.role };
   }
 
+  /**
+   * Whether the invitation's creator can still vouch for it: an admin of this account, or a system
+   * admin (`ADMIN_IDS`, who may not be a member). Checked when an invitation is shown or accepted, so
+   * one made by someone who has since left or been demoted grants nothing, including invitations made
+   * before removal revoked them, or through any path that misses the revocation.
+   */
+  private creatorCanStillInvite(createdBy: string | null): boolean {
+    if (!createdBy) return false;
+    const creator = this.sql.exec('SELECT role FROM members WHERE user_id = ?', createdBy).next().value as any;
+    return creator?.role === AccountDO.ROLE_ADMIN || isAdmin({ id: createdBy }, this.env as StartupAPIEnv);
+  }
+
+  /**
+   * Revoke the pending invitations `userId` created. An invitation carries its creator's authority, so
+   * it must not outlive it: a removed or demoted admin could otherwise rejoin, as an admin, through a
+   * link made beforehand.
+   */
+  private revokeInvitationsCreatedBy(userId: string): void {
+    const now = Date.now();
+    this.sql.exec(
+      'UPDATE invitations SET revoked_at = ?, revoked_by = NULL WHERE created_by = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
+      now,
+      userId,
+      now,
+    );
+  }
+
   async updateMemberRole(userId: string, role: number): Promise<{ success: boolean }> {
     this.sql.exec('UPDATE members SET role = ? WHERE user_id = ?', role, userId);
+    if (role !== AccountDO.ROLE_ADMIN) this.revokeInvitationsCreatedBy(userId);
 
     // Sync with User DO
     try {
@@ -388,6 +418,7 @@ export class AccountDO extends DurableObject {
 
   async removeMember(userId: string): Promise<{ success: boolean }> {
     this.sql.exec('DELETE FROM members WHERE user_id = ?', userId);
+    this.revokeInvitationsCreatedBy(userId);
 
     // Update SystemDO index
     await this.syncMemberCount();

@@ -1,4 +1,4 @@
-import { env, createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
+import { env, createExecutionContext, waitOnExecutionContext, runInDurableObject } from 'cloudflare:test';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createStartupAPI } from '../src/createStartupAPI';
 import { CookieManager } from '../src/CookieManager';
@@ -337,6 +337,72 @@ describe('the invitation link', () => {
     await send(`/users/api/me/accounts/${accountId}/invitations/${id}`, { method: 'DELETE', cookie: admin.cookie });
 
     expect((await send(new URL(url).pathname, { method: 'POST', cookie: invitee.cookie })).status).toBe(410);
+  });
+
+  describe("follows its creator's admin role", () => {
+    // Team plan allows 3 members: the account starts with two admins, leaving room for one invitee.
+    async function twoAdmins() {
+      const owner = await user('Owner');
+      const other = await user('Other admin');
+      const accountId = await account('team', owner.id);
+      await env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId)).addMember(other.id, 1);
+      return { owner, other, accountId, stub: env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId)) };
+    }
+
+    it('stops working when the admin who made it is removed, so they cannot rejoin through it', async () => {
+      const { owner, other, accountId, stub } = await twoAdmins();
+      const path = await inviteFor(accountId, other.cookie, 1);
+      await stub.removeMember(other.id);
+
+      expect((await send(path, { cookie: other.cookie })).status).toBe(410);
+      expect((await send(path, { method: 'POST', cookie: other.cookie })).status).toBe(410);
+      expect((await members(accountId)).map((m) => m.user_id)).toEqual([owner.id]);
+      const list = (await (await send(`/users/api/me/accounts/${accountId}/invitations`, { cookie: owner.cookie })).json()) as any[];
+      expect(list.filter((i) => i.status === 'pending')).toEqual([]);
+    });
+
+    it('stops working when the admin who made it is demoted', async () => {
+      const { other, accountId, stub } = await twoAdmins();
+      const path = await inviteFor(accountId, other.cookie, 1);
+      const accomplice = await user('Accomplice');
+      await stub.updateMemberRole(other.id, 0);
+
+      expect((await send(path, { method: 'POST', cookie: accomplice.cookie })).status).toBe(410);
+      expect((await members(accountId)).map((m) => m.user_id)).not.toContain(accomplice.id);
+    });
+
+    it('is refused even if it was left pending when its creator lost the role', async () => {
+      // Invitations made before this check existed were not revoked on removal or demotion.
+      const { other, accountId, stub } = await twoAdmins();
+      const path = await inviteFor(accountId, other.cookie, 1);
+      await runInDurableObject(stub, (instance: any) => {
+        instance.sql.exec('DELETE FROM members WHERE user_id = ?', other.id);
+      });
+
+      expect((await send(path, { method: 'POST', cookie: other.cookie })).status).toBe(410);
+    });
+
+    it("keeps working when another admin is removed, and the creator's own role change to admin keeps it", async () => {
+      const { owner, other, accountId, stub } = await twoAdmins();
+      const path = await inviteFor(accountId, owner.cookie, 0);
+      await stub.removeMember(other.id);
+      await stub.updateMemberRole(owner.id, 1);
+      const invitee = await user('Invitee');
+
+      expect((await send(path, { method: 'POST', cookie: invitee.cookie })).status).toBe(303);
+      expect((await members(accountId)).find((m) => m.user_id === invitee.id)?.role).toBe(0);
+    });
+
+    it('keeps working when a system admin who is not a member made it', async () => {
+      const sysadmin = await user('Sys', env.USER.idFromName('admin'));
+      const owner = await user('Owner');
+      const accountId = await account('team', owner.id);
+      const path = await inviteFor(accountId, sysadmin.cookie, 0);
+      const invitee = await user('Invitee');
+
+      expect((await send(path, { method: 'POST', cookie: invitee.cookie })).status).toBe(303);
+      expect((await members(accountId)).map((m) => m.user_id)).toContain(invitee.id);
+    });
   });
 
   it("refuses to join past the plan's member limit", async () => {
