@@ -371,6 +371,16 @@ describe('the invitation link', () => {
       expect((await members(accountId)).map((m) => m.user_id)).not.toContain(accomplice.id);
     });
 
+    it('stops working when a system admin re-adds the admin who made it with the member role', async () => {
+      const { owner, other, accountId, stub } = await twoAdmins();
+      const path = await inviteFor(accountId, other.cookie, 1);
+      await stub.addMember(other.id, 0);
+
+      const list = (await (await send(`/users/api/me/accounts/${accountId}/invitations`, { cookie: owner.cookie })).json()) as any[];
+      expect(list.filter((i) => i.status === 'pending')).toEqual([]);
+      expect((await send(path, { method: 'POST', cookie: (await user('Accomplice')).cookie })).status).toBe(410);
+    });
+
     it('is refused even if it was left pending when its creator lost the role', async () => {
       // Invitations made before this check existed were not revoked on removal or demotion.
       const { other, accountId, stub } = await twoAdmins();
@@ -380,6 +390,8 @@ describe('the invitation link', () => {
       });
 
       expect((await send(path, { method: 'POST', cookie: other.cookie })).status).toBe(410);
+      const list = (await stub.listInvitations()) as any[];
+      expect(list.filter((i) => i.status === 'pending')).toEqual([]);
     });
 
     it("keeps working when another admin is removed, and the creator's own role change to admin keeps it", async () => {

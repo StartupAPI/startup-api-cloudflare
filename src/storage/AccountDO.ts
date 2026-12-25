@@ -230,6 +230,8 @@ export class AccountDO extends DurableObject {
 
     // Update Account DO
     this.sql.exec('INSERT OR REPLACE INTO members (user_id, role, joined_at) VALUES (?, ?, ?)', user_id, role, now);
+    // Re-adding an admin with another role (the system-admin API) is a demotion too.
+    if (role !== AccountDO.ROLE_ADMIN) this.revokeInvitationsCreatedBy(user_id);
     await this.afterMemberAdded(user_id, role);
     return { success: true };
   }
@@ -300,7 +302,14 @@ export class AccountDO extends DurableObject {
       role: row.role,
       name: row.invitee_name ?? null,
       email: row.invitee_email ?? null,
-      status: row.used_at ? 'accepted' : row.revoked_at ? 'revoked' : row.expires_at > now ? 'pending' : 'expired',
+      // An open link whose creator can no longer invite doesn't work, so it isn't listed as pending.
+      status: row.used_at
+        ? 'accepted'
+        : row.revoked_at || !this.creatorCanStillInvite(row.created_by)
+          ? 'revoked'
+          : row.expires_at > now
+            ? 'pending'
+            : 'expired',
       created_by: row.created_by,
       created_at: row.created_at,
       expires_at: row.expires_at,
