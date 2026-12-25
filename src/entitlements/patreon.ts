@@ -43,7 +43,10 @@ export function parsePatreonIdentity(json: any, campaignId?: string): PatreonEnt
   const benefitIds = new Set<string>();
   let patronStatus: PatreonEntitlement['patron_status'] = null;
   let pledgeAmount: number | null = null;
+  // The earliest next charge among the memberships that grant something: the cached value can't be
+  // trusted past the first one to lapse. Unknown (null) if any of them has no date.
   let nextChargeAt: number | null = null;
+  let nextChargeUnknown = false;
 
   for (const memberRef of membershipRefs) {
     const member = resolve(memberRef);
@@ -66,11 +69,14 @@ export function parsePatreonIdentity(json: any, campaignId?: string): PatreonEnt
       pledgeAmount = amount;
     }
 
-    const nextCharge = member.attributes?.next_charge_date;
-    const nextChargeMs = typeof nextCharge === 'string' ? Date.parse(nextCharge) : NaN;
-    if (Number.isFinite(nextChargeMs) && (nextChargeAt === null || nextChargeMs > nextChargeAt)) nextChargeAt = nextChargeMs;
-
     const tierRefs: any[] = member.relationships?.currently_entitled_tiers?.data ?? [];
+
+    if (status === 'active_patron' || tierRefs.length > 0) {
+      const nextCharge = member.attributes?.next_charge_date;
+      const nextChargeMs = typeof nextCharge === 'string' ? Date.parse(nextCharge) : NaN;
+      if (!Number.isFinite(nextChargeMs)) nextChargeUnknown = true;
+      else if (nextChargeAt === null || nextChargeMs < nextChargeAt) nextChargeAt = nextChargeMs;
+    }
     for (const tierRef of tierRefs) {
       if (tierRef?.id == null) continue;
       tierIds.add(String(tierRef.id));
@@ -88,6 +94,6 @@ export function parsePatreonIdentity(json: any, campaignId?: string): PatreonEnt
     entitled_tier_ids: [...tierIds],
     entitled_benefit_ids: [...benefitIds],
     pledge_amount_cents: pledgeAmount,
-    next_charge_at: nextChargeAt,
+    next_charge_at: nextChargeUnknown ? null : nextChargeAt,
   };
 }

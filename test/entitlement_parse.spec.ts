@@ -140,4 +140,38 @@ describe('PatreonProvider.fetchEntitlements', () => {
       expect(result.paid_through).toBeNull();
     }
   });
+
+  it('takes the earliest next charge among the memberships that grant something, and none if one has no date', async () => {
+    const member = (id: string, status: string, tiers: string[], nextCharge: string | null) => ({
+      type: 'member',
+      id,
+      attributes: { patron_status: status, next_charge_date: nextCharge },
+      relationships: { currently_entitled_tiers: { data: tiers.map((t) => ({ type: 'tier', id: t })) } },
+    });
+    const body = (...members: any[]) => ({
+      data: { type: 'user', id: 'u', relationships: { memberships: { data: members.map((m) => ({ type: 'member', id: m.id })) } } },
+      included: members,
+    });
+    const paidThrough = async (json: any) => {
+      globalThis.fetch = (async () => Response.json(json)) as unknown as typeof fetch;
+      return (await PatreonProvider.create(env, 'http://example.com/users/auth', {})!.fetchEntitlements('token')).paid_through;
+    };
+
+    // An annual pledge elsewhere doesn't stretch the monthly one's period.
+    expect(
+      await paidThrough(
+        body(member('m1', 'active_patron', ['t1'], '2026-02-01T00:00:00Z'), member('m2', 'active_patron', ['t2'], '2026-12-01T00:00:00Z')),
+      ),
+    ).toBe(Date.parse('2026-02-01T00:00:00Z'));
+    // A former membership that grants nothing is ignored.
+    expect(
+      await paidThrough(
+        body(member('m1', 'active_patron', ['t1'], '2026-02-01T00:00:00Z'), member('m2', 'former_patron', [], '2027-01-01T00:00:00Z')),
+      ),
+    ).toBe(Date.parse('2026-02-01T00:00:00Z'));
+    // One granting membership without a date makes the period unknown.
+    expect(
+      await paidThrough(body(member('m1', 'active_patron', ['t1'], '2026-12-01T00:00:00Z'), member('m2', 'declined_patron', ['t2'], null))),
+    ).toBeNull();
+  });
 });

@@ -8,7 +8,7 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 
 ### Security
 
-- Cached entitlements stop counting when they can't be refreshed for long. Before, a patron who cancelled and revoked the app at Patreon kept their tier and benefits, and any access gated on them, with no time limit: every failed refresh fell back to the last known value. Now the cached value is honored until the end of the period Patreon says they paid for (the membership's next charge date) plus a grace period, then dropped until a refresh succeeds or they log in again.
+- Cached entitlements stop counting when they can't be refreshed for long. Before, a patron who cancelled and revoked the app at Patreon kept their tier and benefits, and any access gated on them, with no time limit: every failed refresh fell back to the last known value. Now the cached value is honored until the end of the period Patreon says they paid for (the earliest next charge date among the memberships that grant something) plus a grace period, then dropped until a refresh succeeds or they log in again. This applies with `entitlementTtl: false` too. Once dropped, a failing refresh is retried after the TTL (or the grace period), not on every request.
 
 ### Added
 

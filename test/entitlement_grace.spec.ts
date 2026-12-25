@@ -140,10 +140,25 @@ describe('cached entitlements that cannot be refreshed', () => {
     expect(await special(lapsed, { entitlementTtl: false })).toBe(403);
     expect(patreonCalls.length).toBeGreaterThan(0);
 
-    // Without a known paid period, the TTL being off still means "trust the cache" (webhook-only setups).
+    // Without a known paid period, the grace period counts from the last successful check.
+    const unknown = await patron({ checkedAgo: 4 * DAY, tokens: true });
+    expect(await special(unknown, { entitlementTtl: false })).toBe(403);
+    const recent = await patron({ checkedAgo: 2 * DAY, tokens: true });
     patreonCalls = [];
-    const unknown = await patron({ checkedAgo: 40 * DAY, tokens: true });
-    expect(await special(unknown, { entitlementTtl: false })).toBe(200);
+    expect(await special(recent, { entitlementTtl: false })).toBe(200);
     expect(patreonCalls).toEqual([]);
   });
+
+  for (const ttl of [{}, { entitlementTtl: false }]) {
+    it(`once lapsed, are not re-fetched on every request (${JSON.stringify(ttl)})`, async () => {
+      const cookie = await patron({ checkedAgo: 40 * DAY, paidThrough: Date.now() - 4 * DAY, tokens: true });
+      expect(await special(cookie, ttl)).toBe(403);
+      const first = patreonCalls.length;
+      expect(first).toBeGreaterThan(0);
+
+      expect(await special(cookie, ttl)).toBe(403);
+      expect(await special(cookie, ttl)).toBe(403);
+      expect(patreonCalls.length).toBe(first);
+    });
+  }
 });

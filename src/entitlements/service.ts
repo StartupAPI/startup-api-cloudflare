@@ -53,7 +53,10 @@ export async function loadEntitlements(opts: {
   env: StartupAPIEnv;
   provider: OAuthProvider;
   // DurableObjectStub for the current user's UserDO (already opened by the proxy).
-  userStub: { getEntitlements: (provider: string, subjectId: string) => Promise<{ data: any; checked_at: number } | null> };
+  userStub: {
+    getEntitlements: (provider: string, subjectId: string) => Promise<{ data: any; checked_at: number } | null>;
+    setEntitlements: (provider: string, subjectId: string, data: Record<string, any>, checkedAt: number) => Promise<unknown>;
+  };
   userId: string;
   subjectId: string;
   ttlEnabled: boolean;
@@ -67,24 +70,42 @@ export async function loadEntitlements(opts: {
   const now = Date.now();
   const cached = await userStub.getEntitlements(provider.name, subjectId);
   const honoredUntil = cached ? cachedEntitlementsHonoredUntil(cached, graceMs) : 0;
-  // Past the paid period, a cached value is stale even when the TTL is off.
-  const isFresh = cached && (ttlEnabled ? now - cached.checked_at < ttlMs : !hasPaidThrough(cached) || now < honoredUntil);
-  if (isFresh) return cached!.data as Entitlements;
+  // With the TTL off (webhook-only), the cache is trusted until it would lapse, then re-checked.
+  const isFresh = cached && (ttlEnabled ? now - cached.checked_at < ttlMs : now < honoredUntil);
+  if (isFresh) return usable(cached!.data);
 
   // Missing or stale → refresh (lazy TTL). If the refresh fails, the cached value is honored only up
   // to the end of the paid period plus the grace period: a user who revoked the app, so it can no
   // longer check, must not keep a lapsed membership's perks forever.
-  const fallback = cached && now < honoredUntil ? (cached.data as Entitlements) : null;
+  const fallback = cached && now < honoredUntil ? usable(cached.data) : null;
+  const failed = async (): Promise<Entitlements | null> => {
+    if (cached && !fallback) {
+      // Out of grace: remember that the user has none, so the provider isn't asked again on every
+      // request. The next attempt comes after the TTL (or the grace period with the TTL off).
+      const lapsed: Entitlements = { provider: provider.name, checked_at: now, source: 'oauth', paid_through: null, lapsed: true };
+      try {
+        await userStub.setEntitlements(provider.name, subjectId, lapsed as unknown as Record<string, any>, now);
+      } catch (e) {
+        console.error('[entitlements] could not record lapsed entitlements', e);
+      }
+    }
+    return fallback;
+  };
   try {
     const credStub = env.CREDENTIAL.get(env.CREDENTIAL.idFromName(provider.name));
     const cred = await credStub.get(subjectId);
-    if (!cred) return fallback;
+    if (!cred) return failed();
     const refreshed = await refreshEntitlements(env, provider, { ...cred, user_id: cred.user_id ?? userId }, 'oauth');
-    return refreshed ?? fallback;
+    return refreshed ?? failed();
   } catch (e) {
     console.error('[entitlements] loadEntitlements refresh failed', e);
-    return fallback;
+    return failed();
   }
+}
+
+/** A cached value as entitlements, or null when it records that they lapsed. */
+function usable(data: any): Entitlements | null {
+  return data && !data.lapsed ? (data as Entitlements) : null;
 }
 
 function hasPaidThrough(cached: { data: any }): boolean {
