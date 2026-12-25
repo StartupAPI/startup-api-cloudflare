@@ -8,7 +8,7 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 
 ### Security
 
-- Deleting a user removes them from every account they belong to. Before, their member row stayed: it kept their role and a seat, and an invitation they had made let them rejoin, as an admin, after logging in again as a new user. Their pending invitations are revoked too. An account left with no members is kept, so a system admin can still see and delete it.
+- Deleting a user removes them from every account they belong to. Before, their member row stayed: it kept their role and a seat, and an invitation they had made let them rejoin, as an admin, after logging in again as a new user. Their pending invitations are revoked too. An account left with no members is kept, so a system admin can still see and delete it. If an account can't be reached, the deletion fails and the user is kept, so it can be tried again; before, the user was deleted anyway.
 
 ## 0.13.22
 

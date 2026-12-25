@@ -121,17 +121,13 @@ export class SystemDO extends DurableObject {
   }
 
   async deleteUser(userId: string): Promise<{ success: boolean }> {
-    // Delete from index
+    // The UserDO first: if it can't leave every account it throws, and the user stays listed so the
+    // admin can try again.
+    const userStub = this.env.USER.get(this.env.USER.idFromString(userId));
+    await userStub.delete();
+
     this.sql.exec('DELETE FROM users WHERE id = ?', userId);
     this.sql.exec('DELETE FROM user_features WHERE user_id = ?', userId);
-
-    // Call UserDO to delete its data
-    try {
-      const stub = this.env.USER.get(this.env.USER.idFromString(userId));
-      await stub.delete();
-    } catch (e) {
-      console.error('Failed to clear UserDO data', e);
-    }
 
     return { success: true };
   }

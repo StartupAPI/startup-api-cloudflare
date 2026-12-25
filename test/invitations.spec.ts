@@ -500,4 +500,23 @@ describe('deleting a user', () => {
     expect((await send(path, { method: 'POST', cookie: invitee.cookie })).status).toBe(303);
     expect((await members(accountId)).map((m) => m.user_id).sort()).toEqual([owner.id, second.id, invitee.id].sort());
   });
+
+  it('is refused, and keeps the user, when an account cannot be left; deleting again finishes it', async () => {
+    const sysadmin = await user('Sys', env.USER.idFromName('admin'));
+    const owner = await user('Owner');
+    const leaver = await user('Leaver');
+    const accountId = await account('team', owner.id);
+    await env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId)).addMember(leaver.id, 1);
+    const leaverStub = env.USER.get(env.USER.idFromString(leaver.id));
+    await leaverStub.addMembership('not-a-valid-account-id', 1, false); // removeMember on it fails
+
+    const res = await send(`/users/admin/api/users/${leaver.id}`, { method: 'DELETE', cookie: sysadmin.cookie });
+    expect(res.status).not.toBe(200);
+    expect(await res.text()).toContain('not deleted');
+    expect((await leaverStub.getMemberships()).map((m: any) => m.account_id)).toEqual(['not-a-valid-account-id']);
+    expect((await members(accountId)).map((m) => m.user_id)).toEqual([owner.id]);
+
+    await leaverStub.deleteMembership('not-a-valid-account-id');
+    expect((await send(`/users/admin/api/users/${leaver.id}`, { method: 'DELETE', cookie: sysadmin.cookie })).status).toBe(200);
+  });
 });
