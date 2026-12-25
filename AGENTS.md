@@ -74,7 +74,7 @@ This package handles login, sessions, accounts and billing for every app built o
 - Treat everything from the request as attacker-controlled: query, path segments, body, headers, cookies. That includes data from OAuth providers and from atproto PDSes and authorization servers, which are discovered from user input and can be run by an attacker.
 - Validate request bodies with a strict zod schema that lists only the fields this caller may change (`.strict()`, so unknown keys are rejected). Never reuse a storage or admin schema for a user-facing endpoint.
 - Never trust a client- or provider-supplied `Content-Type`. Identify files from their bytes (see `src/images/avatar.ts`).
-- Strip `X-StartupAPI-*` headers from client requests before proxying. The origin trusts them for identity.
+- Strip `X-StartupAPI-*` headers from client requests before proxying, underscore spellings included (CGI-style origins read `X_StartupAPI_User_Id` as the same header). The origin trusts them for identity.
 - Don't use a request header as an internal signal: a client can send any header. The worker once skipped itself for requests carrying `x-skip-worker`, which let anyone bypass the access policy; that header is gone and must not come back in another form (`test/skip_worker_header.spec.ts`).
 
 ### Authentication and sessions
