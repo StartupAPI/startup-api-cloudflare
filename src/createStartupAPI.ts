@@ -34,7 +34,7 @@ import { handleUsersHome } from './handlers/home';
 import { handleAccountInvitations, handleInvitePage } from './handlers/invitations';
 
 import type { StartupAPIEnv } from './StartupAPIEnv';
-import { StartupAPIConfigSchema, CsrfConfigSchema, DEFAULT_SESSION_TTL_MS, durationToMs } from './schemas/config';
+import { StartupAPIConfigSchema, CsrfConfigSchema, IdentityDeliverySchema, DEFAULT_SESSION_TTL_MS, durationToMs } from './schemas/config';
 import type { StartupAPIConfig, ProviderOptions, ResolvedFreshness, OriginResolver } from './schemas/config';
 import type { AccessPolicyConfig, PageSource } from './schemas/policy';
 import { AccessPolicy, evaluateAccess, unmatchablePattern } from './policy/accessPolicy';
@@ -271,6 +271,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
   const providerConfigs = parsed.providers ?? {};
   const sessionTtlMs = resolveSessionTtlMs(parsed.session);
   const featureDelivery = FeatureDeliverySchema.parse(parsed.featureDelivery ?? {});
+  const identityDelivery = IdentityDeliverySchema.parse(parsed.identityDelivery ?? {});
   const csrf = CsrfConfigSchema.parse(parsed.csrf ?? {});
   const ambiguousPaths = parsed.accessPolicy?.ambiguous_paths ?? {};
   for (const pattern of csrf.exempt_paths) {
@@ -515,7 +516,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
       let currentAccount: { account_id: string; role: number } | null = null;
 
       if (user) {
-        newRequest.headers.set('X-StartupAPI-User-Id', user.id);
+        if (identityDelivery.userId) newRequest.headers.set('X-StartupAPI-User-Id', user.id);
         const userStub = env.USER.get(env.USER.idFromString(user.id));
         currentAccount = await userStub.getCurrentAccount();
         if (currentAccount) {

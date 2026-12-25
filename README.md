@@ -554,15 +554,23 @@ const accessPolicy = {
 
 ### Headers forwarded to the origin
 
-For non-`bypass` paths the worker forwards `X-StartupAPI-Authenticated`, `X-StartupAPI-Login-Provider`, a compact `X-StartupAPI-Entitlements` JSON, and (for Patreon) `X-StartupAPI-Patreon-Active` / `-Tiers` / `-Benefits` alongside the existing `X-StartupAPI-User-Id` / `-Account-Id`. When [feature flags](#feature-flags) are configured, `X-StartupAPI-Features` lists the ids of the features enabled for the visitor (comma-separated).
+For non-`bypass` paths the worker forwards `X-StartupAPI-Authenticated`, `X-StartupAPI-Login-Provider`, a compact `X-StartupAPI-Entitlements` JSON, and (for Patreon) `X-StartupAPI-Patreon-Active` / `-Tiers` / `-Benefits` alongside `X-StartupAPI-Account-Id`, the account the visitor is working in. `X-StartupAPI-User-Id` is sent only when you [opt in](#users-and-accounts-which-id-to-store-data-under). When [feature flags](#feature-flags) are configured, `X-StartupAPI-Features` lists the ids of the features enabled for the visitor (comma-separated).
 
-The origin can rely on these headers because the worker **removes every `X-StartupAPI-*` header the visitor sent** before forwarding a request, on every path (including `bypass` paths and origin-sourced gate pages). Underscore spellings such as `X_StartupAPI_User_Id` are removed too, since PHP, WSGI, Rack and other CGI-style stacks read them as the same `HTTP_X_STARTUPAPI_USER_ID`. A header reaches the origin only if the worker set it, so a logged-out visitor can't pass a made-up `X-StartupAPI-User-Id`. This only protects requests that come through the worker: make sure the origin can't be reached directly, or it can be sent any header. An `ORIGIN` [service binding](#reaching-the-origin-through-a-service-binding) lets the origin have no public URL at all; if it must keep one, use [`ORIGIN_SECRET`](#protecting-an-origin-with-a-public-url).
+The origin can rely on these headers because the worker **removes every `X-StartupAPI-*` header the visitor sent** before forwarding a request, on every path (including `bypass` paths and origin-sourced gate pages). Underscore spellings such as `X_StartupAPI_User_Id` are removed too, since PHP, WSGI, Rack and other CGI-style stacks read them as the same `HTTP_X_STARTUPAPI_USER_ID`. A header reaches the origin only if the worker set it, so a visitor can't pass a made-up `X-StartupAPI-Account-Id` or `X-StartupAPI-User-Id`, whether or not the worker sends its own. This only protects requests that come through the worker: make sure the origin can't be reached directly, or it can be sent any header. An `ORIGIN` [service binding](#reaching-the-origin-through-a-service-binding) lets the origin have no public URL at all; if it must keep one, use [`ORIGIN_SECRET`](#protecting-an-origin-with-a-public-url).
 
 #### Users and accounts: which id to store data under
 
 A **user** is one person and the ways they log in. An **account** is what the application's data, plan and billing belong to. Every user gets a personal account at signup, so at first the two look interchangeable, but they are not: an account can later hold several users (see [Teams and invitations](#teams-and-invitations)), and one user can belong to several accounts and switch between them. `X-StartupAPI-Account-Id` is the account the visitor is working in right now.
 
-Store your application's data under `X-StartupAPI-Account-Id` by default: projects, documents, settings, usage, anything a teammate would expect to find when they join. Use `X-StartupAPI-User-Id` only for what belongs to one person whichever account they are in, such as their own interface preferences or notification settings, and to record who did something inside an account (the author of a comment, the last editor). Decide this up front even if every account has a single user today. Data stored under user ids has to be migrated before a second person can share it, and it follows the person into every account they switch to, while data stored under account ids works unchanged when you turn on a plan with `max_members` above `1`.
+Store your application's data under `X-StartupAPI-Account-Id`: projects, documents, settings, usage, anything a teammate would expect to find when they join. Decide this up front even if every account has a single user today. Data stored under user ids has to be migrated before a second person can share it, and it follows the person into every account they switch to, while data stored under account ids works unchanged when you turn on a plan with `max_members` above `1`.
+
+For that reason the origin gets only the account id by default. Some things do belong to one person whichever account they are in, such as their own interface preferences or notification settings, and an account with several members may need to record who did something (the author of a comment, the last editor). When you need that, opt in and the worker also sends `X-StartupAPI-User-Id`:
+
+```ts
+createStartupAPI({
+  identityDelivery: { userId: true },
+});
+```
 
 #### Protecting an origin with a public URL
 

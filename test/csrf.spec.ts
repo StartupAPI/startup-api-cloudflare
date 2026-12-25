@@ -142,28 +142,28 @@ describe('CSRF protection on requests forwarded to the origin', () => {
     ['a matching Origin without Sec-Fetch-Site', { Origin: 'http://example.com' }],
     ['a non-browser client (no Origin or Sec-Fetch-Site)', {}],
   ])('forwards a logged-in state change from %s with identity headers', async (_label, headers) => {
-    const { id, cookie } = await signedIn();
+    const { cookie } = await signedIn();
     const res = await send({}, '/settings', post(headers, cookie));
     expect(res.status).toBe(200);
     const forwarded = origin.mock.calls[0][0] as Request;
-    expect(forwarded.headers.get('X-StartupAPI-User-Id')).toBe(id.toString());
+    expect(forwarded.headers.get('X-StartupAPI-Authenticated')).toBe('true');
   });
 
   it('forwards a cross-origin state change that carries no session, as anonymous', async () => {
     const res = await send({}, '/contact', post(CROSS_SITE));
     expect(res.status).toBe(200);
     const forwarded = origin.mock.calls[0][0] as Request;
-    expect(forwarded.headers.get('X-StartupAPI-User-Id')).toBeNull();
+    expect(forwarded.headers.get('X-StartupAPI-Authenticated')).toBe('false');
   });
 
   it('forwards a cross-origin state change whose session cookie is not valid, as anonymous', async () => {
     const res = await send({}, '/contact', post(CROSS_SITE, 'session_id=garbage'));
     expect(res.status).toBe(200);
-    expect((origin.mock.calls[0][0] as Request).headers.get('X-StartupAPI-User-Id')).toBeNull();
+    expect((origin.mock.calls[0][0] as Request).headers.get('X-StartupAPI-Authenticated')).toBe('false');
   });
 
   it('refuses a logged-in WebSocket handshake from another origin, and allows our own', async () => {
-    const { id, cookie } = await signedIn();
+    const { cookie } = await signedIn();
     const upgrade = (headers: Record<string, string>): RequestInit => ({
       headers: { Cookie: cookie, Upgrade: 'websocket', Connection: 'Upgrade', ...headers },
     });
@@ -176,7 +176,7 @@ describe('CSRF protection on requests forwarded to the origin', () => {
 
     const res = await send({}, '/live', upgrade({ Origin: 'http://example.com' }));
     expect(res.status).toBe(200);
-    expect((origin.mock.calls[0][0] as Request).headers.get('X-StartupAPI-User-Id')).toBe(id.toString());
+    expect((origin.mock.calls[0][0] as Request).headers.get('X-StartupAPI-Authenticated')).toBe('true');
 
     // Without a session nothing is attached, so the origin decides.
     const anonymous = await send({}, '/live', { headers: { Upgrade: 'websocket', Connection: 'Upgrade', ...CROSS_SITE } });
@@ -240,7 +240,7 @@ describe('CSRF protection on requests forwarded to the origin', () => {
     const { cookie } = await signedIn();
     const res = await send(config, '/raw/upload', post(CROSS_SITE, cookie));
     expect(res.status).toBe(200);
-    expect((origin.mock.calls[0][0] as Request).headers.get('X-StartupAPI-User-Id')).toBeNull();
+    expect((origin.mock.calls[0][0] as Request).headers.has('X-StartupAPI-Authenticated')).toBe(false);
   });
 
   it('rejects a malformed trusted origin or an unmatchable exempt path at startup', () => {

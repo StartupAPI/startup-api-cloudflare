@@ -179,6 +179,21 @@ export const CsrfConfigSchema = z.object({
 
 export type CsrfConfig = z.input<typeof CsrfConfigSchema>;
 
+/**
+ * Which identity headers the origin receives (README "Users and accounts").
+ *
+ * `userId`: when true, `X-StartupAPI-User-Id` is sent with the logged-in visitor's user id. Off by
+ * default: application data belongs to the account in `X-StartupAPI-Account-Id`, which is always sent,
+ * and an origin that never sees a user id can't store data under one by mistake.
+ */
+export const IdentityDeliverySchema = z
+  .object({
+    userId: z.boolean().default(false),
+  })
+  .strict();
+
+export type IdentityDelivery = z.input<typeof IdentityDeliverySchema>;
+
 export const StartupAPIConfigSchema = z.object({
   providers: z.record(z.string(), ProviderOptionsSchema).optional(),
   accessPolicy: AccessPolicySchema.optional(),
@@ -189,6 +204,8 @@ export const StartupAPIConfigSchema = z.object({
   features: FeaturesConfigSchema.optional(),
   /** How resolved features reach the origin: the request header and, optionally, the HTML page. */
   featureDelivery: FeatureDeliverySchema.optional(),
+  /** Which identity headers the origin receives. `X-StartupAPI-User-Id` is opt-in. */
+  identityDelivery: IdentityDeliverySchema.optional(),
   /**
    * Choose the origin per request instead of the fixed ORIGIN_URL, e.g. one deployment in front of
    * several origins by hostname. Requests are addressed to the returned URL, like ORIGIN_URL; an ORIGIN

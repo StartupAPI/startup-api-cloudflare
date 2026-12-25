@@ -1,11 +1,13 @@
-import { env, SELF } from 'cloudflare:test';
-import { describe, it, expect, vi } from 'vitest';
+import { env, SELF, createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { CookieManager } from '../src/CookieManager';
+import { createStartupAPI } from '../src/createStartupAPI';
+import { AccessPolicy } from '../src/policy/accessPolicy';
 
 describe('Custom Headers Tests', () => {
   const cookieManager = new CookieManager(env.SESSION_SECRET);
 
-  it('should send X-StartupAPI-User-Id and X-StartupAPI-Account-Id headers to origin', async () => {
+  it('should send X-StartupAPI-Account-Id, and no X-StartupAPI-User-Id, to origin by default', async () => {
     const userId = env.USER.newUniqueId();
     const userStub = env.USER.get(userId);
     const userIdStr = userId.toString();
@@ -43,11 +45,68 @@ describe('Custom Headers Tests', () => {
       expect(lastFetchCall).toBeDefined();
       const outboundRequest = lastFetchCall[0] as Request;
 
-      expect(outboundRequest.headers.get('X-StartupAPI-User-Id')).toBe(userIdStr);
+      expect(outboundRequest.headers.has('X-StartupAPI-User-Id')).toBe(false);
       expect(outboundRequest.headers.get('X-StartupAPI-Account-Id')).toBe(accountIdStr);
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  describe('identityDelivery.userId', () => {
+    afterEach(() => AccessPolicy.reset());
+
+    async function forward(config: Parameters<typeof createStartupAPI>[0], headers: Record<string, string>) {
+      AccessPolicy.reset();
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('OK', { status: 200 }));
+      try {
+        const ctx = createExecutionContext();
+        const res = await createStartupAPI(config).fetch(new Request('http://example.com/opt-in-page', { headers }), env, ctx);
+        await waitOnExecutionContext(ctx);
+        expect(res.status).toBe(200);
+        return fetchSpy.mock.calls.at(-1)![0] as Request;
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    }
+
+    async function session() {
+      const userId = env.USER.newUniqueId();
+      const userStub = env.USER.get(userId);
+      const accountIdStr = env.ACCOUNT.newUniqueId().toString();
+      await userStub.addMembership(accountIdStr, 1, true);
+      const { sessionId } = await userStub.createSession();
+      return {
+        userIdStr: userId.toString(),
+        accountIdStr,
+        cookie: `session_id=${await cookieManager.encrypt(`${sessionId}:${userId.toString()}`)}`,
+      };
+    }
+
+    it('sends X-StartupAPI-User-Id when the app opts in', async () => {
+      const { userIdStr, accountIdStr, cookie } = await session();
+      const out = await forward({ identityDelivery: { userId: true } }, { Cookie: cookie });
+      expect(out.headers.get('X-StartupAPI-User-Id')).toBe(userIdStr);
+      expect(out.headers.get('X-StartupAPI-Account-Id')).toBe(accountIdStr);
+    });
+
+    it('replaces a client-supplied X-StartupAPI-User-Id with the real one when opted in', async () => {
+      const { userIdStr, cookie } = await session();
+      const out = await forward({ identityDelivery: { userId: true } }, { Cookie: cookie, 'X-StartupAPI-User-Id': 'forged-user' });
+      expect(out.headers.get('X-StartupAPI-User-Id')).toBe(userIdStr);
+    });
+
+    it('removes a client-supplied X-StartupAPI-User-Id from a logged-in request when not opted in', async () => {
+      const { accountIdStr, cookie } = await session();
+      for (const config of [{}, { identityDelivery: {} }, { identityDelivery: { userId: false } }]) {
+        const out = await forward(config, { Cookie: cookie, 'X-StartupAPI-User-Id': 'forged-user', X_StartupAPI_User_Id: 'forged-user' });
+        expect([...out.headers.keys()].filter((n) => n.replace(/_/g, '-') === 'x-startupapi-user-id')).toEqual([]);
+        expect(out.headers.get('X-StartupAPI-Account-Id')).toBe(accountIdStr);
+      }
+    });
+
+    it('rejects an unknown identityDelivery option at startup', () => {
+      expect(() => createStartupAPI({ identityDelivery: { userid: true } } as any)).toThrow();
+    });
   });
 
   it('should re-issue a persistent session cookie when the session slides (renewal)', async () => {
@@ -205,8 +264,9 @@ describe('Custom Headers Tests', () => {
       expect(res.status).toBe(200);
 
       const outboundRequest = fetchSpy.mock.calls.at(-1)![0] as Request;
-      expect(outboundRequest.headers.get('X-StartupAPI-User-Id')).toBe(userIdStr);
+      expect(outboundRequest.headers.has('X-StartupAPI-User-Id')).toBe(false);
       expect(outboundRequest.headers.has('X-StartupAPI-Account-Id')).toBe(false);
+      expect(outboundRequest.headers.get('X-StartupAPI-Authenticated')).toBe('true');
     } finally {
       fetchSpy.mockRestore();
     }

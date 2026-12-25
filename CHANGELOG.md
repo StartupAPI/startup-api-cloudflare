@@ -4,6 +4,16 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## 0.13.19
+
+### Upgrade notes
+
+- **The origin no longer receives `X-StartupAPI-User-Id` unless you ask for it.** If your origin reads that header, either set `identityDelivery: { userId: true }` in `createStartupAPI()` before you upgrade, or switch to `X-StartupAPI-Account-Id`, which is still always sent. Without one of the two, the origin sees logged-in visitors without a user id. Nobody is logged out and nothing stored by Startup API changes.
+
+### Changed
+
+- `X-StartupAPI-User-Id` is opt-in (`identityDelivery.userId`). Application data belongs to the account, which can later have several members, so the account id is what the origin gets by default. See "Users and accounts: which id to store data under" in the README.
+
 ## 0.13.18
 
 ### Security
