@@ -496,7 +496,7 @@ Configure an ordered list of rules (first match wins) mapping a path pattern to 
 - **`entitlement`** — a provider condition: Patreon `active_patron`, a specific `benefit` (perk) ID, or a `tier` ID.
 - **`feature`** — a [feature flag](#feature-flags) enabled for the visitor (`{ mode: 'feature', feature: 'new_dashboard' }`). Anonymous visitors pass only for features rolled out to everyone.
 
-Patterns are exact (`/special`), prefix (`/app/*`), or `/` (homepage only). Matching is case-insensitive, and ordinary percent-escapes are decoded once first, so `/%70remium/x` and `/PREMIUM/x` are covered by a `/premium/*` rule. Each rule's `on_unauthorized` is `login` (redirect to sign in; a visitor who is already signed in but lacks the requirement gets a 403, since signing in again cannot help), `forbidden` (403), `upgrade` (redirect to `upgrade_url`, e.g. a Patreon join page), or `gate` (serve an explainer page **in place**, with no redirect — see below). When no policy is configured at all, every path is treated as `public` (backward compatible).
+Patterns are exact (`/special`), prefix (`/app/*`), or `/` (homepage only). Matching is case-insensitive, and ordinary percent-escapes are decoded once first, so `/%70remium/x` and `/PREMIUM/x` are covered by a `/premium/*` rule. A rule also covers the other spellings that origins commonly serve as the same page: a trailing slash, `/index.html` and a `.html` extension (`.htm` too). So `/special` covers `/special/`, `/special.html` and `/special/index.html`, `/` covers `/index.html`, and `/app/*` covers `/app.html`. The request still reaches the origin as it was sent. CSRF exemptions (`csrf.exempt_paths`) are the exception: they waive a check, so they match only the spelling you list. Each rule's `on_unauthorized` is `login` (redirect to sign in; a visitor who is already signed in but lacks the requirement gets a 403, since signing in again cannot help), `forbidden` (403), `upgrade` (redirect to `upgrade_url`, e.g. a Patreon join page), or `gate` (serve an explainer page **in place**, with no redirect — see below). When no policy is configured at all, every path is treated as `public` (backward compatible).
 
 #### Ambiguous paths are refused
 
@@ -608,7 +608,7 @@ createStartupAPI({
   csrf: {
     // Other origins whose pages may act as the logged-in visitor against your origin. The /users/ routes never accept them.
     trusted_origins: ['https://www.example.com'],
-    // Origin paths that expect a browser to post to them from another site. Same syntax as policy patterns.
+    // Origin paths that expect a browser to post to them from another site. Same syntax as policy patterns, but only the spelling listed matches.
     exempt_paths: ['/pay/return', '/hooks/*'],
     // Set to false to stop checking requests to the origin. The /users/ routes stay protected.
     protect_origin: true,
