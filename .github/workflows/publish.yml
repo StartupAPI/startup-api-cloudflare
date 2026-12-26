@@ -17,10 +17,18 @@ name: Publish
 # It can also be started by hand (Actions → Publish → Run workflow) to publish the version currently
 # on main, and it still runs when a GitHub Release is published by hand, as before.
 #
+# Only code on main is published. The `check` job refuses a commit that is not on main, then installs
+# and tests with read-only permissions. The `publish` job, the only one with the OIDC identity npm
+# trusts, installs nothing and runs no package scripts, so a dependency's install script or a test
+# never holds publish rights. It runs in the `npm-publish` environment: restrict that environment to
+# the main branch (Settings → Environments → npm-publish → Deployment branches), and name it in the
+# npm Trusted Publisher settings, so a run from any other branch, even one that edits this file,
+# cannot publish.
+#
 # Authentication uses npm Trusted Publishing (OIDC) — no NPM_TOKEN secret needed.
 # This requires a one-time setup on npmjs.com: the package's Settings → Trusted
-# Publisher → GitHub Actions, pointing at this repo and this workflow file
-# (publish.yml), so keep this file name. Provenance is generated automatically.
+# Publisher → GitHub Actions, pointing at this repo, this workflow file (publish.yml, so keep this
+# file name) and the environment `npm-publish`. Provenance is generated automatically.
 on:
   push:
     branches: [main]
@@ -29,23 +37,38 @@ on:
     types: [published]
   workflow_dispatch:
 
-permissions:
-  contents: write # create the tag and the GitHub Release
-  pull-requests: write # comment on the merged pull request with the npm link
-  id-token: write # required for npm Trusted Publishing (OIDC) + provenance
+permissions: {}
 
 jobs:
-  publish:
+  check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      published: ${{ steps.version.outputs.published }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # A dispatch on another branch, or a release whose tag points elsewhere, would publish code that
+      # never passed review on main.
+      - name: Refuse a commit that is not on main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_SHA is not on main; only code on main is published."
+            exit 1
+          fi
 
       - name: Use Node.js
         uses: actions/setup-node@v6
         with:
           node-version: '22.x'
           cache: 'npm'
-          registry-url: 'https://registry.npmjs.org'
 
       - name: Read the package version and check npm
         id: version
@@ -72,11 +95,6 @@ jobs:
             exit 1
           fi
 
-      # Trusted Publishing (OIDC) requires npm >= 11.5.1, and npm@latest (12+) needs Node 22+.
-      - name: Update npm
-        if: steps.version.outputs.published == 'false'
-        run: npm install -g npm@latest
-
       - if: steps.version.outputs.published == 'false'
         run: npm ci
 
@@ -84,13 +102,37 @@ jobs:
         if: steps.version.outputs.published == 'false'
         run: npm test
 
+  publish:
+    needs: check
+    if: needs.check.outputs.published == 'false'
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    permissions:
+      contents: write # create the tag and the GitHub Release
+      pull-requests: write # comment on the merged pull request with the npm link
+      id-token: write # required for npm Trusted Publishing (OIDC) + provenance
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22.x'
+          registry-url: 'https://registry.npmjs.org'
+
+      # Trusted Publishing (OIDC) requires npm >= 11.5.1, and npm@latest (12+) needs Node 22+.
+      - name: Update npm
+        run: npm install -g npm@latest
+
+      # Nothing is built and no dependency is installed: the package ships its sources. --ignore-scripts
+      # keeps any package script from running with the publish identity.
       - name: Publish to npm
-        if: steps.version.outputs.published == 'false'
-        run: npm publish --access public
+        run: npm publish --access public --ignore-scripts
 
       - name: Mark the version as published by this run
         id: publish
-        if: steps.version.outputs.published == 'false'
         run: echo "done=true" >> "$GITHUB_OUTPUT"
 
       # After publishing, so a tag never exists for a version that failed to publish. A release made
@@ -99,8 +141,8 @@ jobs:
         if: github.event_name != 'release'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ needs.check.outputs.tag }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists."
@@ -122,8 +164,8 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
-          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ needs.check.outputs.version }}
+          TAG: ${{ needs.check.outputs.tag }}
         run: |
           NAME="$(node -p "require('./package.json').name")"
           PRS="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[] | select(.merged_at != null) | .number')"
