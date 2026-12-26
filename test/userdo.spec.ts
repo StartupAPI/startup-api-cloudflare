@@ -47,10 +47,10 @@ describe('UserDO Durable Object', () => {
     const id = env.USER.newUniqueId();
     const stub = env.USER.get(id);
 
-    // Short window so we start already inside the renewal half-life: created with a tiny ttl, then
-    // validated with a much larger ttl. Since remaining (<=1s) < largeTtl/2, it must renew. (1s, not
-    // less, so a busy test run can't let it expire before it is validated.)
-    const { sessionId, expiresAt } = (await stub.createSession({ provider: 'test' }, 1000)) as any;
+    // Start already inside the renewal half-life: created with a short ttl, then validated with a much
+    // larger one. Since remaining (<=1h) < largeTtl/2, it must renew. An hour, not a second, so a slow
+    // run (the first test of a file can take seconds on CI) can't let it expire before it is validated.
+    const { sessionId, expiresAt } = (await stub.createSession({ provider: 'test' }, 60 * 60 * 1000)) as any;
 
     const largeTtl = 30 * 24 * 60 * 60 * 1000;
     const result: any = await stub.validateSession(sessionId, largeTtl);
