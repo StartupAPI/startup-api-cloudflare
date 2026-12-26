@@ -93,21 +93,57 @@ const hasOrigin = (env: StartupAPIEnv, resolver?: OriginResolver): boolean => !!
  * `XStartupAPIUserId` all match. Matching too much only drops a header no real client sends.
  */
 export function isStartupAPIHeaderName(name: string): boolean {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '')
-    .startsWith('xstartupapi');
+  return foldHeaderName(name).startsWith('xstartupapi');
 }
 
 /**
- * Remove every header the visitor sent that the origin could read as an `X-StartupAPI-*` header (see
- * isStartupAPIHeaderName). The origin trusts these headers for identity, so it must only ever see the
- * ones this worker sets; a client-supplied `X-StartupAPI-User-Id` would otherwise reach it unchanged
- * whenever the worker doesn't overwrite it (logged out, no current account, bypass paths).
+ * Headers that some servers and frameworks let a request use to name another path, method or host than
+ * the one it was sent to (IIS URL Rewrite and PHP frameworks read `X-Original-URL` / `X-Rewrite-URL`;
+ * Envoy, Spring and others the rest; many frameworks honor a method override). The access policy and
+ * the cross-origin check decide on the request's own path, method and host, so an origin that took
+ * them from one of these could serve a gated page, or treat a GET as a POST, behind a rule that
+ * allowed something else. Compared like isStartupAPIHeaderName: case and punctuation ignored.
+ */
+const REQUEST_OVERRIDE_HEADERS = new Set(
+  [
+    'X-Original-URL',
+    'X-Original-URI',
+    'X-Rewrite-URL',
+    'X-Override-URL',
+    'X-Forwarded-Path',
+    'X-Forwarded-Prefix',
+    'X-Forwarded-URI',
+    'X-Envoy-Original-Path',
+    'X-HTTP-Method-Override',
+    'X-HTTP-Method',
+    'X-Method-Override',
+    'X-Forwarded-Host',
+    'X-Forwarded-Server',
+    'X-Host',
+  ].map(foldHeaderName),
+);
+
+function foldHeaderName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/** True for a header name an origin could read as a request path, method or host override. */
+export function isRequestOverrideHeaderName(name: string): boolean {
+  return REQUEST_OVERRIDE_HEADERS.has(foldHeaderName(name));
+}
+
+/**
+ * Remove the headers a visitor must not be able to send to the origin:
+ * - every header the origin could read as an `X-StartupAPI-*` header (isStartupAPIHeaderName). The
+ *   origin trusts these for identity, so it must only ever see the ones this worker sets; a
+ *   client-supplied `X-StartupAPI-User-Id` would otherwise reach it unchanged whenever the worker
+ *   doesn't overwrite it (logged out, no current account, bypass paths).
+ * - every path, method or host override (isRequestOverrideHeaderName), which would let the origin
+ *   serve something other than what the access policy decided on.
  */
 function stripStartupAPIHeaders(headers: Headers): void {
   for (const name of [...headers.keys()]) {
-    if (isStartupAPIHeaderName(name)) headers.delete(name);
+    if (isStartupAPIHeaderName(name) || isRequestOverrideHeaderName(name)) headers.delete(name);
   }
 }
 

@@ -1,7 +1,7 @@
 import { env, SELF } from 'cloudflare:test';
 import { describe, it, expect, vi } from 'vitest';
 import { CookieManager } from '../src/CookieManager';
-import { isStartupAPIHeaderName } from '../src/createStartupAPI';
+import { isRequestOverrideHeaderName, isStartupAPIHeaderName } from '../src/createStartupAPI';
 
 describe('Custom Headers Tests', () => {
   const cookieManager = new CookieManager(env.SESSION_SECRET);
@@ -132,6 +132,50 @@ describe('Custom Headers Tests', () => {
       expect(outboundRequest.headers.has('X-StartupAPI-Account-Id')).toBe(false);
     } finally {
       fetchSpy.mockRestore();
+    }
+  });
+
+  const OVERRIDES = [
+    'X-Original-URL',
+    'X-Original-URI',
+    'X-Rewrite-URL',
+    'X-Override-URL',
+    'X-Forwarded-Path',
+    'X-Forwarded-Prefix',
+    'X-Forwarded-URI',
+    'X-Envoy-Original-Path',
+    'X-HTTP-Method-Override',
+    'X-HTTP-Method',
+    'X-Method-Override',
+    'X-Forwarded-Host',
+    'X-Forwarded-Server',
+    'X-Host',
+  ];
+  // Each name as sent, and as an origin that folds case and punctuation could read it.
+  const spellings = (name: string) => [name, name.toLowerCase(), name.replace(/-/g, '_'), name.replace(/-/g, '.'), name.replace(/-/g, '')];
+
+  it('should strip every path, method and host override header, in every spelling', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('OK', { status: 200 }));
+    try {
+      for (const name of OVERRIDES) {
+        for (const spelling of spellings(name)) {
+          const res = await SELF.fetch('http://example.com/public-page', { headers: { [spelling]: '/premium/report' } });
+          expect(res.status).toBe(200);
+          const outbound = fetchSpy.mock.calls.at(-1)![0] as Request;
+          expect(outbound.url).toBe('http://example.com/public-page');
+          expect(outbound.headers.has(spelling), spelling).toBe(false);
+        }
+      }
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('isRequestOverrideHeaderName matches the overrides and nothing else', () => {
+    for (const name of OVERRIDES)
+      for (const spelling of spellings(name)) expect(isRequestOverrideHeaderName(spelling), spelling).toBe(true);
+    for (const name of ['X-Forwarded-For', 'X-Forwarded-Proto', 'X-Request-Id', 'Accept', 'X-Original-Thing', 'Host']) {
+      expect(isRequestOverrideHeaderName(name), name).toBe(false);
     }
   });
 
