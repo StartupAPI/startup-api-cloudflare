@@ -4,6 +4,12 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## 0.13.27
+
+### Changed
+
+- Links to the accounts page use `/users/accounts`, like the profile page, and the profile page links to itself as `/users/profile`. The `.html` addresses still work.
+
 ## 0.13.26
 
 ### Security

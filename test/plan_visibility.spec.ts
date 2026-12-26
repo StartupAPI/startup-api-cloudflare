@@ -91,7 +91,7 @@ describe('Plan Visibility', () => {
     ]);
     expect(Plan.getAll().length).toBeGreaterThan(1);
 
-    const res = await SELF.fetch('http://example.com/users/accounts.html', {
+    const res = await SELF.fetch('http://example.com/users/accounts', {
       headers: { Cookie: adminCookie },
     });
 
@@ -139,7 +139,7 @@ describe('Plan Visibility', () => {
     ]);
     expect(Plan.getAll().length).toBe(1);
 
-    const res = await SELF.fetch('http://example.com/users/accounts.html', {
+    const res = await SELF.fetch('http://example.com/users/accounts', {
       headers: { Cookie: adminCookie },
     });
 

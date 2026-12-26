@@ -70,7 +70,7 @@ describe('server-rendered pages escape user-controlled values', () => {
     await accountStub.addMember(attackerId.toString(), 0);
     await adminStub.switchAccount(accountId.toString());
 
-    const res = await SELF.fetch('http://example.com/users/accounts.html', { headers: { Cookie: await sessionCookie(adminId) } });
+    const res = await SELF.fetch('http://example.com/users/accounts', { headers: { Cookie: await sessionCookie(adminId) } });
     const html = await res.text();
 
     expect(html).not.toContain(XSS_NAME);
