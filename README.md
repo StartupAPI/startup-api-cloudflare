@@ -368,6 +368,8 @@ const api = createStartupAPI({
 
 Uploaded avatars, and the pictures fetched from login providers at first login, are identified by their content, not by the type the client or provider claims. SVG, HTML and anything that is not a raster image are refused, and avatars are served with headers that stop them from ever running script.
 
+**User avatars are public.** `/users/api/users/<user-id>/avatar` serves a user's avatar to anyone who has the id, logged in or not, so your app can show any user's picture (next to a comment, in a member list) without extra checks. The user id is not a secret: your origin gets it in `X-StartupAPI-User-Id`, and it appears in account member lists. Don't let users upload a picture they expect to stay private. Account avatars (`/users/api/me/accounts/<account-id>/avatar`) are different: only members of the account can see them.
+
 Resizing is optional and uses [Cloudflare Images](https://developers.cloudflare.com/images/). Add a binding named `IMAGES` to your Wrangler config to turn it on; nothing else is needed:
 
 ```jsonc
