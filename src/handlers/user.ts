@@ -11,7 +11,7 @@ import { Feature } from '../features/Feature';
 import { resolveUserFeatures, enabledIds } from '../features/resolve';
 import { avatarErrorResponse, avatarResponse, processAvatar, readAvatarUpload } from '../images/avatar';
 
-const DEFAULT_USERS_PATH = '/users/';
+import { DEFAULT_USERS_PATH } from '../usersPath';
 
 export async function handleMe(request: Request, env: StartupAPIEnv, cookieManager: CookieManager): Promise<Response> {
   const user = await getUserFromSession(request, env, cookieManager);
@@ -106,7 +106,7 @@ export async function handleDeleteCredential(
   env: StartupAPIEnv,
   cookieManager: CookieManager,
   providerConfigs: ProviderConfigs = {},
-  usersPath = '/users/',
+  usersPath = DEFAULT_USERS_PATH,
 ): Promise<Response> {
   const user = await getUserFromSession(request, env, cookieManager);
   if (!user) {
