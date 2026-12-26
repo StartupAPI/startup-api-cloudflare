@@ -224,10 +224,34 @@ export class CredentialDO extends DurableObject {
   }
 
   async put(data: OAuthCredential): Promise<{ success: boolean }> {
+    return this.write(data, undefined);
+  }
+
+  /**
+   * put(), but only while the row still belongs to `expectedOwner`, the user id a caller read earlier
+   * (null: there was no row). For a flow that reads a credential, awaits other work, and then writes
+   * it: a credential removed or linked elsewhere in between is not brought back or taken over. Returns
+   * `{ success: false }` and writes nothing when the owner changed.
+   */
+  async putIfOwner(data: OAuthCredential, expectedOwner: string | null): Promise<{ success: boolean }> {
+    return this.write(data, expectedOwner);
+  }
+
+  private async write(data: OAuthCredential, expectedOwner: string | null | undefined): Promise<{ success: boolean }> {
     // Never log `data`: it carries the provider's access and refresh tokens.
     const validatedData: OAuthCredentialOutput = OAuthCredentialSchema.parse(data);
     const subjectId = validatedData.subject_id;
     const now = Date.now();
+    // Encrypt first: the owner check and the write below run with no await between them, so no other
+    // request to this object can change the row in between.
+    const accessToken = await this.encryptValue(validatedData.access_token, subjectId, 'access_token');
+    const refreshToken = await this.encryptValue(validatedData.refresh_token, subjectId, 'refresh_token');
+    const dpopKey = await this.encryptValue(validatedData.dpop_key, subjectId, 'dpop_key');
+
+    if (expectedOwner !== undefined) {
+      const current = this.sql.exec('SELECT user_id FROM credentials WHERE subject_id = ?', subjectId).next().value as any;
+      if ((current ? String(current.user_id) : null) !== expectedOwner) return { success: false };
+    }
 
     this.sql.exec(
       `INSERT OR REPLACE INTO credentials 
@@ -235,9 +259,9 @@ export class CredentialDO extends DurableObject {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       subjectId,
       validatedData.user_id,
-      await this.encryptValue(validatedData.access_token, subjectId, 'access_token'),
-      await this.encryptValue(validatedData.refresh_token, subjectId, 'refresh_token'),
-      await this.encryptValue(validatedData.dpop_key, subjectId, 'dpop_key'),
+      accessToken,
+      refreshToken,
+      dpopKey,
       validatedData.expires_at,
       validatedData.scope,
       JSON.stringify(validatedData.profile_data),

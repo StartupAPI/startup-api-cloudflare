@@ -12,6 +12,7 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 - Every request and response body is read with a size cap. The atproto discovery, profile, session and handle lookups, the typeahead proxy and the login providers' token and profile responses no longer read an attacker-served body of any size into memory; the Patreon webhook refuses a body over 256 KB before hashing it; the login form and the JSON API refuse bodies over 8 KB and 64 KB even without a `Content-Length`. A lint rule now refuses an uncapped body read or a direct `fetch()` anywhere in the worker's code.
 
 - An impersonation session now ends as soon as the admin who started it loses the right to it: when the admin logs out, their session expires, the login method they used is removed, their user is deleted, or they are removed from `ADMIN_IDS`. Before, it stayed valid for up to an hour after any of these. Impersonation also no longer grants admin rights, even when the impersonated user is an admin.
+- A login that finishes after its login method was removed no longer brings the method back or logs in with it. The login writes the credential only if it still belongs to the user it read at the start, and ends the new session if the method was removed by the time it was created; the visitor sees "This login method changed while you were logging in". The same check stops two links of one new login method, finishing at once, from attaching it to two users.
 
 ### Upgrade notes
 

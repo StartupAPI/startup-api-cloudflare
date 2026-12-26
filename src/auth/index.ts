@@ -56,6 +56,13 @@ async function readStartParams(request: Request, url: URL): Promise<URLSearchPar
   return params;
 }
 
+/** A login whose credential changed (removed, or linked to another user) while it was in flight. */
+function loginChangedError(): Error & { status?: number } {
+  const err = new Error('This login method changed while you were logging in. Please try again.') as Error & { status?: number };
+  err.status = 409;
+  return err;
+}
+
 /**
  * What a flow records about the session it was started in: a hash of the session id, or null when the
  * browser isn't logged in. The callback must see the same value, so a flow can't be finished in another
@@ -240,16 +247,23 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
 
   // Register credential in provider-specific CredentialDO. Tokens are stored (encrypted) only when
   // something will use them (see keepsTokens); otherwise they were only needed to read the profile.
-  await credentialStub.put({
-    user_id: userIdStr,
-    subject_id: profile.id,
-    access_token: keepTokens ? token.access_token : null,
-    refresh_token: keepTokens ? token.refresh_token : null,
-    dpop_key: keepTokens ? token.dpop_key : null,
-    expires_at: keepTokens && token.expires_in ? Date.now() + token.expires_in * 1000 : undefined,
-    scope: token.scope,
-    profile_data: profile,
-  });
+  // Written only if the credential still has the owner read in step 1: a login method removed while
+  // this login was in flight isn't brought back, and one linked by a concurrent flow isn't taken over.
+  const expectedOwner = resolveData ? String(resolveData.user_id) : null;
+  const written = await credentialStub.putIfOwner(
+    {
+      user_id: userIdStr,
+      subject_id: profile.id,
+      access_token: keepTokens ? token.access_token : null,
+      refresh_token: keepTokens ? token.refresh_token : null,
+      dpop_key: keepTokens ? token.dpop_key : null,
+      expires_at: keepTokens && token.expires_in ? Date.now() + token.expires_in * 1000 : undefined,
+      scope: token.scope,
+      profile_data: profile,
+    },
+    expectedOwner,
+  );
+  if (!written.success) throw loginChangedError();
 
   // Register credential mapping in UserDO
   await userStub.addCredential(provider.name, profile.id);
@@ -322,6 +336,15 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
   // Create Session
   // The session records which login created it, so removing that login can end it (deleteCredential).
   const session = await userStub.createSession({ provider: provider.name, subject_id: String(profile.id) }, sessionTtlMs);
+
+  // The login method may have been removed while this flow was awaiting the steps above. Removing it
+  // deletes the credential first and the user's sessions after, so a session created before that
+  // second step is ended by it, and one created after the credential is gone is ended here.
+  const stillLinked = await credentialStub.get(profile.id);
+  if (!stillLinked || String(stillLinked.user_id) !== userIdStr) {
+    await userStub.deleteSession(session.sessionId);
+    throw loginChangedError();
+  }
 
   // Set cookie and redirect (persistent cookie so the session survives browser restarts)
   const encryptedSession = await cookieManager.encrypt(`${session.sessionId}:${userIdStr}`);
