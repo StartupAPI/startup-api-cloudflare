@@ -40,6 +40,12 @@ const PROVIDERS: Record<string, { label: string; icon: SafeMarkup }> = {
       `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.82 2.41c3.96 0 7.18 3.24 7.18 7.21 0 3.96-3.22 7.18-7.18 7.18-3.97 0-7.21-3.22-7.21-7.18 0-3.97 3.24-7.21 7.21-7.21M2 21.6h3.5V2.41H2V21.6z" fill="currentColor"/></svg>`,
     ),
   },
+  test: {
+    label: 'Test login (local development)',
+    icon: rawHtml(
+      `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v2h-2v5.5l5.5 8.5A1.5 1.5 0 0 1 17.2 21H6.8a1.5 1.5 0 0 1-1.3-2l5.5-8.5V5H9z" fill="currentColor"/></svg>`,
+    ),
+  },
   atproto: {
     label: 'Login with your Atmosphere account',
     icon: safeHtml`<svg viewBox="0 0 32 32" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="${ATMOSPHERE_MARK_PATH}" fill="currentColor"/></svg>`,
@@ -74,7 +80,7 @@ export async function handleUsersHome(
     return new Response(null, { status: 302, headers: { Location: next, 'Cache-Control': 'private, no-store' } });
   }
 
-  const providers = getActiveProviders(env, providerConfigs);
+  const providers = getActiveProviders(env, providerConfigs, url);
   const returnTo = back ?? new URL('/', url).toString();
   const body = providers.length
     ? safeHtml`<h1>Log in</h1>
@@ -83,8 +89,8 @@ export async function handleUsersHome(
         .filter((p) => PROVIDERS[p])
         .map((p, i) =>
           // A form, not a link: a login starts only with a POST from our own page (see handleAuth).
-          // atproto's start page is its handle form, which posts itself.
-          p === 'atproto'
+          // atproto's start page is its handle form, and the test login's its name form; both post themselves.
+          p === 'atproto' || p === 'test'
             ? safeHtml`${i > 0 ? '\n      ' : ''}<a class="auth-btn ${p}" href="${`${usersPath}auth/${p}?return_url=${encodeURIComponent(returnTo)}`}">${PROVIDERS[p].icon}<span>${PROVIDERS[p].label}</span></a>`
             : safeHtml`${i > 0 ? '\n      ' : ''}<form method="POST" action="${usersPath}auth/${p}"><input type="hidden" name="return_url" value="${returnTo}" /><button type="submit" class="auth-btn ${p}">${PROVIDERS[p].icon}<span>${PROVIDERS[p].label}</span></button></form>`,
         )}

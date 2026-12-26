@@ -1,9 +1,11 @@
 import { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
 import { isAtprotoEnabled } from '../auth/AtprotoProvider';
+import { isTestLoginEnabled } from '../auth/TestLoginProvider';
 import type { ProviderConfigs } from '../auth/providers';
 
-export function getActiveProviders(env: StartupAPIEnv, providerConfigs: ProviderConfigs = {}): string[] {
+/** The configured login providers. With `requestUrl`, also the local test login when it is on for that URL. */
+export function getActiveProviders(env: StartupAPIEnv, providerConfigs: ProviderConfigs = {}, requestUrl?: URL): string[] {
   const providers: string[] = [];
   if (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) {
     providers.push('google');
@@ -17,6 +19,9 @@ export function getActiveProviders(env: StartupAPIEnv, providerConfigs: Provider
   // atproto has no env credentials; it is enabled via factory config or the ATPROTO_ENABLED env flag.
   if (isAtprotoEnabled(providerConfigs.atproto, env)) {
     providers.push('atproto');
+  }
+  if (requestUrl && isTestLoginEnabled(env, requestUrl)) {
+    providers.push('test');
   }
   return providers;
 }

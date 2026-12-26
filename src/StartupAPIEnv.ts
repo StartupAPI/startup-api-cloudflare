@@ -27,6 +27,9 @@ export type StartupAPIEnv = {
   // Local development in Safari only: truthy sends cookies without `Secure` on plain http://localhost,
   // 127.0.0.1 and [::1] (Safari drops `Secure` cookies there). Never changes https or other hosts.
   INSECURE_LOOPBACK_COOKIES?: string | boolean;
+  // Local development and automated tests only: truthy offers a "Test login" that logs in as a made-up
+  // user, on plain http://localhost, 127.0.0.1 and [::1] only. A worker reached over https never offers it.
+  INSECURE_TEST_LOGIN?: string | boolean;
   // Optional Cloudflare Images binding. When present, avatars are resized and re-encoded with it before
   // they are stored; when absent they are stored as uploaded (checked, small, displayable types only).
   IMAGES?: ImagesBinding;
