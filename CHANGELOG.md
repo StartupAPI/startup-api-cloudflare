@@ -4,6 +4,12 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## 0.13.24
+
+### Added
+
+- An opt-in test login for local development and automated tests: with `INSECURE_TEST_LOGIN` set, the login page offers **Test login (local development)**, which logs you in as a made-up user by name, without an account at a real provider. It works only on plain `http://` to `localhost`, `127.0.0.1` or `[::1]`, so a deployed worker never offers it, even with the flag set. See [Testing without a provider](README.md#testing-without-a-provider).
+
 ## 0.13.23
 
 ### Security

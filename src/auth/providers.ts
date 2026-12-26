@@ -5,6 +5,7 @@ import { GoogleProvider } from './GoogleProvider';
 import { TwitchProvider } from './TwitchProvider';
 import { PatreonProvider } from './PatreonProvider';
 import { AtprotoProvider } from './AtprotoProvider';
+import { TestLoginProvider } from './TestLoginProvider';
 
 export type ProviderConfigs = Record<string, ProviderOptions>;
 
@@ -27,6 +28,8 @@ export function createProviders(env: StartupAPIEnv, redirectBase: string, provid
     TwitchProvider.create(env, redirectBase, providerConfigs.twitch),
     PatreonProvider.create(env, redirectBase, providerConfigs.patreon),
     AtprotoProvider.create(env, redirectBase, providerConfigs.atproto),
+    // Local development only: INSECURE_TEST_LOGIN on a plain-http loopback origin.
+    TestLoginProvider.create(env, redirectBase),
   ];
   return providers.filter((p): p is OAuthProvider => p !== null);
 }

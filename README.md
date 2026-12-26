@@ -57,21 +57,22 @@ Either way, set your production secrets (`SESSION_SECRET`, OAuth credentials) on
 - **Using `wrangler.jsonc`:**
   Add the variables to the `"vars"` object in your configuration file. See [Cloudflare documentation](https://developers.cloudflare.com/workers/wrangler/configuration/#environment-variables) for more details.
 
-| Variable                    | Required | Default   | Description                                                                                        |
-| :-------------------------- | :------- | :-------- | :------------------------------------------------------------------------------------------------- |
-| `ORIGIN_URL`                | **Yes**¹ | N/A       | The base URL of your origin application (e.g., `https://your-app-origin.com`)                      |
-| `ORIGIN_SECRET`             | No       | N/A       | Secret sent to the origin with every request (see below)                                           |
-| `USERS_PATH`                | No       | `/users/` | The path used to serve internal assets like `power-strip.js`                                       |
-| `AUTH_ORIGIN`               | No       | N/A       | Optional base URL for OAuth redirects (overrides request origin)                                   |
-| `GOOGLE_CLIENT_ID`          | No       | N/A       | Google OAuth2 Client ID                                                                            |
-| `GOOGLE_CLIENT_SECRET`      | No       | N/A       | Google OAuth2 Client Secret                                                                        |
-| `TWITCH_CLIENT_ID`          | No       | N/A       | Twitch OAuth2 Client ID                                                                            |
-| `TWITCH_CLIENT_SECRET`      | No       | N/A       | Twitch OAuth2 Client Secret                                                                        |
-| `PATREON_CLIENT_ID`         | No       | N/A       | Patreon OAuth2 Client ID                                                                           |
-| `PATREON_CLIENT_SECRET`     | No       | N/A       | Patreon OAuth2 Client Secret                                                                       |
-| `PATREON_WEBHOOK_SECRET`    | No       | N/A       | Secret for verifying Patreon webhook signatures                                                    |
-| `ATPROTO_ENABLED`           | No       | N/A       | Set truthy (`true`/`1`/`yes`/`on`) to enable AT Protocol (Atmosphere) login                        |
-| `INSECURE_LOOPBACK_COOKIES` | No       | N/A       | Local development in Safari only: see [Testing in Safari](#local-development-localhost-and-127001) |
+| Variable                    | Required | Default   | Description                                                                                               |
+| :-------------------------- | :------- | :-------- | :-------------------------------------------------------------------------------------------------------- |
+| `ORIGIN_URL`                | **Yes**¹ | N/A       | The base URL of your origin application (e.g., `https://your-app-origin.com`)                             |
+| `ORIGIN_SECRET`             | No       | N/A       | Secret sent to the origin with every request (see below)                                                  |
+| `USERS_PATH`                | No       | `/users/` | The path used to serve internal assets like `power-strip.js`                                              |
+| `AUTH_ORIGIN`               | No       | N/A       | Optional base URL for OAuth redirects (overrides request origin)                                          |
+| `GOOGLE_CLIENT_ID`          | No       | N/A       | Google OAuth2 Client ID                                                                                   |
+| `GOOGLE_CLIENT_SECRET`      | No       | N/A       | Google OAuth2 Client Secret                                                                               |
+| `TWITCH_CLIENT_ID`          | No       | N/A       | Twitch OAuth2 Client ID                                                                                   |
+| `TWITCH_CLIENT_SECRET`      | No       | N/A       | Twitch OAuth2 Client Secret                                                                               |
+| `PATREON_CLIENT_ID`         | No       | N/A       | Patreon OAuth2 Client ID                                                                                  |
+| `PATREON_CLIENT_SECRET`     | No       | N/A       | Patreon OAuth2 Client Secret                                                                              |
+| `PATREON_WEBHOOK_SECRET`    | No       | N/A       | Secret for verifying Patreon webhook signatures                                                           |
+| `ATPROTO_ENABLED`           | No       | N/A       | Set truthy (`true`/`1`/`yes`/`on`) to enable AT Protocol (Atmosphere) login                               |
+| `INSECURE_LOOPBACK_COOKIES` | No       | N/A       | Local development in Safari only: see [Testing in Safari](#local-development-localhost-and-127001)        |
+| `INSECURE_TEST_LOGIN`       | No       | N/A       | Local development and automated tests only: see [Testing without a provider](#testing-without-a-provider) |
 
 ¹ Not required when the origin is reached through an `ORIGIN` [service binding](#reaching-the-origin-through-a-service-binding), or chosen per request with the [`origin` option](#choosing-the-origin-per-request).
 
@@ -194,6 +195,18 @@ Browsers treat `http://localhost:8787` and `http://127.0.0.1:8787` as two differ
 
 Replace `8787` with your dev server's port.
 
+#### Testing without a provider
+
+To try the pages with several users, without an account at a real provider, turn on the test login: set `INSECURE_TEST_LOGIN` to `true` in `.dev.vars`, or run
+
+```sh
+npx wrangler dev --var INSECURE_TEST_LOGIN:true
+```
+
+The login page at `http://127.0.0.1:8787/users/` then offers **Test login (local development)**. It asks for a name (lowercase letters, digits, `-` and `_`, up to 32 characters) and logs you in as that test user: the same name is the same user every time, a new name is a new user. Test users have the display name "Test" plus the name, and no email. A test login can be linked to another login like any provider. To make a test user a system admin, copy its user id from the profile page (`/users/profile`) into `ADMIN_IDS` (`--var ADMIN_IDS:<user id>`). It suits automated browser tests too, such as Playwright driving the real pages.
+
+Anyone who can reach a worker with this on can log in as any test user, so it works only on plain `http://` to `localhost`, `127.0.0.1` or `[::1]`. A deployed worker is reached over `https://` on its own hostname, so it never offers the test login, even with the flag set by mistake, and a request to a test login route there gets a 404. Its logins otherwise go through the same checks as every other provider: they start only with a `POST` from the login page, and `state` is bound to the browser.
+
 #### Requesting additional scopes
 
 Each provider requests the minimal scopes needed to sign a user in and read their basic profile. To request more (for example, to read a user's Patreon memberships), set the provider's `scopes` in the factory config (a string or array). The extra scopes are merged with the required base scopes:
@@ -257,6 +270,8 @@ How the application proves its own identity also differs:
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | Client identity          | A public [client metadata document](https://atproto.com/specs/oauth#clients) served by the worker. There is no shared secret to leak; tokens are bound to a per-login key with DPoP instead | A client ID and client secret from the provider's console, sent when the code is exchanged |
 | Who vouches for the user | Any server can host an account, so StartupAPI checks that the user ID in the token belongs to an identity hosted by the server that issued it                                               | The provider is the only authority for its own users                                       |
+
+The [test login](#testing-without-a-provider) is not in these tables: it proves no identity, and works only on plain `http://` to this machine.
 
 Reading the table:
 
