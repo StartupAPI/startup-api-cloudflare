@@ -23,7 +23,12 @@ export type PathRejection =
   | 'backslash'
   | 'encoded_period'
   | 'control_character'
-  | 'dot_segment';
+  | 'dot_segment'
+  | 'encoded_delimiter'
+  | 'trailing_dot_or_space'
+  | 'ambiguous_unicode'
+  | 'windows_alias'
+  | 'script_path_info';
 
 export type PathReading = { ok: true; path: string } | { ok: false; reason: PathRejection };
 
@@ -37,6 +42,40 @@ function hasControlCharacter(path: string): boolean {
   }
   return false;
 }
+
+/** Server-page extensions: a file with one of these is served as a page, and can take path info after it. */
+const PAGE_EXTENSIONS = 'html?|xhtml|shtml|php\\d?|aspx?|jspx?|cfm|cgi|pl';
+/** A segment that is a script followed by more path (`/index.php/x`, `/app.aspx/y`): PATH_INFO. */
+const SCRIPT_PATH_INFO = new RegExp(`\\.(${PAGE_EXTENSIONS})/(?!$)`, 'i');
+/** The front-controller spelling every PHP framework (and IIS default documents) route as the path after it. */
+const FRONT_CONTROLLER = new RegExp(`/(index|default)\\.(${PAGE_EXTENSIONS})(?=/)`, 'gi');
+
+/**
+ * True for a character that an origin could read as another one: an origin that folds case the way
+ * .NET or Java does, or applies Unicode normalization, can turn these into the ASCII of a protected
+ * path (dotless `ı` and Kelvin `K` fold to `i` and `k`, fullwidth `ａ` normalizes to `a`, `ß` uppercases
+ * to `SS`). ASCII letters, and accented letters such as `é` that fold only to themselves, are fine.
+ */
+function isAmbiguousCharacter(c: string): boolean {
+  if (c.charCodeAt(0) < 0x80) return false;
+  const lower = c.toLowerCase();
+  if ([...lower].some((ch) => ch.charCodeAt(0) < 0x80)) return true; // folds into ASCII
+  if (c.normalize('NFKC') !== c) return true;
+  return c.toUpperCase().toLowerCase() !== lower;
+}
+
+function hasAmbiguousUnicode(path: string): boolean {
+  if (path.normalize('NFC') !== path) return true; // a decomposed form an origin may compose
+  for (const c of path) if (isAmbiguousCharacter(c)) return true;
+  return false;
+}
+
+/**
+ * Forms that Windows servers (IIS) resolve to another file: a segment ending in `.` or a space is
+ * trimmed, `name::$DATA` (any `:$` stream name) is the file itself, and `ADMINI~1` is the 8.3 short name of `administrator`.
+ * The first is checked separately (trailing_dot_or_space) because other servers trim it too.
+ */
+const WINDOWS_ALIAS = /:\$|(^|\/)[^/~]{1,6}~\d/i;
 
 /**
  * Read a request path the one way every origin reads it, or refuse it.
@@ -70,6 +109,8 @@ export function readPath(pathname: string, allow: AmbiguousPathOptions = {}): Pa
   if (!allow.allow_double_slash && pathname.includes('//')) return refuse('double_slash');
   if (!allow.allow_backslash && /\\|%5c/i.test(pathname)) return refuse('backslash');
   if (!allow.allow_encoded_period && /%2e/i.test(pathname)) return refuse('encoded_period');
+  // A decoded `?` or `#` ends the path for an origin that decodes and then re-parses it.
+  if (!allow.allow_encoded_delimiter && /%3f|%23/i.test(pathname)) return refuse('encoded_delimiter');
 
   let path: string;
   try {
@@ -79,6 +120,12 @@ export function readPath(pathname: string, allow: AmbiguousPathOptions = {}): Pa
   }
   if (hasControlCharacter(path)) return refuse('control_character');
   if (path.split('/').some((segment) => segment === '.' || segment === '..')) return refuse('dot_segment');
+  if (!allow.allow_trailing_dot_or_space && /[.\s](\/|$)/.test(path)) return refuse('trailing_dot_or_space');
+  if (!allow.allow_ambiguous_unicode && hasAmbiguousUnicode(path)) return refuse('ambiguous_unicode');
+  if (!allow.allow_windows_aliases && WINDOWS_ALIAS.test(path)) return refuse('windows_alias');
+  if (!allow.allow_script_path_info && SCRIPT_PATH_INFO.test(path.replace(FRONT_CONTROLLER, ''))) {
+    return refuse('script_path_info');
+  }
 
   return { ok: true, path: path.replace(/\/{2,}/g, '/') };
 }
@@ -105,13 +152,28 @@ export function unmatchablePattern(pattern: string, allow: AmbiguousPathOptions 
   if (pattern.split('/').some((segment) => segment === '.' || segment === '..')) {
     return "contains a '.' or '..' segment, which request paths never contain";
   }
+  if (/[?#]/.test(pattern) && !allow.allow_encoded_delimiter) {
+    return "contains '?' or '#', which are refused in request paths unless ambiguous_paths.allow_encoded_delimiter is set";
+  }
+  if (/[.\s](\/|\*?$)/.test(pattern.replace(/\/\*$/, '')) && !allow.allow_trailing_dot_or_space) {
+    return 'has a segment ending in a dot or a space, which is refused in request paths unless ambiguous_paths.allow_trailing_dot_or_space is set';
+  }
+  if (hasAmbiguousUnicode(pattern) && !allow.allow_ambiguous_unicode) {
+    return 'contains a character that case folding or Unicode normalization turns into another, which is refused in request paths unless ambiguous_paths.allow_ambiguous_unicode is set';
+  }
+  if (WINDOWS_ALIAS.test(pattern) && !allow.allow_windows_aliases) {
+    return "contains '::$' or an 8.3 short name such as 'ADMINI~1', which are refused in request paths unless ambiguous_paths.allow_windows_aliases is set";
+  }
+  if (SCRIPT_PATH_INFO.test(pattern.replace(FRONT_CONTROLLER, '')) && !allow.allow_script_path_info) {
+    return 'names a script followed by more path, which is refused in request paths unless ambiguous_paths.allow_script_path_info is set';
+  }
   return null;
 }
 
-/** `/index.html` or `/index.htm` at the end of a path: the page a directory URL serves. */
-const INDEX_FILE = /\/index\.html?$/;
-/** A `.html` / `.htm` extension on the last segment (not a segment that is only the extension). */
-const HTML_EXTENSION = /([^/])\.html?$/;
+/** A directory's index page at the end of a path: `/index`, `/index.html`, `/index.php`, `/default.aspx`, ... */
+const INDEX_FILE = new RegExp(`/(index(\\.(${PAGE_EXTENSIONS}))?|default\\.(${PAGE_EXTENSIONS}))$`);
+/** A page extension on the last segment (not a segment that is only the extension). */
+const HTML_EXTENSION = new RegExp(`([^/])\\.(${PAGE_EXTENSIONS})$`);
 
 /**
  * The one spelling a rule compares, for paths that origins commonly serve as the same page: a trailing
@@ -128,7 +190,7 @@ export function canonicalPath(path: string): string {
   let previous: string;
   do {
     previous = current;
-    current = current.replace(INDEX_FILE, '/').replace(HTML_EXTENSION, '$1');
+    current = current.replace(FRONT_CONTROLLER, '').replace(INDEX_FILE, '/').replace(HTML_EXTENSION, '$1');
     if (current.length > 1) current = current.replace(/\/+$/, '') || '/';
   } while (current !== previous);
   return current || '/';
@@ -258,27 +320,46 @@ export class AccessPolicy {
    * is refused (`ok: false`) and must not be forwarded. With no rules every path gets the default, so
    * there is nothing a different reading could change and no path is refused.
    */
-  static resolve(pathname: string): { ok: true; rule: AccessRule } | { ok: false; reason: PathRejection } {
+  static resolve(pathname: string): { ok: true; rule: AccessRule; rules: AccessRule[] } | { ok: false; reason: PathRejection } {
     const cfg = AccessPolicy.config;
     if (!cfg) throw new Error('AccessPolicy not initialized');
 
-    if (cfg.rules.length === 0) return { ok: true, rule: AccessPolicy.evaluate(pathname) };
+    if (cfg.rules.length === 0) {
+      const rule = AccessPolicy.evaluate(pathname);
+      return { ok: true, rule, rules: [rule] };
+    }
 
     const reading = readPath(pathname, cfg.ambiguous_paths);
     if (!reading.ok) return reading;
-    return { ok: true, rule: AccessPolicy.evaluate(reading.path) };
+    const rules = AccessPolicy.evaluateAll(reading.path);
+    return { ok: true, rule: rules[0], rules };
   }
 
-  /** The rule for an already-read path (see `resolve`): first matching rule, else the default. */
-  static evaluate(path: string): AccessRule {
+  /**
+   * Every rule a read path must satisfy: the rule for its alias form (when `aliases` is on) and the
+   * rule for its spelling as written, once each. A request must satisfy all of them, so an alias can
+   * add a requirement (`/index.php/premium/x` gets the `/premium/*` gate) but never remove one (a public
+   * rule for `/x` does not open `/x.php`, which an origin may serve as something else).
+   */
+  static evaluateAll(path: string): AccessRule[] {
     const cfg = AccessPolicy.config;
     if (!cfg) throw new Error('AccessPolicy not initialized');
-
     const lowered = path.toLowerCase();
-    for (const rule of cfg.rules) {
-      if (matchPattern(rule.pattern.toLowerCase(), lowered)) return rule;
-    }
+    const first = (match: (pattern: string, path: string) => boolean) =>
+      cfg.rules.findIndex((r) => match(r.pattern.toLowerCase(), lowered));
+    const literal = first(matchPatternExact);
+    const alias = cfg.aliases ? first(matchPattern) : literal;
+    const ruleAt = (i: number): AccessRule => (i >= 0 ? cfg.rules[i] : AccessPolicy.defaultRule());
+    return alias === literal ? [ruleAt(alias)] : [ruleAt(alias), ruleAt(literal)];
+  }
 
+  /** The first rule for an already-read path (see `resolve`): the alias rule when aliases are on. */
+  static evaluate(path: string): AccessRule {
+    return AccessPolicy.evaluateAll(path)[0];
+  }
+
+  private static defaultRule(): AccessRule {
+    const cfg = AccessPolicy.config!;
     return {
       pattern: '*',
       requirement: cfg.default ?? { mode: 'authenticated' },

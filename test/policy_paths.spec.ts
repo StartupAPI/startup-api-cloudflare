@@ -46,6 +46,31 @@ const REFUSED: Array<[string, string]> = [
   ['/x%3F%2F..%2Fpremium/report', 'encoded_slash'],
   ['/public%2F..%2Fpremium/report.php/%25', 'encoded_percent'],
   ['/premium/x/..;/..;/public/a', 'semicolon'],
+  // An origin that decodes, then re-splits on '?' or '#', reads these as /premium/report.
+  ['/premium/report%3Fx', 'encoded_delimiter'],
+  ['/premium/report%23x', 'encoded_delimiter'],
+  ['/premium%3f/report', 'encoded_delimiter'],
+  // Windows servers trim a trailing dot or space from a segment.
+  ['/premium./report', 'trailing_dot_or_space'],
+  ['/premium/report.', 'trailing_dot_or_space'],
+  ['/premium%20/report', 'trailing_dot_or_space'],
+  ['/premium/report%09', 'control_character'],
+  ['/premium/report%C2%A0', 'trailing_dot_or_space'],
+  // Characters that case folding or Unicode normalization turns into the ASCII of /premium.
+  ['/prem%C4%B1um/report', 'ambiguous_unicode'], // dotless ı → I → i
+  ['/premium/report%E2%84%AA', 'ambiguous_unicode'], // Kelvin sign K → k
+  ['/%EF%BD%90remium/report', 'ambiguous_unicode'], // fullwidth ｐ
+  ['/premiu%E1%B5%90/report', 'ambiguous_unicode'], // modifier letter small m
+  ['/pre%C5%BFmium/report', 'ambiguous_unicode'], // long s ſ → S
+  ['/premium/caf%65%CC%81', 'ambiguous_unicode'], // decomposed é
+  // IIS: alternate data streams and 8.3 short names.
+  ['/premium/report::$DATA', 'windows_alias'],
+  ['/premium/report:$DATA', 'windows_alias'],
+  ['/PREMIU~1/report', 'windows_alias'],
+  // PATH_INFO after a script: the script decides what it means.
+  ['/public/run.php/premium/report', 'script_path_info'],
+  ['/public/app.aspx/premium/report', 'script_path_info'],
+  ['/public/page.html/premium/report', 'script_path_info'],
 ];
 
 describe('readPath', () => {
@@ -56,11 +81,25 @@ describe('readPath', () => {
   it('decodes ordinary escapes exactly once', () => {
     expect(readPath('/%70remium/report')).toEqual({ ok: true, path: '/premium/report' });
     expect(readPath('/caf%C3%A9/menu')).toEqual({ ok: true, path: '/café/menu' });
-    expect(readPath('/a%20b/c%3Fd')).toEqual({ ok: true, path: '/a b/c?d' });
+    expect(readPath('/a%20b/c%40d')).toEqual({ ok: true, path: '/a b/c@d' });
   });
 
   it('leaves ordinary paths alone', () => {
-    for (const path of ['/', '/about', '/a/b.html', '/a/b/', '/.well-known/x', '/a/..b/c', '/a/b...']) {
+    for (const path of [
+      '/',
+      '/about',
+      '/a/b.html',
+      '/a/b/',
+      '/.well-known/x',
+      '/a/..b/c',
+      '/a/b...c',
+      '/café/crème',
+      '/日本/東京',
+      '/€/✓',
+      '/~user/x',
+      '/a/b.html/',
+      '/index.php/x',
+    ]) {
       expect(readPath(path), path).toEqual({ ok: true, path });
     }
   });
@@ -137,8 +176,32 @@ describe('aliases of a page', () => {
     '/SPECIAL.HTML',
     '/special.html/',
     '/%73pecial/',
+    // Extensionless index (try_files $uri.html), server pages and default documents.
+    '/special/index',
+    '/special/index.php',
+    '/special/index.aspx',
+    '/special/default.aspx',
+    '/special.php',
+    '/special.aspx',
+    '/special.jsp',
+    // Front controllers (Laravel, Symfony, WordPress, CodeIgniter) route /index.php/<path> as <path>.
+    '/index.php/special',
+    '/INDEX.PHP/special/',
+    '/index.php/special/index.html',
   ];
-  const APP = ['/app', '/app/', '/app.html', '/app/index.html', '/app/page.html', '/app/page/', '/app/sub/index.htm'];
+  const APP = [
+    '/app',
+    '/app/',
+    '/app.html',
+    '/app/index.html',
+    '/app/page.html',
+    '/app/page/',
+    '/app/sub/index.htm',
+    '/app/index',
+    '/index.php/app/page',
+    '/app/index.php/page',
+    '/app.php',
+  ];
 
   it('an exact rule covers every spelling of its page', () => {
     AccessPolicy.init(gated);
@@ -158,7 +221,7 @@ describe('aliases of a page', () => {
 
   it('the homepage rule covers /index.html', () => {
     AccessPolicy.init({ ...gated, default: { mode: 'authenticated' as const } });
-    for (const path of ['/', '/index.html', '/index.htm']) {
+    for (const path of ['/', '/index.html', '/index.htm', '/index', '/index.php', '/default.aspx', '/index.php/']) {
       const resolved = AccessPolicy.resolve(path);
       expect(resolved.ok && resolved.rule.pattern, path).toBe('/');
     }
@@ -206,18 +269,87 @@ describe('aliases of a page', () => {
   });
 });
 
+describe('aliases only add requirements', () => {
+  // A strict default with public and bypass pages listed: an alias of a listed page must not open it,
+  // since the origin may serve /about.php or /index.php/about as something else.
+  const strict = {
+    rules: [
+      { pattern: '/about', requirement: { mode: 'public' as const } },
+      { pattern: '/hooks/*', requirement: { mode: 'bypass' as const } },
+    ],
+    default: { mode: 'authenticated' as const },
+    default_on_unauthorized: 'forbidden' as const,
+  };
+  const ALIASES_OF_ABOUT = ['/about/', '/about.html', '/about.php', '/about/index', '/about/index.php', '/index.php/about'];
+
+  it('an alias of a public page needs what its own spelling needs', () => {
+    AccessPolicy.init(strict);
+    for (const path of ALIASES_OF_ABOUT) {
+      const resolved = AccessPolicy.resolve(path);
+      expect(resolved.ok && resolved.rules.map((r) => r.requirement.mode), path).toEqual(['public', 'authenticated']);
+    }
+    const exact = AccessPolicy.resolve('/about');
+    expect(exact.ok && exact.rules.map((r) => r.pattern)).toEqual(['/about']);
+  });
+
+  it('a logged-out visitor is refused at every alias of a public or bypass page, and never reaches the origin', async () => {
+    const origin = vi.fn(async () => new Response('origin page'));
+    globalThis.fetch = origin as unknown as typeof fetch;
+    const api = createStartupAPI({ accessPolicy: strict });
+    const run = async (path: string) => {
+      const ctx = createExecutionContext();
+      const res = await api.fetch(new Request(`http://example.com${path}`), { ...env, ORIGIN_URL: 'https://origin.example' }, ctx);
+      await waitOnExecutionContext(ctx);
+      return res.status;
+    };
+    for (const path of [...ALIASES_OF_ABOUT, '/index.php/hooks/x', '/hooks.php']) expect(await run(path), path).toBe(403);
+    expect(origin).not.toHaveBeenCalled();
+    expect(await run('/about')).toBe(200);
+    expect(await run('/hooks/x')).toBe(200);
+  });
+
+  it('aliases: false matches each spelling only', () => {
+    AccessPolicy.init({
+      rules: [{ pattern: '/premium/*', requirement: { mode: 'authenticated' as const } }],
+      default: { mode: 'public' as const },
+      aliases: false,
+    });
+    const alias = AccessPolicy.resolve('/index.php/premium/x');
+    expect(alias.ok && alias.rules.map((r) => r.pattern)).toEqual(['*']);
+    const spelled = AccessPolicy.resolve('/premium/x');
+    expect(spelled.ok && spelled.rules.map((r) => r.pattern)).toEqual(['/premium/*']);
+  });
+});
+
 describe('pattern validation at startup', () => {
   const rule = (pattern: string) => ({ pattern, requirement: { mode: 'authenticated' as const } });
 
   it('accepts patterns a request path can match', () => {
-    for (const pattern of ['/', '/app', '/app/*', '/café/*', '/a b/c?d', '/.well-known/*', '/a/..b']) {
+    for (const pattern of ['/', '/app', '/app/*', '/café/*', '/a b/c@d', '/.well-known/*', '/a/..b', '/日本/*']) {
       expect(unmatchablePattern(pattern), pattern).toBeNull();
     }
     expect(() => AccessPolicy.init({ rules: [rule('/app/*'), rule('/café/*')] })).not.toThrow();
   });
 
   it('rejects patterns no request path can match, naming the pattern', () => {
-    for (const pattern of ['/caf%C3%A9/*', '/a%2Fb', '/a;v=1/*', '/a\\b', '/a//b', '/a/../b', '/a/./b', '/a\nb']) {
+    for (const pattern of [
+      '/caf%C3%A9/*',
+      '/a%2Fb',
+      '/a;v=1/*',
+      '/a\\b',
+      '/a//b',
+      '/a/../b',
+      '/a/./b',
+      '/a\nb',
+      '/a?b',
+      '/a#b',
+      '/a./*',
+      '/a /b',
+      '/prem\u0131um/*',
+      '/a::$DATA',
+      '/ADMINI~1/*',
+      '/run.php/x',
+    ]) {
       AccessPolicy.reset();
       expect(() => AccessPolicy.init({ rules: [rule(pattern)] }), pattern).toThrow(`Access policy pattern '${pattern}' can never match`);
       expect(AccessPolicy.isInitialized(), pattern).toBe(false);

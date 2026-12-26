@@ -504,23 +504,36 @@ Configure an ordered list of rules (first match wins) mapping a path pattern to 
 - **`entitlement`** — a provider condition: Patreon `active_patron`, a specific `benefit` (perk) ID, or a `tier` ID.
 - **`feature`** — a [feature flag](#feature-flags) enabled for the visitor (`{ mode: 'feature', feature: 'new_dashboard' }`). Anonymous visitors pass only for features rolled out to everyone.
 
-Patterns are exact (`/special`), prefix (`/app/*`), or `/` (homepage only). Matching is case-insensitive, and ordinary percent-escapes are decoded once first, so `/%70remium/x` and `/PREMIUM/x` are covered by a `/premium/*` rule. A rule also covers the other spellings that origins commonly serve as the same page: a trailing slash, `/index.html` and a `.html` extension (`.htm` too). So `/special` covers `/special/`, `/special.html` and `/special/index.html`, `/` covers `/index.html`, and `/app/*` covers `/app.html`. The request still reaches the origin as it was sent. CSRF exemptions (`csrf.exempt_paths`) are the exception: they waive a check, so they match only the spelling you list. Each rule's `on_unauthorized` is `login` (redirect to sign in; a visitor who is already signed in but lacks the requirement gets a 403, since signing in again cannot help), `forbidden` (403), `upgrade` (redirect to `upgrade_url`, e.g. a Patreon join page), or `gate` (serve an explainer page **in place**, with no redirect — see below). When no policy is configured at all, every path is treated as `public` (backward compatible).
+Patterns are exact (`/special`), prefix (`/app/*`), or `/` (homepage only). Matching is case-insensitive, and ordinary percent-escapes are decoded once first, so `/%70remium/x` and `/PREMIUM/x` are covered by a `/premium/*` rule. A rule also applies to the other spellings, or aliases, that origins commonly serve as the same page: a trailing slash, a directory index (`/index`, `/index.html`, `/index.php`, `/default.aspx`, ...), a page extension (`.html`, `.htm`, `.php`, `.aspx`, `.jsp` and other server pages), and the front-controller prefix `/index.php/` that PHP frameworks route as the path after it. So a `/special` rule also gates `/special/`, `/special.html`, `/special.php`, `/special/index` and `/index.php/special`, and an `/app/*` rule gates `/index.php/app/x`. **Aliases only add requirements, they never open a page:** a request must satisfy both the rule for its spelling as written and the rule for its alias. A `public` rule for `/about` does not make `/about.php` public, since your origin may serve something else there; that spelling gets whatever its own spelling matches (the default, say). Set `aliases: false` in the policy to match spellings only. The request still reaches the origin as it was sent. CSRF exemptions (`csrf.exempt_paths`) are the exception: they waive a check, so they match only the spelling you list. Each rule's `on_unauthorized` is `login` (redirect to sign in; a visitor who is already signed in but lacks the requirement gets a 403, since signing in again cannot help), `forbidden` (403), `upgrade` (redirect to `upgrade_url`, e.g. a Patreon join page), or `gate` (serve an explainer page **in place**, with no redirect — see below). When no policy is configured at all, every path is treated as `public` (backward compatible).
+
+#### Writing rules that hold
+
+What the worker protects is the request path read the standard way: decoded once as RFC 3986 normalizes it, with the forms servers read differently refused (below), and the aliases above. Your origin can still have routes of its own (rewrites, a framework's routing rules) that serve a page under a spelling the policy can't know. So:
+
+- **Use a strict default and list what is open.** With `default: { mode: 'authenticated' }` and the public pages listed, a spelling nobody thought of gets the default and fails closed. With a `public` default, it fails open.
+- **Gate by prefix.** Put gated pages under a prefix (`/premium/*`) rather than listing exact pages: everything under it is covered however it is spelled. A prefix rule also covers the prefix itself with and without the trailing slash.
+- **Check identity at the origin too for anything valuable.** The `X-StartupAPI-*` headers tell the origin who the visitor is; an origin that checks them for its premium pages doesn't depend on the policy matching every route it has.
 
 #### Ambiguous paths are refused
 
 Servers disagree about how to read some path forms, so a request could mean one page to the policy and another to your origin. When the policy has rules, such requests get a `400` and never reach the origin:
 
-| Refused                                                              | Example           | Flag to allow it        |
-| -------------------------------------------------------------------- | ----------------- | ----------------------- |
-| Encoded percent (double-encoding)                                    | `/a%252Fb`        | `allow_encoded_percent` |
-| Semicolon path parameters                                            | `/a;x=1/b`, `%3B` | `allow_semicolon`       |
-| Encoded slash                                                        | `/a%2Fb`          | `allow_encoded_slash`   |
-| Doubled slash                                                        | `/a//b`           | `allow_double_slash`    |
-| Backslash                                                            | `/a%5Cb`          | `allow_backslash`       |
-| Encoded period                                                       | `/a%2Eb`          | `allow_encoded_period`  |
-| Broken or non-UTF-8 escapes, control characters, `.` / `..` segments | `/a%zz`, `/a%00`  | Always refused          |
+| Refused                                                                   | Example                                     | Flag to allow it              |
+| ------------------------------------------------------------------------- | ------------------------------------------- | ----------------------------- |
+| Encoded percent (double-encoding)                                         | `/a%252Fb`                                  | `allow_encoded_percent`       |
+| Semicolon path parameters                                                 | `/a;x=1/b`, `%3B`                           | `allow_semicolon`             |
+| Encoded slash                                                             | `/a%2Fb`                                    | `allow_encoded_slash`         |
+| Doubled slash                                                             | `/a//b`                                     | `allow_double_slash`          |
+| Backslash                                                                 | `/a%5Cb`                                    | `allow_backslash`             |
+| Encoded period                                                            | `/a%2Eb`                                    | `allow_encoded_period`        |
+| Encoded `?` or `#`                                                        | `/a%3Fb`                                    | `allow_encoded_delimiter`     |
+| A segment ending in `.` or a space (Windows servers trim it)              | `/admin.`, `/a%20/b`                        | `allow_trailing_dot_or_space` |
+| A character that case folding or Unicode normalization turns into another | `/adm%C4%B1n` (`ı`), fullwidth letters, `ß` | `allow_ambiguous_unicode`     |
+| IIS stream names and 8.3 short names                                      | `/a::$DATA`, `/ADMINI~1`                    | `allow_windows_aliases`       |
+| More path after a script (other than `/index.php/`)                       | `/run.php/premium`                          | `allow_script_path_info`      |
+| Broken or non-UTF-8 escapes, control characters, `.` / `..` segments      | `/a%zz`, `/a%00`                            | Always refused                |
 
-This follows the rule set of Spring Security's `StrictHttpFirewall`; Jakarta Servlet 6, Jetty, Envoy and Apache httpd refuse the same forms. If your origin really uses one of them in its URLs, allow it in the policy and make sure the origin reads it the way the policy does (`%2F` and `//` are matched as `/`):
+This follows the rule set of Spring Security's `StrictHttpFirewall`; Jakarta Servlet 6, Jetty, Envoy and Apache httpd refuse the same forms. The rule behind the table is that a path some origin could read as a different path is refused, not guessed at. Accented and non-Latin letters that fold only to themselves (`/café`, `/日本`) are fine. If your origin really uses one of them in its URLs, allow it in the policy and make sure the origin reads it the way the policy does (`%2F` and `//` are matched as `/`):
 
 ```ts
 const accessPolicy = {
