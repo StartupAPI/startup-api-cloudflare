@@ -1,3 +1,4 @@
+import { resolveUsersPath } from '../usersPath';
 import type { StartupAPIEnv } from '../StartupAPIEnv';
 import { computeRedirectBase, getProvider } from '../auth/providers';
 import type { ProviderConfigs } from '../auth/providers';
@@ -18,7 +19,7 @@ export async function runEntitlementResync(
 ): Promise<void> {
   // redirectBase is irrelevant for refresh/fetch-entitlement calls (they use tokens + client creds),
   // so a placeholder origin is fine here where there is no inbound request.
-  const redirectBase = computeRedirectBase(env, env.AUTH_ORIGIN || 'https://localhost', '/users/');
+  const redirectBase = computeRedirectBase(env, env.AUTH_ORIGIN || 'https://localhost', resolveUsersPath(env));
 
   for (const name of providerNames) {
     const provider = getProvider(env, redirectBase, name, providerConfigs);

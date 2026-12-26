@@ -17,6 +17,8 @@ import { Plan } from '../billing/Plan';
 import { AdminUserUpdateSchema, USER_NAME_MAX_LENGTH } from '../schemas/user';
 import { ACCOUNT_NAME_MAX_LENGTH, SystemAccountSchema, MemberSchema } from '../schemas/account';
 import { ImpersonateSchema } from '../schemas/admin';
+import { ASSETS_USERS_DIR } from '../usersPath';
+import { renderSSR } from './ssr';
 import { MAX_API_BODY_BYTES, MAX_ASSET_PAGE_BYTES, readJsonLimited, readTextLimited } from '../limitedBody';
 import { Feature } from '../features/Feature';
 import { resolveAccountFeatures, resolveUserFeatures } from '../features/resolve';
@@ -134,20 +136,18 @@ export async function handleAdmin(
   // The dashboard and the user / account pages share one page; its script picks the view from the
   // path, so these URLs survive a reload and can be shared.
   if (path === '/' || path === '' || ADMIN_PAGE_PATH.test(path)) {
-    url.pathname = '/users/admin/';
+    url.pathname = ASSETS_USERS_DIR + 'admin/';
     const newRequest = new Request(url.toString(), request);
     const response = await env.ASSETS.fetch(newRequest);
     if (!response.ok) return response;
 
-    let html = await readTextLimited(response, MAX_ASSET_PAGE_BYTES);
-    html = html.replace(/\{\{ssr:([a-z0-9_]+)\}\}/g, (match, key) => {
-      const replacements: Record<string, string> = {
-        plans_json: JSON.stringify(Plan.getAll()).replace(/"/g, '&quot;'),
-        providers: getActiveProviders(env, providerConfigs).join(','),
-        profile_name_max_length: String(USER_NAME_MAX_LENGTH),
-        account_name_max_length: String(ACCOUNT_NAME_MAX_LENGTH),
-      };
-      return replacements[key] !== undefined ? replacements[key] : match;
+    // renderSSR escapes every value, like the other pages.
+    const html = renderSSR(await readTextLimited(response, MAX_ASSET_PAGE_BYTES), {
+      users_path: usersPath,
+      plans_json: JSON.stringify(Plan.getAll()),
+      providers: getActiveProviders(env, providerConfigs).join(','),
+      profile_name_max_length: String(USER_NAME_MAX_LENGTH),
+      account_name_max_length: String(ACCOUNT_NAME_MAX_LENGTH),
     });
 
     return new Response(html, {
@@ -246,7 +246,7 @@ export async function handleAdmin(
           if (parts.length === 3) {
             if (request.method === 'GET') {
               // Each member with their name, email and picture, for the account page.
-              const members = await accountStub.getMembers();
+              const members = await accountStub.getMembers(usersPath);
               const users = await systemStub.getUsersByIds(members.map((m: any) => m.user_id));
               return Response.json(members.map((m: any) => ({ ...m, user: users.find((u: any) => u.id === m.user_id) ?? null })));
             }
@@ -304,7 +304,7 @@ export async function handleAdmin(
     }
   }
 
-  url.pathname = '/users/admin' + path;
+  url.pathname = ASSETS_USERS_DIR + 'admin' + path;
   const newRequest = new Request(url.toString(), request);
   return env.ASSETS.fetch(newRequest);
 }

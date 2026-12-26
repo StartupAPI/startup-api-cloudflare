@@ -31,7 +31,7 @@ Upgrades normally keep users logged in and their data intact. Until v1.0 there i
 
 ## Worker implementation
 
-- Internal worker routes all start with `${usersPath}`, make sure to always prefix them
+- Internal worker routes all start with `${usersPath}`, make sure to always prefix them. Get it from `resolveUsersPath(env)` (`src/usersPath.ts`) or the `usersPath` you were given, never write `/users/` (lint refuses it in `src/`). `ASSETS_USERS_DIR` is the one exception: the `public/users/` directory files are fetched from. The pages read it from `data-users-path`, set by the server.
 - Never override `.env` and `.dev.vars` files
 - When calling DurableObjects from Workers or other DurableObjects, always use RPC instead of fetch()
 - When generating DO stubs, always call stub variable to reflect which DO it refers to

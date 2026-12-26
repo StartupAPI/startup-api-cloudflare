@@ -1,4 +1,5 @@
 import { fetchOrigin } from './externalFetch';
+import { ASSETS_USERS_DIR, resolveUsersPath } from './usersPath';
 import { handleAuth, handleProviderExtraRoutes } from './auth/index';
 import { injectPowerStrip } from './PowerStrip';
 import { UserDO } from './storage/UserDO';
@@ -56,7 +57,6 @@ import { Feature } from './features/Feature';
 import { resolveUserFeatures, resolveAnonymousFeatures, enabledIds, deltaTokens } from './features/resolve';
 import { FeatureDeliverySchema } from './schemas/feature';
 
-const DEFAULT_USERS_PATH = '/users/';
 const DEFAULT_CRON_SCHEDULE = '0 */6 * * *';
 const DEFAULT_ENTITLEMENT_TTL_MS = 15 * 60 * 1000;
 // Patreon memberships change slowly (pledges are monthly) and real-time changes are already covered by
@@ -331,7 +331,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
     }
 
     const url = new URL(request.url);
-    const usersPath = env.USERS_PATH || DEFAULT_USERS_PATH;
+    const usersPath = resolveUsersPath(env);
 
     const cookieManager = new CookieManager(env.SESSION_SECRET);
 
@@ -359,15 +359,14 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
     if (extraRouteRes) return extraRouteRes;
 
     // SSR Routes
-    const usersPathNormalized = usersPath.endsWith('/') ? usersPath : usersPath + '/';
-    if (url.pathname === usersPathNormalized.slice(0, -1)) {
-      return Response.redirect(new URL(usersPathNormalized + url.search, url).toString(), 301);
+    if (url.pathname === usersPath.slice(0, -1)) {
+      return Response.redirect(new URL(usersPath + url.search, url).toString(), 301);
     }
-    if (url.pathname.startsWith(usersPathNormalized)) {
-      const subPath = url.pathname.slice(usersPathNormalized.length);
+    if (url.pathname.startsWith(usersPath)) {
+      const subPath = url.pathname.slice(usersPath.length);
       // The framework's own front door: a login page, or on to the right place when logged in.
       if (subPath === '' || subPath === 'index.html') {
-        return handleUsersHome(request, env, url, usersPathNormalized, cookieManager, providerConfigs);
+        return handleUsersHome(request, env, url, usersPath, cookieManager, providerConfigs);
       }
       const isProfile = subPath === 'profile.html' || subPath === 'profile';
       const isAccounts = subPath === 'accounts.html' || subPath === 'accounts';
@@ -384,7 +383,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
 
     // Every other state-changing framework route must come from our own pages (CSRF). The webhook above
     // is server-to-server and authenticated by its signature instead.
-    if (url.pathname.startsWith(usersPathNormalized)) {
+    if (url.pathname.startsWith(usersPath)) {
       // csrf.trusted_origins is deliberately not passed: those origins may act as the visitor against
       // the origin, not against accounts, login methods and the admin API.
       const crossOrigin = rejectCrossOrigin(request, url, env);
@@ -448,9 +447,10 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
         }
       }
 
-      if (apiPath.startsWith('/users/')) {
+      {
+        // /api/users/<id>/avatar: a user's public avatar.
         const parts = apiPath.split('/');
-        if (parts.length === 4 && parts[3] === 'avatar') {
+        if (parts.length === 4 && parts[1] === 'users' && parts[3] === 'avatar') {
           return handleUserImage(request, env, parts[2], 'avatar', cookieManager);
         }
       }
@@ -471,7 +471,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
 
     // Intercept requests to usersPath and serve them from the public/users directory.
     if (url.pathname.startsWith(usersPath)) {
-      url.pathname = url.pathname.replace(usersPath, '/users/');
+      url.pathname = ASSETS_USERS_DIR + url.pathname.slice(usersPath.length);
       const newRequest = new Request(url.toString(), request);
       return env.ASSETS.fetch(newRequest);
     }

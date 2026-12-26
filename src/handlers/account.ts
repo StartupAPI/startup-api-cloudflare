@@ -5,6 +5,7 @@ import { MAX_API_BODY_BYTES, readJsonLimited } from '../limitedBody';
 import { AccountDO } from '../storage/AccountDO';
 import { AccountSelfUpdateSchema, MemberSchema, SwitchAccountSchema } from '../schemas/account';
 import { avatarErrorResponse, avatarResponse, processAvatar, readAvatarUpload } from '../images/avatar';
+import { resolveUsersPath } from '../usersPath';
 
 export async function handleMyAccounts(request: Request, env: StartupAPIEnv, cookieManager: CookieManager): Promise<Response> {
   const user = await getUserFromSession(request, env, cookieManager);
@@ -195,7 +196,7 @@ export async function handleAccountMembers(
 
   if (pathParts.length === 0) {
     if (request.method === 'GET') {
-      return Response.json(await accountStub.getMembers());
+      return Response.json(await accountStub.getMembers(resolveUsersPath(env)));
     }
     if (request.method === 'POST') {
       // Adding someone directly skips their consent, so only system admins may; account admins invite

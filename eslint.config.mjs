@@ -63,7 +63,21 @@ const BOUNDED_IO = [
   },
 ];
 
-const SERVER_SYNTAX = [...INJECTION_SYNTAX, ...BOUNDED_IO];
+/** Paths under USERS_PATH are built from resolveUsersPath (src/usersPath.ts), never written as /users/. */
+const USERS_PATH_ONLY = [
+  {
+    selector: 'Literal[value=/^\\/users(\\/|$)/]',
+    message:
+      "Don't write '/users/': USERS_PATH can be changed. Use resolveUsersPath(env) or the usersPath you were given (src/usersPath.ts).",
+  },
+  {
+    selector: 'TemplateElement[value.raw=/^\\/users\\//]',
+    message:
+      "Don't write '/users/': USERS_PATH can be changed. Use resolveUsersPath(env) or the usersPath you were given (src/usersPath.ts).",
+  },
+];
+
+const SERVER_SYNTAX = [...INJECTION_SYNTAX, ...BOUNDED_IO, ...USERS_PATH_ONLY];
 
 /** Sinks such as innerHTML and insertAdjacentHTML only accept a safeHtml`` template. */
 const SINK_OPTIONS = { escape: { taggedTemplates: ['safeHtml'], methods: [] } };
@@ -110,7 +124,14 @@ export default [
     rules: {
       'no-unsanitized/property': ['error', SINK_OPTIONS],
       'no-unsanitized/method': ['error', SINK_OPTIONS],
-      'no-restricted-syntax': INJECTION_SYNTAX,
+      'no-restricted-syntax': [
+        ...INJECTION_SYNTAX,
+        {
+          // The pages take USERS_PATH from the server (data-users-path); '/users/' alone is only its fallback.
+          selector: 'Literal[value=/^\\/users\\/./]',
+          message: "Don't write a path under '/users/': build it from USERS_PATH (the page's data-users-path).",
+        },
+      ],
     },
   },
   {
@@ -134,7 +155,7 @@ export default [
   },
   {
     // The one file that calls the global fetch and the one that reads bodies.
-    files: ['src/externalFetch.ts', 'src/limitedBody.ts'],
+    files: ['src/externalFetch.ts', 'src/limitedBody.ts', 'src/usersPath.ts'],
     rules: {
       'no-restricted-syntax': INJECTION_SYNTAX,
     },

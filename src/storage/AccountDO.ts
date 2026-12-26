@@ -1,3 +1,4 @@
+import { DEFAULT_USERS_PATH } from '../usersPath';
 import { DurableObject } from 'cloudflare:workers';
 import { initPlans } from '../billing/plansConfig';
 import { Plan } from '../billing/Plan';
@@ -196,7 +197,8 @@ export class AccountDO extends DurableObject {
     }
   }
 
-  async getMembers(): Promise<Member[]> {
+  /** The members, each with a picture URL under `usersPath` (the caller's USERS_PATH) when they have an avatar. */
+  async getMembers(usersPath: string = DEFAULT_USERS_PATH): Promise<Member[]> {
     const result = Array.from(this.sql.exec('SELECT user_id, role, joined_at FROM members'));
     const membersWithNames = await Promise.all(
       result.map(async (m: any) => {
@@ -207,7 +209,7 @@ export class AccountDO extends DurableObject {
 
           let picture = profile.picture || null;
           if (image) {
-            picture = `/users/api/users/${m.user_id}/avatar`;
+            picture = `${usersPath}api/users/${m.user_id}/avatar`;
           } else {
             picture = null;
           }

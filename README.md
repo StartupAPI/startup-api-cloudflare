@@ -57,22 +57,22 @@ Either way, set your production secrets (`SESSION_SECRET`, OAuth credentials) on
 - **Using `wrangler.jsonc`:**
   Add the variables to the `"vars"` object in your configuration file. See [Cloudflare documentation](https://developers.cloudflare.com/workers/wrangler/configuration/#environment-variables) for more details.
 
-| Variable                    | Required | Default   | Description                                                                                               |
-| :-------------------------- | :------- | :-------- | :-------------------------------------------------------------------------------------------------------- |
-| `ORIGIN_URL`                | **Yes**¹ | N/A       | The base URL of your origin application (e.g., `https://your-app-origin.com`)                             |
-| `ORIGIN_SECRET`             | No       | N/A       | Secret sent to the origin with every request (see below)                                                  |
-| `USERS_PATH`                | No       | `/users/` | The path used to serve internal assets like `power-strip.js`                                              |
-| `AUTH_ORIGIN`               | No       | N/A       | Optional base URL for OAuth redirects (overrides request origin)                                          |
-| `GOOGLE_CLIENT_ID`          | No       | N/A       | Google OAuth2 Client ID                                                                                   |
-| `GOOGLE_CLIENT_SECRET`      | No       | N/A       | Google OAuth2 Client Secret                                                                               |
-| `TWITCH_CLIENT_ID`          | No       | N/A       | Twitch OAuth2 Client ID                                                                                   |
-| `TWITCH_CLIENT_SECRET`      | No       | N/A       | Twitch OAuth2 Client Secret                                                                               |
-| `PATREON_CLIENT_ID`         | No       | N/A       | Patreon OAuth2 Client ID                                                                                  |
-| `PATREON_CLIENT_SECRET`     | No       | N/A       | Patreon OAuth2 Client Secret                                                                              |
-| `PATREON_WEBHOOK_SECRET`    | No       | N/A       | Secret for verifying Patreon webhook signatures                                                           |
-| `ATPROTO_ENABLED`           | No       | N/A       | Set truthy (`true`/`1`/`yes`/`on`) to enable AT Protocol (Atmosphere) login                               |
-| `INSECURE_LOOPBACK_COOKIES` | No       | N/A       | Local development in Safari only: see [Testing in Safari](#local-development-localhost-and-127001)        |
-| `INSECURE_TEST_LOGIN`       | No       | N/A       | Local development and automated tests only: see [Testing without a provider](#testing-without-a-provider) |
+| Variable                    | Required | Default   | Description                                                                                                |
+| :-------------------------- | :------- | :-------- | :--------------------------------------------------------------------------------------------------------- |
+| `ORIGIN_URL`                | **Yes**¹ | N/A       | The base URL of your origin application (e.g., `https://your-app-origin.com`)                              |
+| `ORIGIN_SECRET`             | No       | N/A       | Secret sent to the origin with every request (see below)                                                   |
+| `USERS_PATH`                | No       | `/users/` | Where the package's pages, API and assets (like `power-strip.js`) live. `/auth` and `/auth/` mean the same |
+| `AUTH_ORIGIN`               | No       | N/A       | Optional base URL for OAuth redirects (overrides request origin)                                           |
+| `GOOGLE_CLIENT_ID`          | No       | N/A       | Google OAuth2 Client ID                                                                                    |
+| `GOOGLE_CLIENT_SECRET`      | No       | N/A       | Google OAuth2 Client Secret                                                                                |
+| `TWITCH_CLIENT_ID`          | No       | N/A       | Twitch OAuth2 Client ID                                                                                    |
+| `TWITCH_CLIENT_SECRET`      | No       | N/A       | Twitch OAuth2 Client Secret                                                                                |
+| `PATREON_CLIENT_ID`         | No       | N/A       | Patreon OAuth2 Client ID                                                                                   |
+| `PATREON_CLIENT_SECRET`     | No       | N/A       | Patreon OAuth2 Client Secret                                                                               |
+| `PATREON_WEBHOOK_SECRET`    | No       | N/A       | Secret for verifying Patreon webhook signatures                                                            |
+| `ATPROTO_ENABLED`           | No       | N/A       | Set truthy (`true`/`1`/`yes`/`on`) to enable AT Protocol (Atmosphere) login                                |
+| `INSECURE_LOOPBACK_COOKIES` | No       | N/A       | Local development in Safari only: see [Testing in Safari](#local-development-localhost-and-127001)         |
+| `INSECURE_TEST_LOGIN`       | No       | N/A       | Local development and automated tests only: see [Testing without a provider](#testing-without-a-provider)  |
 
 ¹ Not required when the origin is reached through an `ORIGIN` [service binding](#reaching-the-origin-through-a-service-binding), or chosen per request with the [`origin` option](#choosing-the-origin-per-request).
 

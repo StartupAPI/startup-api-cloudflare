@@ -1,3 +1,4 @@
+import { resolveUsersPath } from '../usersPath';
 import type { StartupAPIEnv } from '../StartupAPIEnv';
 import { hmacMd5Hex, timingSafeEqual } from './md5hmac';
 import { computeRedirectBase, getProvider } from '../auth/providers';
@@ -55,7 +56,7 @@ export async function handlePatreonWebhook(
       const credStub = env.CREDENTIAL.get(env.CREDENTIAL.idFromName('patreon'));
       const cred = await credStub.get(String(subjectId));
       if (!cred) return;
-      const redirectBase = computeRedirectBase(env, env.AUTH_ORIGIN || 'https://localhost', '/users/');
+      const redirectBase = computeRedirectBase(env, env.AUTH_ORIGIN || 'https://localhost', resolveUsersPath(env));
       const provider = getProvider(env, redirectBase, 'patreon', providerConfigs);
       if (!provider) return;
       await refreshEntitlements(env, provider, { ...cred, user_id: cred.user_id }, 'webhook');

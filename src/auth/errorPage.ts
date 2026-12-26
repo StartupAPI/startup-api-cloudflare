@@ -1,3 +1,4 @@
+import { DEFAULT_USERS_PATH } from '../usersPath';
 /**
  * Styled error page for the auth flow.
  *
@@ -31,7 +32,7 @@ const CONTENT_SECURITY_POLICY =
   "default-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /** Render a minimal styled "sign-in failed" page that matches the app theme. */
-export function renderAuthError(message: string, status = 500, usersPath = '/users/'): Response {
+export function renderAuthError(message: string, status = 500, usersPath = DEFAULT_USERS_PATH): Response {
   const text = typeof message === 'string' ? message : String(message ?? '');
   const bounded = text.length > MAX_DETAIL_LENGTH ? `${text.slice(0, MAX_DETAIL_LENGTH - 1)}…` : text;
   const detail = bounded.trim();

@@ -9,6 +9,7 @@ import type { ProviderConfigs } from '../auth/providers';
 import { ATMOSPHERE_MARK_PATH } from '../auth/atmosphereMark';
 import { Plan } from '../billing/Plan';
 import { safeHtml, type SafeMarkup } from '../safeHtml';
+import { ASSETS_USERS_DIR } from '../usersPath';
 import { MAX_ASSET_PAGE_BYTES, readTextLimited } from '../limitedBody';
 
 export async function handleSSR(
@@ -32,7 +33,7 @@ export async function handleSSR(
 
     // Get HTML from assets
     const assetUrl = new URL(url.toString());
-    assetUrl.pathname = url.pathname.replace(usersPath, '/users/');
+    assetUrl.pathname = ASSETS_USERS_DIR + url.pathname.slice(usersPath.length);
     const assetRequest = new Request(assetUrl.toString(), request);
     let assetResponse = await env.ASSETS.fetch(assetRequest);
 
@@ -60,8 +61,7 @@ export async function handleSSR(
 
     const image = await userStub.getImage('avatar');
     if (image) {
-      const usersPathNormalized = usersPath.endsWith('/') ? usersPath : usersPath + '/';
-      data.profile.picture = usersPathNormalized + 'me/avatar';
+      data.profile.picture = usersPath + 'me/avatar';
     } else {
       data.profile.picture = null;
     }
@@ -90,13 +90,14 @@ export async function handleSSR(
       };
       // Fetch members only if it's the accounts page or if needed
       if (url.pathname.endsWith('/accounts.html') || url.pathname.endsWith('/accounts')) {
-        accountMembers = await accountStub.getMembers();
+        accountMembers = await accountStub.getMembers(usersPath);
       }
     }
 
     // Prepare SSR values
     const replacements: Record<string, string> = {
       plans_json: JSON.stringify(Plan.getAll()),
+      users_path: usersPath,
       providers: getActiveProviders(env, providerConfigs).join(','),
       profile_json: JSON.stringify(data),
       credentials_json: JSON.stringify(credentials),
@@ -114,7 +115,7 @@ export async function handleSSR(
         : '',
       nav_account_display: account && (account.role === 1 || data.is_admin) ? 'display: block;' : 'display: none;',
       credentials_list_html: String(renderCredentialsList(credentials, data.credential)),
-      link_credentials_html: String(renderLinkCredentialsList(getActiveProviders(env, providerConfigs), url.href)),
+      link_credentials_html: String(renderLinkCredentialsList(getActiveProviders(env, providerConfigs), usersPath, url.href)),
     };
 
     if (account) {
@@ -130,8 +131,7 @@ export async function handleSSR(
       }
 
       const accountAvatar = await env.ACCOUNT.get(env.ACCOUNT.idFromString(account.id)).getImage('avatar');
-      const usersPathNormalized = usersPath.endsWith('/') ? usersPath : usersPath + '/';
-      const accountPicture = accountAvatar ? `${usersPathNormalized}api/me/accounts/${account.id}/avatar` : null;
+      const accountPicture = accountAvatar ? `${usersPath}api/me/accounts/${account.id}/avatar` : null;
 
       replacements['account_picture'] = accountPicture || '';
       replacements['account_picture_display'] = accountPicture ? 'display: block;' : 'display: none;';
@@ -263,7 +263,7 @@ function getProviderIcon(provider: string, size = 24): SafeMarkup | '' {
  * The buttons that link another login method. Each is a form, not a link: a link starts only with a
  * POST from our own page (see handleAuth). atproto's start page is its handle form, which posts itself.
  */
-function renderLinkCredentialsList(providers: string[], returnUrl?: string): SafeMarkup {
+function renderLinkCredentialsList(providers: string[], usersPath: string, returnUrl?: string): SafeMarkup {
   if (providers.length === 0) {
     return safeHtml``;
   }
@@ -274,13 +274,13 @@ function renderLinkCredentialsList(providers: string[], returnUrl?: string): Saf
     if (provider === 'atproto') {
       const query = returnUrl ? `?return_url=${encodeURIComponent(returnUrl)}` : '';
       return safeHtml`
-      <a href="${`/users/auth/${provider}${query}`}" class="link-account-btn ${provider}">
+      <a href="${`${usersPath}auth/${provider}${query}`}" class="link-account-btn ${provider}">
         ${label}
       </a>
     `;
     }
     return safeHtml`
-      <form method="POST" action="/users/auth/${provider}" class="link-account-form">
+      <form method="POST" action="${`${usersPath}auth/${provider}`}" class="link-account-form">
         ${returnUrl ? safeHtml`<input type="hidden" name="return_url" value="${returnUrl}" />` : ''}
         <button type="submit" class="link-account-btn ${provider}">
           ${label}
