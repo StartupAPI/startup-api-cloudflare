@@ -54,7 +54,6 @@ export type Member = z.infer<typeof MemberSchema>;
 export const SystemAccountSchema = z.object({
   id: z.string().optional(),
   name: z.string().max(ACCOUNT_NAME_MAX_LENGTH),
-  status: z.string().optional(),
   plan: z.string().optional(),
   member_count: z.number().optional(),
   created_at: z.number().optional(),

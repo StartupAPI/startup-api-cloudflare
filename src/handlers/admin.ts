@@ -221,7 +221,7 @@ export async function handleAdmin(
           if (request.method === 'GET') return Response.json(await systemStub.listAccounts(url.searchParams.get('q') || undefined));
           if (request.method === 'POST') {
             const data = await request.json();
-            const validatedData = SystemAccountSchema.parse(data);
+            const validatedData = SystemAccountSchema.pick({ name: true, plan: true, ownerId: true }).strict().parse(data);
             return Response.json(await systemStub.registerAccount(validatedData));
           }
         }
@@ -234,7 +234,7 @@ export async function handleAdmin(
           }
           if (request.method === 'PUT') {
             const data = await request.json();
-            const validatedData = SystemAccountSchema.partial().parse(data);
+            const validatedData = SystemAccountSchema.pick({ name: true, plan: true }).partial().strict().parse(data);
             return Response.json(await systemStub.updateAccount(accountId, validatedData));
           }
           if (request.method === 'DELETE') return Response.json(await systemStub.deleteAccount(accountId));

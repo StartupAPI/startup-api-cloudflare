@@ -63,7 +63,7 @@ describe('Billing Logic in AccountDO', () => {
     expect(accountInfo.plan).toBe('pro');
 
     const indexedAccount = (await systemStub.listAccounts()).find((account: any) => account.id === id.toString());
-    expect(indexedAccount).toMatchObject({ plan: 'pro', status: 'active' });
+    expect(indexedAccount).toMatchObject({ plan: 'pro' });
   });
 
   it('should fail to subscribe to invalid plan', async () => {
@@ -83,7 +83,7 @@ describe('Billing Logic in AccountDO', () => {
     await stub.subscribe('pro');
 
     const indexedAccountAfterSubscribe = (await systemStub.listAccounts()).find((account: any) => account.id === id.toString());
-    expect(indexedAccountAfterSubscribe).toMatchObject({ plan: 'pro', status: 'active' });
+    expect(indexedAccountAfterSubscribe).toMatchObject({ plan: 'pro' });
 
     // Cancel
     const result: any = await stub.cancelSubscription();
@@ -91,7 +91,8 @@ describe('Billing Logic in AccountDO', () => {
     expect(result.state.next_plan_slug).toBe('free'); // Based on plansConfig.ts
 
     const indexedAccountAfterCancel = (await systemStub.listAccounts()).find((account: any) => account.id === id.toString());
-    expect(indexedAccountAfterCancel).toMatchObject({ plan: 'pro', status: 'canceled' });
+    expect(indexedAccountAfterCancel).toMatchObject({ plan: 'pro' });
+    expect(indexedAccountAfterCancel).not.toHaveProperty('status');
   });
 
   it('should support enterprise plan', async () => {
