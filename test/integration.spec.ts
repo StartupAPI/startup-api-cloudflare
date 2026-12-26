@@ -564,5 +564,24 @@ describe('Integration Tests', () => {
         scope: ['user:read:email', 'chat:read'],
       } as any),
     ).resolves.toEqual({ success: true });
+    expect((await credentialStub.get('t555'))?.scope).toBe('user:read:email chat:read');
+  });
+
+  it('drops a scope that is not a short string or list of strings, without building an issue per element', async () => {
+    const { OAuthCredentialSchema } = await import('../src/schemas/credential');
+    const base = { user_id: 'u', subject_id: 's' };
+    // GHSA-mrhx-c7xc-m3w5: zod 3 builds one issue per failing element of an array.
+    const started = Date.now();
+    expect(OAuthCredentialSchema.parse({ ...base, scope: new Array(200_000).fill(1) }).scope).toBeNull();
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(OAuthCredentialSchema.parse({ ...base, scope: new Array(300).fill('a') }).scope).toBeNull();
+    expect(OAuthCredentialSchema.parse({ ...base, scope: 'x'.repeat(5000) }).scope).toBeNull();
+    // A few huge strings are refused before they are joined into a bigger one.
+    expect(OAuthCredentialSchema.parse({ ...base, scope: ['a'.repeat(3000), 'b'.repeat(3000)] }).scope).toBeNull();
+    expect(OAuthCredentialSchema.parse({ ...base, scope: ['a'.repeat(2047), 'b'.repeat(2048)] }).scope).toHaveLength(4096);
+    expect(OAuthCredentialSchema.parse({ ...base, scope: [] }).scope).toBe('');
+    expect(OAuthCredentialSchema.parse({ ...base, scope: { evil: true } }).scope).toBeNull();
+    expect(OAuthCredentialSchema.parse({ ...base, scope: 'atproto transition:generic' }).scope).toBe('atproto transition:generic');
+    expect(OAuthCredentialSchema.parse(base).scope).toBeUndefined();
   });
 });

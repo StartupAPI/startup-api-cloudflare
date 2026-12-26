@@ -2,6 +2,14 @@ import { ATMOSPHERE_MARK_PATH } from './atmosphereMark';
 import { safeHtml } from '../safeHtml';
 import type { StartupAPIEnv } from '../StartupAPIEnv';
 import type { ProviderOptions } from '../schemas/config';
+import { normalizeScope } from '../schemas/credential';
+import { readJsonLimited, readTextPreview } from '../limitedBody';
+
+/**
+ * Largest PAR or token response we read from an authorization server. Anyone can run one, so the body
+ * is capped before it is buffered; real responses are a few KB.
+ */
+export const MAX_AUTH_SERVER_RESPONSE_BYTES = 64 * 1024;
 
 import {
   OAuthHttpError,
@@ -262,9 +270,9 @@ export class AtprotoProvider extends OAuthProvider {
       dpopKey,
     );
     if (!res.ok) {
-      throw new Error(`Pushed authorization request failed: ${res.status} ${await res.text()}`);
+      throw new Error(`Pushed authorization request failed: ${res.status} ${await readTextPreview(res)}`);
     }
-    const par = (await res.json()) as { request_uri: string };
+    const par = await readJsonLimited<{ request_uri: string }>(res, MAX_AUTH_SERVER_RESPONSE_BYTES);
 
     const flow: AtprotoFlowState = {
       state,
@@ -336,10 +344,10 @@ export class AtprotoProvider extends OAuthProvider {
       flow.dpopNonce,
     );
     if (!res.ok) {
-      throw new Error(`Token request failed: ${res.status} ${await res.text()}`);
+      throw new Error(`Token request failed: ${res.status} ${await readTextPreview(res)}`);
     }
 
-    const tokenData = (await res.json()) as OAuthTokenResponse & { sub?: string };
+    const tokenData = await readJsonLimited<OAuthTokenResponse & { sub?: string }>(res, MAX_AUTH_SERVER_RESPONSE_BYTES);
     const { did, pds, handle } = await this.verifySubject(tokenData.sub, flow);
     // Public profile (display name/avatar) and authenticated session info in parallel. The session
     // carries the account email only when the `account:email` permission was granted; both calls are
@@ -361,7 +369,7 @@ export class AtprotoProvider extends OAuthProvider {
       access_token: tokenData.access_token,
       refresh_token: tokenData.refresh_token,
       expires_in: tokenData.expires_in,
-      scope: tokenData.scope,
+      scope: normalizeScope(tokenData.scope) ?? undefined,
       token_type: tokenData.token_type,
       // The tokens are DPoP-bound: useless without this key, which is stored only with apiAccess.
       dpop_key: JSON.stringify(flow.dpopKey),
@@ -396,16 +404,16 @@ export class AtprotoProvider extends OAuthProvider {
       dpopKey,
     );
     if (!res.ok) {
-      throw new OAuthHttpError(`atproto token refresh failed: ${res.status}`, res.status, await res.text());
+      throw new OAuthHttpError(`atproto token refresh failed: ${res.status}`, res.status, await readTextPreview(res));
     }
-    const tokenData = (await res.json()) as OAuthTokenResponse & { sub?: string };
+    const tokenData = await readJsonLimited<OAuthTokenResponse & { sub?: string }>(res, MAX_AUTH_SERVER_RESPONSE_BYTES);
     // The server must still be speaking for this account, as at login.
     if (tokenData.sub !== credential.subject_id) throw new Error('atproto token refresh returned tokens for another account');
     return {
       access_token: tokenData.access_token,
       refresh_token: tokenData.refresh_token,
       expires_in: tokenData.expires_in,
-      scope: tokenData.scope,
+      scope: normalizeScope(tokenData.scope) ?? undefined,
       token_type: tokenData.token_type,
     };
   }

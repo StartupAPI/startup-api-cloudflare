@@ -106,7 +106,7 @@ This package handles login, sessions, accounts and billing for every app built o
 ### Server-side requests
 
 - Fetches to user-supplied URLs (avatars, atproto discovery) must be `https:`, size-capped, and must not reach internal services. Keep the `global_fetch_strictly_public` compatibility flag.
-- Cap request and download sizes before buffering, and cap decoded image dimensions.
+- Cap request and download sizes before buffering, and cap decoded image dimensions. Read responses from servers we don't control with `readJsonLimited` / `readTextLimited` / `readTextPreview` (`src/limitedBody.ts`), not `res.json()` or `res.text()`.
 
 ### Stored data
 

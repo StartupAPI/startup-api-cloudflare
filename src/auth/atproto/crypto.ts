@@ -1,3 +1,4 @@
+import { readJsonLimited } from '../../limitedBody';
 /**
  * Cryptographic primitives for the AT Protocol OAuth flow: base64url helpers, PKCE, and DPoP
  * (RFC 9449) proof generation. atproto OAuth requires PKCE and sender-constrained (DPoP-bound)
@@ -120,7 +121,8 @@ export async function dpopFetch(
     if ((res.status === 400 || res.status === 401) && serverNonce && attempt === 0) {
       let needsNonce = false;
       try {
-        const body = (await res.clone().json()) as { error?: string };
+        // An error body is small; a larger one isn't the nonce error we are looking for.
+        const body = await readJsonLimited<{ error?: string }>(res.clone(), 8 * 1024);
         needsNonce = body?.error === 'use_dpop_nonce';
       } catch {
         // Non-JSON body; fall through and surface the original response.

@@ -411,6 +411,86 @@ describe('atproto provider', () => {
     expect(jwk.d).toBeDefined(); // the private part, needed to sign DPoP proofs later
   });
 
+  it("logs in when the authorization server sends a scope that isn't a string, and stores none", async () => {
+    installAtprotoMocks();
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url;
+      if (url === 'https://auth.test/token') {
+        return Response.json({
+          access_token: 'atproto-access-token',
+          token_type: 'DPoP',
+          expires_in: 3600,
+          scope: new Array(20_000).fill(0), // ~40 KB: under the response cap, far over 256 entries
+          sub: 'did:plc:alicedid',
+        });
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+
+    const cbRes = await completeLogin(createStartupAPI({ providers: { atproto: { apiAccess: true } } }));
+
+    expect(cbRes.status).toBe(302);
+    const cred = await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid');
+    expect(cred.scope ?? null).toBeNull();
+  });
+
+  // Valid JSON that never says how long it is, so only reading it reveals the size: `json` with a
+  // padding field of `bytes` spaces added.
+  const unsizedJson = (json: Record<string, unknown>, bytes: number) =>
+    new ReadableStream({
+      start(controller) {
+        const encoder = new TextEncoder();
+        controller.enqueue(encoder.encode(JSON.stringify(json).slice(0, -1) + ',"padding":"'));
+        const chunk = encoder.encode(' '.repeat(16 * 1024));
+        for (let sent = 0; sent < bytes; sent += chunk.byteLength) controller.enqueue(chunk);
+        controller.enqueue(encoder.encode('"}'));
+        controller.close();
+      },
+    });
+  const tokenJson = { access_token: 'atproto-access-token', token_type: 'DPoP', expires_in: 3600, sub: 'did:plc:alicedid' };
+
+  for (const [label, body] of [
+    ['with a Content-Length', () => JSON.stringify({ ...tokenJson, padding: ' '.repeat(100 * 1024) })],
+    ['without a Content-Length', () => unsizedJson(tokenJson, 200 * 1024)],
+  ] as const) {
+    it(`refuses an oversized token response ${label}, without logging in`, async () => {
+      await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).delete('did:plc:alicedid');
+      installAtprotoMocks();
+      const inner = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url;
+        if (url === 'https://auth.test/token') return new Response(body(), { headers: { 'Content-Type': 'application/json' } });
+        return inner(input, init);
+      }) as typeof fetch;
+
+      const cbRes = await completeLogin(createStartupAPI({ providers: { atproto: { apiAccess: true } } }));
+
+      expect(cbRes.status).not.toBe(302);
+      expect(cbRes.headers.getSetCookie().some((c) => c.startsWith('session_id=') && !c.includes('Max-Age=0'))).toBe(false);
+      expect(await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid')).toBeNull();
+    });
+  }
+
+  it('refuses an oversized pushed authorization response', async () => {
+    installAtprotoMocks();
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url;
+      if (url === 'https://auth.test/par')
+        return new Response(unsizedJson({ request_uri: 'urn:ietf:params:oauth:request_uri:big', expires_in: 60 }, 200 * 1024), {
+          status: 201,
+        });
+      return inner(input, init);
+    }) as typeof fetch;
+
+    const ctx = createExecutionContext();
+    const res = await createStartupAPI(atprotoConfig).fetch(toStart('http://example.com/users/auth/atproto?handle=alice.test'), env, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(res.status).not.toBe(302);
+    expect(res.headers.getSetCookie().some((c) => c.includes(ATPROTO_FLOW_COOKIE))).toBe(false);
+  });
+
   it('logs in without an email when the PDS omits it (no account:email grant)', async () => {
     installAtprotoMocks({ sessionEmail: false });
     const cbRes = await completeLogin(createStartupAPI(atprotoConfig));
