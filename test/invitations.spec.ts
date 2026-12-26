@@ -464,3 +464,59 @@ describe('the invitation link', () => {
     expect((await send(`/users/invite/${accountId}/wrong-token`, { cookie: someone.cookie })).status).toBe(410);
   });
 });
+
+describe('deleting a user', () => {
+  it('removes them from their accounts and voids the invitations they made', async () => {
+    const sysadmin = await user('Sys', env.USER.idFromName('admin'));
+    const owner = await user('Owner');
+    const leaver = await user('Leaver');
+    const accountId = await account('team', owner.id);
+    await env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId)).addMember(leaver.id, 1);
+    const path = await inviteFor(accountId, leaver.cookie, 1);
+
+    const res = await send(`/users/admin/api/users/${leaver.id}`, { method: 'DELETE', cookie: sysadmin.cookie });
+    expect(res.status).toBe(200);
+    expect((await members(accountId)).map((m) => m.user_id)).toEqual([owner.id]);
+
+    // The same person logs in again, gets a new user id, and tries the link they kept.
+    const comeback = await user('Leaver again');
+    expect((await send(path, { method: 'POST', cookie: comeback.cookie })).status).toBe(410);
+    expect((await members(accountId)).map((m) => m.user_id)).toEqual([owner.id]);
+  });
+
+  it('frees the seat they held', async () => {
+    const sysadmin = await user('Sys', env.USER.idFromName('admin'));
+    const owner = await user('Owner');
+    const accountId = await account('team', owner.id); // max_members: 3
+    const stub = env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId));
+    const second = await user('Second');
+    const leaver = await user('Leaver');
+    await stub.addMember(second.id, 0);
+    await stub.addMember(leaver.id, 0);
+    const path = await inviteFor(accountId, owner.cookie, 0);
+
+    await send(`/users/admin/api/users/${leaver.id}`, { method: 'DELETE', cookie: sysadmin.cookie });
+    const invitee = await user('Invitee');
+    expect((await send(path, { method: 'POST', cookie: invitee.cookie })).status).toBe(303);
+    expect((await members(accountId)).map((m) => m.user_id).sort()).toEqual([owner.id, second.id, invitee.id].sort());
+  });
+
+  it('is refused, and keeps the user, when an account cannot be left; deleting again finishes it', async () => {
+    const sysadmin = await user('Sys', env.USER.idFromName('admin'));
+    const owner = await user('Owner');
+    const leaver = await user('Leaver');
+    const accountId = await account('team', owner.id);
+    await env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId)).addMember(leaver.id, 1);
+    const leaverStub = env.USER.get(env.USER.idFromString(leaver.id));
+    await leaverStub.addMembership('not-a-valid-account-id', 1, false); // removeMember on it fails
+
+    const res = await send(`/users/admin/api/users/${leaver.id}`, { method: 'DELETE', cookie: sysadmin.cookie });
+    expect(res.status).not.toBe(200);
+    expect(await res.text()).toContain('not deleted');
+    expect((await leaverStub.getMemberships()).map((m: any) => m.account_id)).toEqual(['not-a-valid-account-id']);
+    expect((await members(accountId)).map((m) => m.user_id)).toEqual([owner.id]);
+
+    await leaverStub.deleteMembership('not-a-valid-account-id');
+    expect((await send(`/users/admin/api/users/${leaver.id}`, { method: 'DELETE', cookie: sysadmin.cookie })).status).toBe(200);
+  });
+});
