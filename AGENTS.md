@@ -105,8 +105,9 @@ This package handles login, sessions, accounts and billing for every app built o
 
 ### Server-side requests
 
-- Fetches to user-supplied URLs (avatars, atproto discovery) must be `https:`, size-capped, and must not reach internal services. Keep the `global_fetch_strictly_public` compatibility flag.
-- Cap request and download sizes before buffering, and cap decoded image dimensions. Read responses from servers we don't control with `readJsonLimited` / `readTextLimited` / `readTextPreview` (`src/limitedBody.ts`), not `res.json()` or `res.text()`.
+- Every request to a server we don't control goes through `fetchExternal` (`src/externalFetch.ts`): it refuses anything but `https:` and aborts after a timeout. Requests to the origin go through `fetchOrigin` in the same file. Keep the `global_fetch_strictly_public` compatibility flag, so requests can't reach internal services.
+- Read every request and response body with `readJsonLimited` / `readTextLimited` / `readTextPreview` (`src/limitedBody.ts`), with a cap that fits what the body holds; never `.json()`, `.text()`, `.formData()` or `.blob()`. Cap decoded image dimensions too.
+- `npm run lint` makes a bare `fetch()` and an unbounded body read an error in `src/` (outside those two files). Don't disable the rule; use the helpers.
 
 ### Stored data
 

@@ -1,3 +1,5 @@
+import { fetchExternal } from '../../externalFetch';
+import { readJsonLimited } from '../../limitedBody';
 /**
  * Handle autocomplete for the atproto login form. A PDS has no network-wide account index, so prefix
  * search comes from an aggregator (an AppView or a dedicated typeahead service) that answers the
@@ -63,15 +65,12 @@ export async function searchActorsTypeahead(hosts: string[], q: string): Promise
     url.searchParams.set('q', q);
     url.searchParams.set('limit', String(TYPEAHEAD_LIMIT));
     try {
-      const res = await fetch(url.toString(), {
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(HOST_TIMEOUT_MS),
-      });
+      const res = await fetchExternal(url, { headers: { Accept: 'application/json' } }, { timeoutMs: HOST_TIMEOUT_MS });
       if (!res.ok) {
         console.warn(`[atproto] typeahead host ${host} answered ${res.status}, trying the next one`);
         continue;
       }
-      const actors = sanitizeActors(await res.json());
+      const actors = sanitizeActors(await readJsonLimited(res, 64 * 1024));
       if (actors) return actors;
       console.warn(`[atproto] typeahead host ${host} returned a malformed body, trying the next one`);
     } catch (e) {

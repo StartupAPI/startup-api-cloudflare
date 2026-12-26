@@ -1,3 +1,4 @@
+import { fetchOrigin } from './externalFetch';
 import { handleAuth, handleProviderExtraRoutes } from './auth/index';
 import { injectPowerStrip } from './PowerStrip';
 import { UserDO } from './storage/UserDO';
@@ -65,11 +66,10 @@ function defaultEntitlementTtlMs(providerName?: string): number {
   return providerName === 'patreon' ? DEFAULT_PATREON_ENTITLEMENT_TTL_MS : DEFAULT_ENTITLEMENT_TTL_MS;
 }
 
-// The factory's request handler is a local `const fetch`, which would shadow the global fetch inside
-// its body. Proxy to the origin through the ORIGIN service binding when one is configured, otherwise via
-// the *current* global fetch at call time (so test spies on globalThis.fetch are honored).
+// Requests to the origin go through the ORIGIN service binding, otherwise the global fetch (see
+// fetchOrigin in src/externalFetch.ts, the one file that may call the global fetch).
 const originFetch = (env: StartupAPIEnv, request: Request): Promise<Response> =>
-  env.ORIGIN ? env.ORIGIN.fetch(request) : globalThis.fetch(request);
+  env.ORIGIN ? env.ORIGIN.fetch(request) : fetchOrigin(request);
 
 /** True when an origin is configured: an `origin` resolver, a service binding, an ORIGIN_URL, or a mix. */
 const hasOrigin = (env: StartupAPIEnv, resolver?: OriginResolver): boolean => !!resolver || !!env.ORIGIN || !!env.ORIGIN_URL;

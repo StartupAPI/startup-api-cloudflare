@@ -9,6 +9,7 @@ import type { ProviderConfigs } from '../auth/providers';
 import { ATMOSPHERE_MARK_PATH } from '../auth/atmosphereMark';
 import { Plan } from '../billing/Plan';
 import { safeHtml, type SafeMarkup } from '../safeHtml';
+import { MAX_ASSET_PAGE_BYTES, readTextLimited } from '../limitedBody';
 
 export async function handleSSR(
   request: Request,
@@ -49,7 +50,7 @@ export async function handleSSR(
       return assetResponse;
     }
 
-    const template = await assetResponse.text();
+    const template = await readTextLimited(assetResponse, MAX_ASSET_PAGE_BYTES);
 
     const data: any = {
       valid: true,

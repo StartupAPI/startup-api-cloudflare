@@ -3,6 +3,9 @@ import { hmacMd5Hex, timingSafeEqual } from './md5hmac';
 import { computeRedirectBase, getProvider } from '../auth/providers';
 import type { ProviderConfigs } from '../auth/providers';
 import { refreshEntitlements } from '../entitlements/service';
+import { BodyTooLargeError, readTextLimited } from '../limitedBody';
+
+const MAX_WEBHOOK_BODY_BYTES = 256 * 1024;
 
 /**
  * Handle a Patreon webhook (members:pledge:create|update|delete and similar). Verifies the
@@ -23,7 +26,14 @@ export async function handlePatreonWebhook(
   if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
 
   const signature = request.headers.get('X-Patreon-Signature') || '';
-  const body = await request.text();
+  // Patreon's payloads are a few KB; refuse anything larger before hashing it (the HMAC is pure JS).
+  let body: string;
+  try {
+    body = await readTextLimited(request, MAX_WEBHOOK_BODY_BYTES);
+  } catch (e) {
+    if (e instanceof BodyTooLargeError) return new Response('Payload Too Large', { status: 413 });
+    throw e;
+  }
   const expected = hmacMd5Hex(secret, body);
   if (!signature || !timingSafeEqual(signature.toLowerCase(), expected)) {
     return new Response('Invalid signature', { status: 401 });

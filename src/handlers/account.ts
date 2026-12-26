@@ -1,6 +1,7 @@
 import { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
 import { getUserFromSession, checkAndClearStaleSession, isAdmin } from './utils';
+import { MAX_API_BODY_BYTES, readJsonLimited } from '../limitedBody';
 import { AccountDO } from '../storage/AccountDO';
 import { AccountSelfUpdateSchema, MemberSchema, SwitchAccountSchema } from '../schemas/account';
 import { avatarErrorResponse, avatarResponse, processAvatar, readAvatarUpload } from '../images/avatar';
@@ -48,7 +49,7 @@ export async function handleSwitchAccount(request: Request, env: StartupAPIEnv, 
   }
 
   try {
-    const data = await request.json();
+    const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
     const { account_id } = SwitchAccountSchema.parse(data);
 
     const id = env.USER.idFromString(user.id);
@@ -91,7 +92,7 @@ export async function handleAccountDetails(
 
   if (request.method === 'POST') {
     try {
-      const data = await request.json();
+      const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
       const validatedData = AccountSelfUpdateSchema.parse(data);
       const result = await accountStub.updateInfo(validatedData);
 
@@ -203,7 +204,7 @@ export async function handleAccountMembers(
         return new Response('Account admins add people by invitation (POST .../invitations)', { status: 403 });
       }
       try {
-        const data = await request.json();
+        const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
         const { user_id, role } = MemberSchema.partial().parse(data);
         if (!user_id || role === undefined) {
           return new Response('Missing user_id or role', { status: 400 });
@@ -223,7 +224,7 @@ export async function handleAccountMembers(
     }
     if (request.method === 'PATCH') {
       try {
-        const data = await request.json();
+        const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
         const { role } = MemberSchema.partial().parse(data);
         if (role === undefined) {
           return new Response('Missing role', { status: 400 });

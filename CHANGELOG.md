@@ -4,6 +4,17 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## Unreleased
+
+### Security
+
+- Every request to a server the worker doesn't control (login providers, atproto PDSes and authorization servers, the PLC directory, DNS-over-HTTPS, typeahead and avatar hosts) goes through one helper that refuses anything but `https:` and gives up after 10 seconds. A PDS or server discovered from a handle could otherwise be reached over plain `http:`, or hold a login open by never answering.
+- Every request and response body is read with a size cap. The atproto discovery, profile, session and handle lookups, the typeahead proxy and the login providers' token and profile responses no longer read an attacker-served body of any size into memory; the Patreon webhook refuses a body over 256 KB before hashing it; the login form and the JSON API refuse bodies over 8 KB and 64 KB even without a `Content-Length`. A lint rule now refuses an uncapped body read or a direct `fetch()` anywhere in the worker's code.
+
+### Upgrade notes
+
+- A `plcUrl`, `dohUrl` or `typeahead` host that is not `https:` is refused. Use an `https:` URL for each.
+
 ## 0.13.28
 
 ### Security

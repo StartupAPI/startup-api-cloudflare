@@ -10,6 +10,7 @@ import { refreshEntitlements } from '../entitlements/service';
 import { renderAuthError } from './errorPage';
 import { fetchAvatar, processAvatar } from '../images/avatar';
 import { keepsTokens } from './tokenPolicy';
+import { BodyTooLargeError, readTextLimited } from '../limitedBody';
 import { computeRedirectBase, createProviders } from './providers';
 import type { ProviderConfigs } from './providers';
 import type { AuthContext, ExchangeResult, OAuthProvider } from './OAuthProvider';
@@ -44,8 +45,13 @@ async function readStartParams(request: Request, url: URL): Promise<URLSearchPar
   if (type !== 'application/x-www-form-urlencoded') return new Response('Unsupported Media Type', { status: 415 });
   const declared = Number(request.headers.get('Content-Length') ?? '0');
   if (declared > MAX_START_FORM_BYTES) return new Response('Payload Too Large', { status: 413 });
-  const body = await request.text();
-  if (body.length > MAX_START_FORM_BYTES) return new Response('Payload Too Large', { status: 413 });
+  let body: string;
+  try {
+    body = await readTextLimited(request, MAX_START_FORM_BYTES);
+  } catch (e) {
+    if (e instanceof BodyTooLargeError) return new Response('Payload Too Large', { status: 413 });
+    throw e;
+  }
   for (const [key, value] of new URLSearchParams(body)) params.set(key, value);
   return params;
 }
