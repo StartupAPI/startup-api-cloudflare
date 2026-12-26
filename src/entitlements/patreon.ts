@@ -43,7 +43,7 @@ export function parsePatreonIdentity(json: any, campaignId?: string): PatreonEnt
   const benefitIds = new Set<string>();
   let patronStatus: PatreonEntitlement['patron_status'] = null;
   let pledgeAmount: number | null = null;
-  // The earliest next charge among the memberships that grant something: the cached value can't be
+  // The earliest next charge among the paid memberships that grant something: the cached value can't be
   // trusted past the first one to lapse. Unknown (null) if any of them has no date.
   let nextChargeAt: number | null = null;
   let nextChargeUnknown = false;
@@ -71,7 +71,10 @@ export function parsePatreonIdentity(json: any, campaignId?: string): PatreonEnt
 
     const tierRefs: any[] = member.relationships?.currently_entitled_tiers?.data ?? [];
 
-    if (status === 'active_patron' || tierRefs.length > 0) {
+    // A free membership ($0, so no charge and no date) has no paid period to wait for: it doesn't
+    // extend or shorten anything. With only free ones, the grace period counts from the last check.
+    const isFree = amount === 0 && status !== 'active_patron';
+    if (!isFree && (status === 'active_patron' || tierRefs.length > 0)) {
       const nextCharge = member.attributes?.next_charge_date;
       const nextChargeMs = typeof nextCharge === 'string' ? Date.parse(nextCharge) : NaN;
       if (!Number.isFinite(nextChargeMs)) nextChargeUnknown = true;

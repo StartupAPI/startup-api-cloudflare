@@ -142,10 +142,10 @@ describe('PatreonProvider.fetchEntitlements', () => {
   });
 
   it('takes the earliest next charge among the memberships that grant something, and none if one has no date', async () => {
-    const member = (id: string, status: string, tiers: string[], nextCharge: string | null) => ({
+    const member = (id: string, status: string | null, tiers: string[], nextCharge: string | null, amount = 500) => ({
       type: 'member',
       id,
-      attributes: { patron_status: status, next_charge_date: nextCharge },
+      attributes: { patron_status: status, next_charge_date: nextCharge, currently_entitled_amount_cents: amount },
       relationships: { currently_entitled_tiers: { data: tiers.map((t) => ({ type: 'tier', id: t })) } },
     });
     const body = (...members: any[]) => ({
@@ -173,5 +173,12 @@ describe('PatreonProvider.fetchEntitlements', () => {
     expect(
       await paidThrough(body(member('m1', 'active_patron', ['t1'], '2026-12-01T00:00:00Z'), member('m2', 'declined_patron', ['t2'], null))),
     ).toBeNull();
+    // A free membership (no status, $0, a free tier, no date, as Patreon sends it) has no paid period:
+    // it doesn't make a paid one's period unknown, and alone it leaves the period unknown.
+    const free = member('m3', null, ['free'], null, 0);
+    expect(await paidThrough(body(member('m1', 'active_patron', ['t1'], '2026-02-01T00:00:00Z'), free))).toBe(
+      Date.parse('2026-02-01T00:00:00Z'),
+    );
+    expect(await paidThrough(body(free))).toBeNull();
   });
 });

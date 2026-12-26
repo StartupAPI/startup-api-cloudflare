@@ -41,7 +41,7 @@ export interface PatreonEntitlement {
   /** Currently-entitled amount in cents, if known. */
   pledge_amount_cents: number | null;
   /**
-   * Earliest `next_charge_date` (epoch ms) among the counted memberships that grant something (active,
+   * Earliest `next_charge_date` (epoch ms) among the counted paid memberships that grant something (active,
    * or with entitled tiers). Null when there are none, or when one of them has no date.
    */
   next_charge_at?: number | null;
