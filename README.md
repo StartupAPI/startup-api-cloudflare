@@ -197,11 +197,13 @@ Replace `8787` with your dev server's port.
 
 #### Testing without a provider
 
-To try the pages with several users, without an account at a real provider, turn on the test login: set `INSECURE_TEST_LOGIN` to `true` in `.dev.vars`, or run
+To try the pages with several users, without an account at a real provider, turn on the test login. In this repository, start the dev server with it on:
 
 ```sh
-npx wrangler dev --var INSECURE_TEST_LOGIN:true
+npm run dev:test-login
 ```
+
+In an application built on this package, set `INSECURE_TEST_LOGIN` to `true` in `.dev.vars`, or run `npx wrangler dev --var INSECURE_TEST_LOGIN:true`.
 
 The login page at `http://127.0.0.1:8787/users/` then offers **Test login (local development)**. It asks for a name (lowercase letters, digits, `-` and `_`, up to 32 characters) and logs you in as that test user: the same name is the same user every time, a new name is a new user. Test users have the display name "Test" plus the name, and no email. A test login can be linked to another login like any provider. To make a test user a system admin, copy its user id from the profile page (`/users/profile`) into `ADMIN_IDS` (`--var ADMIN_IDS:<user id>`). It suits automated browser tests too, such as Playwright driving the real pages.
 
