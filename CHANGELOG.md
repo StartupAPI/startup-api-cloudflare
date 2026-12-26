@@ -11,6 +11,8 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 - Every request to a server the worker doesn't control (login providers, atproto PDSes and authorization servers, the PLC directory, DNS-over-HTTPS, typeahead and avatar hosts) goes through one helper that refuses anything but `https:` and gives up after 10 seconds. A PDS or server discovered from a handle could otherwise be reached over plain `http:`, or hold a login open by never answering.
 - Every request and response body is read with a size cap. The atproto discovery, profile, session and handle lookups, the typeahead proxy and the login providers' token and profile responses no longer read an attacker-served body of any size into memory; the Patreon webhook refuses a body over 256 KB before hashing it; the login form and the JSON API refuse bodies over 8 KB and 64 KB even without a `Content-Length`. A lint rule now refuses an uncapped body read or a direct `fetch()` anywhere in the worker's code.
 
+- An impersonation session now ends as soon as the admin who started it loses the right to it: when the admin logs out, their session expires, the login method they used is removed, their user is deleted, or they are removed from `ADMIN_IDS`. Before, it stayed valid for up to an hour after any of these. Impersonation also no longer grants admin rights, even when the impersonated user is an admin.
+
 ### Upgrade notes
 
 - A `plcUrl`, `dohUrl` or `typeahead` host that is not `https:` is refused. Use an `https:` URL for each.

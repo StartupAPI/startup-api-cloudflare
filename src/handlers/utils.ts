@@ -28,6 +28,9 @@ export function getActiveProviders(env: StartupAPIEnv, providerConfigs: Provider
 
 export function isAdmin(user: any, env: StartupAPIEnv): boolean {
   if (!env.ADMIN_IDS) return false;
+  // Impersonation shows the app as the user sees it and never grants admin rights, even when the
+  // impersonated user is an admin: the impersonator's own rights are checked on their own session.
+  if (user?.impersonator) return false;
   const adminIds = env.ADMIN_IDS.split(',')
     .map((e) => e.trim())
     .filter(Boolean);
@@ -75,6 +78,24 @@ export const IMPERSONATION_TTL_MS = 60 * 60 * 1000;
 /** `Set-Cookie` value that removes the impersonation backup cookie. */
 export const CLEAR_BACKUP_SESSION_COOKIE = `${BACKUP_SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 
+/**
+ * Whether the admin behind an impersonation session is still an admin with a live session of their own.
+ * Fails closed: a missing hash, an unknown user or an error all mean no.
+ */
+async function derivedSessionHolds(
+  env: StartupAPIEnv,
+  impersonatorId: string,
+  impersonatorSessionHash: string | undefined,
+): Promise<boolean> {
+  if (!impersonatorSessionHash || !isAdmin({ id: impersonatorId }, env)) return false;
+  try {
+    const impersonatorStub = env.USER.get(env.USER.idFromString(impersonatorId));
+    return await impersonatorStub.hasLiveSessionWithHash(impersonatorSessionHash);
+  } catch (_e) {
+    return false;
+  }
+}
+
 export async function getUserFromSession(request: Request, env: StartupAPIEnv, cookieManager: CookieManager, ttlMs?: number): Promise<any> {
   const cookieHeader = request.headers.get('Cookie');
   if (!cookieHeader) return null;
@@ -94,7 +115,13 @@ export async function getUserFromSession(request: Request, env: StartupAPIEnv, c
     if (result.valid) {
       const user: any = { id: doId, sessionId, profile: result.profile, credential: result.credential };
       if (result.impersonator) {
-        // Set only for an admin impersonation session: who is impersonating, and the session to return to.
+        // An impersonation session is derived from the admin's own session, so it holds only while that
+        // session and the admin's rights still do. Checked on every request: ending the admin's session
+        // (logout, a removed login method, deletion) or removing them from ADMIN_IDS ends it too.
+        if (!(await derivedSessionHolds(env, result.impersonator, result.impersonatorSessionHash))) {
+          await userStub.deleteSession(sessionId);
+          return null;
+        }
         user.impersonator = result.impersonator;
         user.impersonatorSessionHash = result.impersonatorSessionHash;
       }

@@ -365,6 +365,20 @@ export class UserDO extends DurableObject {
   }
 
   /**
+   * Whether this user still has an unexpired session stored under `sessionHash`. For checking a
+   * session that another session was derived from (an admin's session behind an impersonation): the
+   * hash must come from server-side storage, never from a request, since it is looked up as stored.
+   */
+  async hasLiveSessionWithHash(sessionHash: string): Promise<boolean> {
+    try {
+      const row = this.sql.exec('SELECT expires_at FROM sessions WHERE id = ?', sessionHash).next().value as any;
+      return !!row && row.expires_at >= Date.now();
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  /**
    * Deletes a login session.
    *
    * @param sessionId - The sessionId to delete.
