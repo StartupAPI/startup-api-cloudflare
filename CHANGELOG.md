@@ -4,6 +4,12 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## 0.13.28
+
+### Security
+
+- Client-supplied headers that an origin could read as an `X-StartupAPI-*` header are removed in every spelling, not only with hyphens or underscores. The check ignores case and every character that is not a letter or a digit, so `X.StartupAPI.User.Id` or `XStartupAPIUserId` no longer reach the origin. An origin whose server folds `.` or other punctuation into `_` when it maps header names to variables would have read them as the identity headers this worker sets, so a logged-out visitor could pass a made-up user or account id.
+
 ## 0.13.27
 
 ### Changed
