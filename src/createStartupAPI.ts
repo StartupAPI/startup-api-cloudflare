@@ -11,6 +11,10 @@ import { Plan } from './billing/Plan';
 import {
   getActiveProviders,
   parseCookies,
+  SESSION_COOKIE,
+  CLEAR_SESSION_COOKIE,
+  LEGACY_SESSION_COOKIES,
+  clearCookie,
   getUserFromSession,
   isAdmin,
   applySessionRenewal,
@@ -70,6 +74,10 @@ function defaultEntitlementTtlMs(providerName?: string): number {
 // fetchOrigin in src/externalFetch.ts, the one file that may call the global fetch).
 const originFetch = (env: StartupAPIEnv, request: Request): Promise<Response> =>
   env.ORIGIN ? env.ORIGIN.fetch(request) : fetchOrigin(request);
+
+/** Whether the request carries a cookie of this name at all (even more than once, which parseCookies drops). */
+const legacyCookieSent = (request: Request, name: string): boolean =>
+  (request.headers.get('Cookie') ?? '').split(';').some((part) => part.split('=')[0].trim() === name);
 
 /** True when an origin is configured: an `origin` resolver, a service binding, an ORIGIN_URL, or a mix. */
 const hasOrigin = (env: StartupAPIEnv, resolver?: OriginResolver): boolean => !!resolver || !!env.ORIGIN || !!env.ORIGIN_URL;
@@ -627,8 +635,12 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
     const cookies = parseCookies(request.headers.get('Cookie') || '');
     const cookieManager = new CookieManager(env.SESSION_SECRET);
     const dead: string[] = [];
-    if (cookies['session_id'] && !(await cookieManager.decrypt(cookies['session_id']))) {
-      dead.push('session_id=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
+    if (cookies[SESSION_COOKIE] && !(await cookieManager.decrypt(cookies[SESSION_COOKIE]))) {
+      dead.push(CLEAR_SESSION_COOKIE);
+    }
+    // Session cookies from before the __Host- prefix are never read again; tell the browser to drop them.
+    for (const legacy of LEGACY_SESSION_COOKIES) {
+      if (legacyCookieSent(request, legacy)) dead.push(clearCookie(legacy));
     }
     if (cookies[BACKUP_SESSION_COOKIE] && !(await cookieManager.decrypt(cookies[BACKUP_SESSION_COOKIE]))) {
       dead.push(CLEAR_BACKUP_SESSION_COOKIE);

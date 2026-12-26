@@ -25,12 +25,4 @@ export function flowExpired(issuedAt: unknown, now = Date.now()): boolean {
   return typeof issuedAt !== 'number' || !Number.isFinite(issuedAt) || issuedAt > now || now - issuedAt > FLOW_TTL_SECONDS * 1000;
 }
 
-/** Read a single cookie value from a Cookie header, or undefined. */
-export function readCookie(header: string | null, name: string): string | undefined {
-  if (!header) return undefined;
-  for (const part of header.split(';')) {
-    const [key, ...rest] = part.split('=');
-    if (key.trim() === name) return rest.join('=').trim();
-  }
-  return undefined;
-}
+export { readCookie } from '../cookies';

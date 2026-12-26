@@ -379,7 +379,7 @@ describe('atproto provider', () => {
 
     // Session cookie set; transient flow cookie cleared.
     const cookies = cbRes.headers.getSetCookie();
-    expect(cookies.some((c) => c.startsWith('session_id='))).toBe(true);
+    expect(cookies.some((c) => c.startsWith('__Host-session_id='))).toBe(true);
     expect(cookies.some((c) => c.startsWith(`${ATPROTO_FLOW_COOKIE}=`) && c.includes('Max-Age=0'))).toBe(true);
 
     // Credential persisted under the atproto provider, keyed by DID.
@@ -467,7 +467,7 @@ describe('atproto provider', () => {
       const cbRes = await completeLogin(createStartupAPI({ providers: { atproto: { apiAccess: true } } }));
 
       expect(cbRes.status).not.toBe(302);
-      expect(cbRes.headers.getSetCookie().some((c) => c.startsWith('session_id=') && !c.includes('Max-Age=0'))).toBe(false);
+      expect(cbRes.headers.getSetCookie().some((c) => c.startsWith('__Host-session_id=') && !c.includes('Max-Age=0'))).toBe(false);
       expect(await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid')).toBeNull();
     });
   }
@@ -681,7 +681,8 @@ describe('atproto provider', () => {
       return res;
     }
 
-    const setsSession = (res: Response) => res.headers.getSetCookie().some((c) => c.startsWith('session_id=') && !c.includes('Max-Age=0'));
+    const setsSession = (res: Response) =>
+      res.headers.getSetCookie().some((c) => c.startsWith('__Host-session_id=') && !c.includes('Max-Age=0'));
 
     it("rejects a token whose sub is another account's DID that this authorization server is not authoritative for", async () => {
       // The victim already has an account linked to their DID.
@@ -819,7 +820,7 @@ describe('atproto provider', () => {
       expect(cbRes.status).toBe(302);
       expect(tokenBody!.get('client_id')).toBe(LOOPBACK_CLIENT_ID);
       expect(tokenBody!.get('redirect_uri')).toBe('http://127.0.0.1:8273/users/auth/atproto/callback');
-      expect(cbRes.headers.getSetCookie().some((c) => c.startsWith('session_id='))).toBe(true);
+      expect(cbRes.headers.getSetCookie().some((c) => c.startsWith('__Host-session_id='))).toBe(true);
     });
 
     it('keeps an [::1] redirect URI as is', async () => {
@@ -997,7 +998,7 @@ describe('atproto: only our own pages start a login or a link', () => {
     await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('google')).put({ user_id: id.toString(), subject_id: googleId, profile_data: {} });
     const { sessionId } = await stub.createSession({ provider: 'google' });
     const encrypted = await new CookieManager('dev-secret').encrypt(`${sessionId}:${id.toString()}`);
-    return { userId: id.toString(), session: `session_id=${encrypted}` };
+    return { userId: id.toString(), session: `__Host-session_id=${encrypted}` };
   }
 
   /** Start a flow for alice.test with a POST, optionally from a logged-in browser; returns the flow cookie and state. */
@@ -1084,7 +1085,7 @@ describe('atproto: only our own pages start a login or a link', () => {
 
     expect(res.status).toBe(400);
     expect(await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid')).toBeNull();
-    expect(res.headers.getSetCookie().some((c) => c.startsWith('session_id='))).toBe(false);
+    expect(res.headers.getSetCookie().some((c) => c.startsWith('__Host-session_id='))).toBe(false);
     // The failed flow's cookie is cleared.
     expect(res.headers.getSetCookie().some((c) => c.startsWith(`${ATPROTO_FLOW_COOKIE}=`) && c.includes('Max-Age=0'))).toBe(true);
   });

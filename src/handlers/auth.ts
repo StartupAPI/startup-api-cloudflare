@@ -1,6 +1,6 @@
 import { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
-import { parseCookies, BACKUP_SESSION_COOKIE, CLEAR_BACKUP_SESSION_COOKIE } from './utils';
+import { parseCookies, BACKUP_SESSION_COOKIE, CLEAR_BACKUP_SESSION_COOKIE, CLEAR_SESSION_COOKIE, SESSION_COOKIE } from './utils';
 
 export async function handleLogout(
   request: Request,
@@ -12,7 +12,7 @@ export async function handleLogout(
   const cookies = parseCookies(request.headers.get('Cookie') || '');
   // End the current session and, when impersonating, the admin session saved in the backup cookie too:
   // logging out must not leave a way back into the admin account on this browser.
-  for (const name of ['session_id', BACKUP_SESSION_COOKIE]) {
+  for (const name of [SESSION_COOKIE, BACKUP_SESSION_COOKIE]) {
     const encrypted = cookies[name];
     if (!encrypted) continue;
     const sessionCookie = await cookieManager.decrypt(encrypted);
@@ -28,7 +28,7 @@ export async function handleLogout(
   }
 
   const headers = new Headers();
-  headers.set('Set-Cookie', 'session_id=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
+  headers.set('Set-Cookie', CLEAR_SESSION_COOKIE);
   headers.append('Set-Cookie', CLEAR_BACKUP_SESSION_COOKIE);
 
   let redirectUrl = '/';

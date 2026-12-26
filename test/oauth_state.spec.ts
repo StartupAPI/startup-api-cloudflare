@@ -68,7 +68,7 @@ async function loggedInUser(name: string, googleId: string): Promise<{ userId: s
   });
   const { sessionId } = await stub.createSession({ provider: 'google' });
   const encrypted = await new CookieManager('dev-secret').encrypt(`${sessionId}:${id.toString()}`);
-  return { userId: id.toString(), session: `session_id=${encrypted}` };
+  return { userId: id.toString(), session: `__Host-session_id=${encrypted}` };
 }
 
 describe('OAuth state binding (Google/Twitch/Patreon flow)', () => {
@@ -98,7 +98,7 @@ describe('OAuth state binding (Google/Twitch/Patreon flow)', () => {
     const res = await send(callback(`code=attacker-code&state=${state}`));
 
     expect(res.status).toBe(400);
-    expect(res.headers.get('Set-Cookie') ?? '').not.toContain('session_id=');
+    expect(res.headers.get('Set-Cookie') ?? '').not.toContain('__Host-session_id=');
     expect(calls).toEqual([]);
   });
 
@@ -161,7 +161,7 @@ describe('OAuth state binding (Google/Twitch/Patreon flow)', () => {
     expect(await res.text()).toContain('logged in or out while this login was in progress');
     expect(await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('google')).get('planted-google-id')).toBeNull();
     // The session cookie was not replaced.
-    expect(res.headers.getSetCookie().some((c) => c.startsWith('session_id='))).toBe(false);
+    expect(res.headers.getSetCookie().some((c) => c.startsWith('__Host-session_id='))).toBe(false);
     expect(calls.length).toBeGreaterThan(0);
   });
 
@@ -197,7 +197,7 @@ describe('OAuth state binding (Google/Twitch/Patreon flow)', () => {
 
     expect(res.status).toBe(302);
     expect(res.headers.get('Location')).toBe('http://example.com/dashboard');
-    expect(res.headers.getSetCookie().some((c) => c.startsWith('session_id='))).toBe(true);
+    expect(res.headers.getSetCookie().some((c) => c.startsWith('__Host-session_id='))).toBe(true);
     expect(setCookieLine(res, GOOGLE_STATE)).toMatch(/^__Host-oauth_state_google=; Path=\/;[^,]*Max-Age=0/);
   });
 });

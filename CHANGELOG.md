@@ -4,6 +4,17 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## Unreleased
+
+### Security
+
+- The session cookies are renamed `__Host-session_id` and `__Host-backup_session_id`. With the `__Host-` prefix, a browser accepts them only from this exact host, over https, with `Path=/` and no `Domain`, so a page on a sibling subdomain (anything else under your registrable domain) can no longer set its own session cookie for your site. Cookies are now read in one place, and a cookie name sent more than once counts as absent, so a planted copy can't be chosen over the real one.
+
+### Upgrade notes
+
+- **Everyone is logged out once.** The old `session_id` cookie is no longer read, and the browser is told to delete it. Users log in again, and nothing else is lost: accounts, memberships and billing state stay. Admins who were impersonating someone are logged out too. The old cookie is not converted, because accepting it would keep the path a sibling subdomain could use.
+- If your own app's code reads the `session_id` cookie (it shouldn't: use the `X-StartupAPI-*` headers), it now has to read `__Host-session_id`.
+
 ## 0.13.29
 
 ### Security

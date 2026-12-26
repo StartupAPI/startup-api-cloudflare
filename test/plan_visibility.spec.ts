@@ -34,7 +34,7 @@ describe('Plan Visibility', () => {
     await accountStub.addMember(userIdStr, 1);
     await userStub.addMembership(accountIdStr, 1, true);
 
-    adminCookie = `session_id=${await cookieManager.encrypt(`${sessionId}:${userIdStr}`)}`;
+    adminCookie = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${userIdStr}`)}`;
   });
 
   afterEach(() => {

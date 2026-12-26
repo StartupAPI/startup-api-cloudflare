@@ -11,7 +11,11 @@ const POLICY = {
   rules: [
     {
       pattern: '/special',
-      requirement: { mode: 'entitlement' as const, provider: 'patreon', condition: { type: 'benefit' as const, benefit_id: 'benefit-vip' } },
+      requirement: {
+        mode: 'entitlement' as const,
+        provider: 'patreon',
+        condition: { type: 'benefit' as const, benefit_id: 'benefit-vip' },
+      },
       on_unauthorized: 'forbidden' as const,
     },
     { pattern: '/raw', requirement: { mode: 'bypass' as const } },
@@ -27,7 +31,7 @@ afterAll(() => AccessPolicy.reset());
 function fetchWith(path: string, cookie?: string) {
   const api = createStartupAPI({ accessPolicy: POLICY });
   const ctx = createExecutionContext();
-  const headers: Record<string, string> = cookie ? { Cookie: `session_id=${cookie}` } : {};
+  const headers: Record<string, string> = cookie ? { Cookie: `__Host-session_id=${cookie}` } : {};
   return api.fetch(new Request('http://example.com' + path, { headers }), env, ctx).then(async (res) => {
     await waitOnExecutionContext(ctx);
     return res;
@@ -154,7 +158,13 @@ describe('Entitlement headers + access policy', () => {
         provider: 'patreon',
         checked_at: checkedAt,
         source: 'oauth',
-        patreon: { patron_status: 'active_patron', is_active_patron: true, entitled_tier_ids: ['t1'], entitled_benefit_ids: ['benefit-vip'], pledge_amount_cents: 500 },
+        patreon: {
+          patron_status: 'active_patron',
+          is_active_patron: true,
+          entitled_tier_ids: ['t1'],
+          entitled_benefit_ids: ['benefit-vip'],
+          pledge_amount_cents: 500,
+        },
       },
       checkedAt,
     );
@@ -168,7 +178,11 @@ describe('Entitlement headers + access policy', () => {
     });
     try {
       const ctx = createExecutionContext();
-      const res = await api.fetch(new Request('http://example.com/special', { headers: { Cookie: `session_id=${cookie}` } }), env, ctx);
+      const res = await api.fetch(
+        new Request('http://example.com/special', { headers: { Cookie: `__Host-session_id=${cookie}` } }),
+        env,
+        ctx,
+      );
       await waitOnExecutionContext(ctx);
       expect(res.status).toBe(200); // still entitled from the fresh cache
       expect(calls.some((u) => u.includes('patreon.com'))).toBe(false); // no refresh under the 1-day default

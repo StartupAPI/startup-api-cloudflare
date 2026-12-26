@@ -9,7 +9,7 @@ const cm = new CookieManager('dev-secret');
 async function sessionCookie(id: DurableObjectId) {
   await env.USER.get(id).updateProfile({ name: 'Someone' });
   const { sessionId } = await env.USER.get(id).createSession();
-  return `session_id=${await cm.encrypt(`${sessionId}:${id.toString()}`)}`;
+  return `__Host-session_id=${await cm.encrypt(`${sessionId}:${id.toString()}`)}`;
 }
 
 const get = (path: string, cookie?: string) =>

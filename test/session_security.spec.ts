@@ -72,7 +72,7 @@ describe('linking a new login to the current user', () => {
     await env.USER.get(id).updateProfile({ name: 'Owner' });
     const { value } = await sessionFor(id);
 
-    const res = await googleLogin('link-valid', `session_id=${value}`);
+    const res = await googleLogin('link-valid', `__Host-session_id=${value}`);
     expect(res.status).toBe(302);
     expect(await linkedUser('link-valid')).toBe(id.toString());
   });
@@ -83,7 +83,7 @@ describe('linking a new login to the current user', () => {
     const { sessionId, value } = await sessionFor(id);
     await env.USER.get(id).deleteSession(sessionId); // logged out; the cookie value was stolen earlier
 
-    const res = await googleLogin('link-stale', `session_id=${value}`);
+    const res = await googleLogin('link-stale', `__Host-session_id=${value}`);
     expect(res.status).toBe(302);
     const owner = await linkedUser('link-stale');
     expect(owner).toBeDefined();
@@ -100,14 +100,14 @@ describe('linking a new login to the current user', () => {
       impersonator_session_hash: await sha256Hex(admin.sessionId),
     });
 
-    const res = await googleLogin('link-imp', `session_id=${value}`);
+    const res = await googleLogin('link-imp', `__Host-session_id=${value}`);
     expect(res.status).toBe(400);
     expect(await linkedUser('link-imp')).toBeUndefined();
   });
 
   it('clears an impersonation backup cookie on any login', async () => {
-    const res = await googleLogin('login-clears-backup', `backup_session_id=whatever`);
-    expect(res.headers.getSetCookie().some((c) => c.startsWith('backup_session_id=;') && c.includes('Max-Age=0'))).toBe(true);
+    const res = await googleLogin('login-clears-backup', `__Host-backup_session_id=whatever`);
+    expect(res.headers.getSetCookie().some((c) => c.startsWith('__Host-backup_session_id=;') && c.includes('Max-Age=0'))).toBe(true);
   });
 });
 
@@ -116,11 +116,11 @@ describe('impersonation', () => {
     const admin = await sessionFor(adminId());
     const target = env.USER.newUniqueId();
     await env.USER.get(target).updateProfile({ name: 'Target' });
-    const res = await impersonate(`session_id=${admin.value}`, target.toString());
+    const res = await impersonate(`__Host-session_id=${admin.value}`, target.toString());
     expect(res.status).toBe(200);
     const setCookies = res.headers.getSetCookie();
-    const impCookie = cookieValue(setCookies, 'session_id')!;
-    const backupCookie = cookieValue(setCookies, 'backup_session_id')!;
+    const impCookie = cookieValue(setCookies, '__Host-session_id')!;
+    const backupCookie = cookieValue(setCookies, '__Host-backup_session_id')!;
     const impSessionId = (await cm.decrypt(impCookie.split('=')[1]))!.split(':')[0];
     return { admin, target, setCookies, impCookie, backupCookie, impSessionId };
   }
@@ -128,8 +128,8 @@ describe('impersonation', () => {
   it('uses a short, non-renewing session and short-lived cookies', async () => {
     const { target, setCookies, impSessionId } = await startImpersonation();
     const maxAge = `Max-Age=${IMPERSONATION_TTL_MS / 1000}`;
-    expect(setCookies.find((c) => c.startsWith('session_id='))).toContain(maxAge);
-    expect(setCookies.find((c) => c.startsWith('backup_session_id='))).toContain(maxAge);
+    expect(setCookies.find((c) => c.startsWith('__Host-session_id='))).toContain(maxAge);
+    expect(setCookies.find((c) => c.startsWith('__Host-backup_session_id='))).toContain(maxAge);
 
     // Even with a long sliding TTL requested, the impersonation session is never extended.
     const result = await env.USER.get(target).validateSession(impSessionId, 30 * 24 * 60 * 60 * 1000);
@@ -142,7 +142,9 @@ describe('impersonation', () => {
     const id = env.USER.newUniqueId();
     await env.USER.get(id).updateProfile({ name: 'Plain' });
     const { value } = await sessionFor(id);
-    const me = await SELF.fetch('http://example.com/users/api/me', { headers: { Cookie: `session_id=${value}; backup_session_id=x` } });
+    const me = await SELF.fetch('http://example.com/users/api/me', {
+      headers: { Cookie: `__Host-session_id=${value}; __Host-backup_session_id=x` },
+    });
     expect(((await me.json()) as any).is_impersonated).toBe(false);
   });
 
@@ -154,14 +156,14 @@ describe('impersonation', () => {
       headers: { Cookie: `${impCookie}; ${backupCookie}` },
       redirect: 'manual',
     });
-    expect(res.headers.getSetCookie().some((c) => c.startsWith('backup_session_id=;') && c.includes('Max-Age=0'))).toBe(true);
+    expect(res.headers.getSetCookie().some((c) => c.startsWith('__Host-backup_session_id=;') && c.includes('Max-Age=0'))).toBe(true);
     expect(await isValid(target, impSessionId)).toBe(false);
     expect(await isValid(adminId(), admin.sessionId)).toBe(false);
 
     // The leftover backup cookie (e.g. in another tab) can no longer restore the admin.
     const stop = await SELF.fetch('http://example.com/users/api/stop-impersonation', { method: 'POST', headers: { Cookie: backupCookie } });
     expect(stop.status).toBe(400);
-    expect(cookieValue(stop.headers.getSetCookie(), 'session_id') ?? 'session_id=').toBe('session_id=');
+    expect(cookieValue(stop.headers.getSetCookie(), '__Host-session_id') ?? '__Host-session_id=').toBe('__Host-session_id=');
   });
 
   it('stop-impersonation refuses a backup cookie when the current session is not an impersonation', async () => {
@@ -172,10 +174,10 @@ describe('impersonation', () => {
 
     const stop = await SELF.fetch('http://example.com/users/api/stop-impersonation', {
       method: 'POST',
-      headers: { Cookie: `session_id=${value}; ${backupCookie}` },
+      headers: { Cookie: `__Host-session_id=${value}; ${backupCookie}` },
     });
     expect(stop.status).toBe(400);
-    expect(stop.headers.getSetCookie().some((c) => c.startsWith('session_id=') && !c.startsWith('session_id=;'))).toBe(false);
+    expect(stop.headers.getSetCookie().some((c) => c.startsWith('__Host-session_id=') && !c.startsWith('__Host-session_id=;'))).toBe(false);
   });
 
   it('stop-impersonation only returns to the admin session that started it', async () => {
@@ -184,7 +186,7 @@ describe('impersonation', () => {
 
     const stop = await SELF.fetch('http://example.com/users/api/stop-impersonation', {
       method: 'POST',
-      headers: { Cookie: `${impCookie}; backup_session_id=${otherAdminSession.value}` },
+      headers: { Cookie: `${impCookie}; __Host-backup_session_id=${otherAdminSession.value}` },
     });
     expect(stop.status).toBe(401);
     expect(await isValid(target, impSessionId)).toBe(false);
@@ -198,7 +200,7 @@ describe('impersonation', () => {
       headers: { Cookie: `${impCookie}; ${backupCookie}` },
     });
     expect(stop.status).toBe(200);
-    const restored = cookieValue(stop.headers.getSetCookie(), 'session_id')!;
+    const restored = cookieValue(stop.headers.getSetCookie(), '__Host-session_id')!;
     expect(await cm.decrypt(restored.split('=')[1])).toBe(`${admin.sessionId}:${adminId().toString()}`);
     expect(await isValid(target, impSessionId)).toBe(false);
   });
@@ -212,7 +214,7 @@ describe('impersonation', () => {
       impersonator: adminId().toString(),
       impersonator_session_hash: await sha256Hex(admin.sessionId),
     });
-    const res = await impersonate(`session_id=${value}`, env.USER.newUniqueId().toString());
+    const res = await impersonate(`__Host-session_id=${value}`, env.USER.newUniqueId().toString());
     expect(res.status).toBe(403);
   });
 
@@ -240,7 +242,7 @@ describe('impersonation', () => {
       impersonator_session_hash: await sha256Hex(admin.sessionId),
     });
     await new Promise((r) => setTimeout(r, 5));
-    expect((await me(`session_id=${value}`)).status).toBe(401);
+    expect((await me(`__Host-session_id=${value}`)).status).toBe(401);
   });
 
   it('ends when the admin user is deleted', async () => {
@@ -253,7 +255,7 @@ describe('impersonation', () => {
       impersonator_session_hash: await sha256Hex(admin.sessionId),
     });
     const asAdmin = { ...env, ADMIN_IDS: adminUser.toString() };
-    const request = new Request('http://example.com/', { headers: { Cookie: `session_id=${value}` } });
+    const request = new Request('http://example.com/', { headers: { Cookie: `__Host-session_id=${value}` } });
     expect(await getUserFromSession(request, asAdmin, cm)).not.toBeNull();
     await env.USER.get(adminUser).delete();
     expect(await getUserFromSession(request, asAdmin, cm)).toBeNull();
@@ -269,7 +271,7 @@ describe('impersonation', () => {
   it('refuses a session that claims an impersonator but records no admin session', async () => {
     const target = env.USER.newUniqueId();
     const { value } = await sessionFor(target, { provider: 'admin-impersonation', impersonator: adminId().toString() });
-    expect((await me(`session_id=${value}`)).status).toBe(401);
+    expect((await me(`__Host-session_id=${value}`)).status).toBe(401);
   });
 
   it('never grants admin rights, even when the impersonated user is an admin', async () => {
@@ -279,11 +281,11 @@ describe('impersonation', () => {
       impersonator: adminId().toString(),
       impersonator_session_hash: await sha256Hex(admin.sessionId),
     });
-    const request = new Request('http://example.com/', { headers: { Cookie: `session_id=${value}` } });
+    const request = new Request('http://example.com/', { headers: { Cookie: `__Host-session_id=${value}` } });
     const user = await getUserFromSession(request, env, cm);
     expect(user?.impersonator).toBeDefined();
     expect(isAdmin(user, env)).toBe(false);
-    const res = await SELF.fetch('http://example.com/users/admin/api/users', { headers: { Cookie: `session_id=${value}` } });
+    const res = await SELF.fetch('http://example.com/users/admin/api/users', { headers: { Cookie: `__Host-session_id=${value}` } });
     expect(res.status).toBe(403);
   });
 });

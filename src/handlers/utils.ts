@@ -50,33 +50,42 @@ export function isAdmin(user: any, env: StartupAPIEnv): boolean {
   );
 }
 
-export function parseCookies(cookieHeader: string): Record<string, string> {
-  return cookieHeader.split(';').reduce(
-    (acc, cookie) => {
-      const [key, value] = cookie.split('=').map((c) => c.trim());
-      if (key && value) acc[key] = value;
-      return acc;
-    },
-    {} as Record<string, string>,
-  );
-}
+import { parseCookies } from '../cookies';
+export { parseCookies };
 
 /**
- * Build the `Set-Cookie` string for the encrypted `session_id`. A positive `ttlSeconds` makes it a
+ * The session cookie. `__Host-` makes the browser accept it only from this exact host, over https,
+ * with `Path=/` and no `Domain`, so a sibling subdomain can't set or overwrite it.
+ */
+export const SESSION_COOKIE = '__Host-session_id';
+
+/** Cookie names used before the `__Host-` prefix. Never read; cleared when a browser still sends them. */
+export const LEGACY_SESSION_COOKIES = ['session_id', 'backup_session_id'] as const;
+
+/** `Set-Cookie` value that removes a cookie set with `Path=/`. */
+export function clearCookie(name: string): string {
+  return `${name}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+}
+
+/** `Set-Cookie` value that removes the session cookie. */
+export const CLEAR_SESSION_COOKIE = clearCookie(SESSION_COOKIE);
+
+/**
+ * Build the `Set-Cookie` string for the encrypted session cookie. A positive `ttlSeconds` makes it a
  * persistent cookie (survives browser restarts); pass 0 via the clear paths to expire it.
  */
 export function sessionSetCookie(value: string, ttlSeconds: number): string {
-  return `session_id=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${ttlSeconds}`;
+  return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${ttlSeconds}`;
 }
 
 /** Name of the cookie holding the admin's own session while they impersonate someone. */
-export const BACKUP_SESSION_COOKIE = 'backup_session_id';
+export const BACKUP_SESSION_COOKIE = '__Host-backup_session_id';
 
 /** Lifetime of an impersonation session (and its cookies). Not renewed by activity. */
 export const IMPERSONATION_TTL_MS = 60 * 60 * 1000;
 
 /** `Set-Cookie` value that removes the impersonation backup cookie. */
-export const CLEAR_BACKUP_SESSION_COOKIE = `${BACKUP_SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+export const CLEAR_BACKUP_SESSION_COOKIE = clearCookie(BACKUP_SESSION_COOKIE);
 
 /**
  * Whether the admin behind an impersonation session is still an admin with a live session of their own.
@@ -101,7 +110,7 @@ export async function getUserFromSession(request: Request, env: StartupAPIEnv, c
   if (!cookieHeader) return null;
 
   const cookies = parseCookies(cookieHeader);
-  const sessionCookieEncrypted = cookies['session_id'];
+  const sessionCookieEncrypted = cookies[SESSION_COOKIE];
   if (!sessionCookieEncrypted) return null;
 
   const sessionCookie = await cookieManager.decrypt(sessionCookieEncrypted);
@@ -162,7 +171,7 @@ export async function checkAndClearStaleSession(
   if (!cookieHeader) return originalResponse;
 
   const cookies = parseCookies(cookieHeader);
-  const sessionCookieEncrypted = cookies['session_id'];
+  const sessionCookieEncrypted = cookies[SESSION_COOKIE];
   if (!sessionCookieEncrypted) return originalResponse;
 
   const sessionCookie = await cookieManager.decrypt(sessionCookieEncrypted);

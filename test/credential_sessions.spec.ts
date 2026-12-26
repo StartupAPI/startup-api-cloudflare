@@ -18,7 +18,7 @@ async function userWith(logins: Array<[string, string]>) {
 
 async function session(stub: DurableObjectStub<any>, id: DurableObjectId, meta: Record<string, unknown>) {
   const { sessionId } = await stub.createSession(meta);
-  return { sessionId, cookie: `session_id=${await cm.encrypt(`${sessionId}:${id.toString()}`)}` };
+  return { sessionId, cookie: `__Host-session_id=${await cm.encrypt(`${sessionId}:${id.toString()}`)}` };
 }
 
 async function remove(cookie: string, provider: string, subject_id: string) {

@@ -237,7 +237,7 @@ describe('revoking tokens', () => {
     await credentialStub('twitch').put({ subject_id: `t-${subject}`, user_id: id.toString() });
     await stub.addCredential('twitch', `t-${subject}`);
     const { sessionId } = await stub.createSession();
-    const cookie = `session_id=${await new CookieManager(SECRET).encrypt(`${sessionId}:${id.toString()}`)}`;
+    const cookie = `__Host-session_id=${await new CookieManager(SECRET).encrypt(`${sessionId}:${id.toString()}`)}`;
     return { id, subject, cookie };
   }
 
@@ -281,7 +281,7 @@ describe('revoking tokens', () => {
     const { id } = await userWithTwoLogins();
     const admin = env.USER.idFromName('admin');
     const { sessionId } = await env.USER.get(admin).createSession();
-    const adminCookie = `session_id=${await new CookieManager(SECRET).encrypt(`${sessionId}:${admin.toString()}`)}`;
+    const adminCookie = `__Host-session_id=${await new CookieManager(SECRET).encrypt(`${sessionId}:${admin.toString()}`)}`;
     const revoked = captureRevocations();
 
     const res = await send(`/users/admin/api/users/${id.toString()}`, { method: 'DELETE', headers: { Cookie: adminCookie } });
@@ -307,12 +307,12 @@ describe('cookies from before the upgrade', () => {
     const old = await legacyEncrypt(`${sessionId}:${id.toString()}`);
 
     const res = await send(
-      new Request('http://example.com/users/api/me', { headers: { Cookie: `session_id=${old}; backup_session_id=${old}` } }),
+      new Request('http://example.com/users/api/me', { headers: { Cookie: `__Host-session_id=${old}; __Host-backup_session_id=${old}` } }),
     );
     expect(res.status).toBe(401);
     const cleared = res.headers.getSetCookie();
-    expect(cleared.some((c) => c.startsWith('session_id=;') && c.includes('Max-Age=0'))).toBe(true);
-    expect(cleared.some((c) => c.startsWith('backup_session_id=;') && c.includes('Max-Age=0'))).toBe(true);
+    expect(cleared.some((c) => c.startsWith('__Host-session_id=;') && c.includes('Max-Age=0'))).toBe(true);
+    expect(cleared.some((c) => c.startsWith('__Host-backup_session_id=;') && c.includes('Max-Age=0'))).toBe(true);
   });
 
   it('leave a valid cookie alone', async () => {
@@ -320,17 +320,17 @@ describe('cookies from before the upgrade', () => {
     await env.USER.get(id).updateProfile({ name: 'Current' });
     const { sessionId } = await env.USER.get(id).createSession(undefined, 30 * 24 * 60 * 60 * 1000);
     const value = await new CookieManager(SECRET).encrypt(`${sessionId}:${id.toString()}`);
-    const res = await send(new Request('http://example.com/users/api/me', { headers: { Cookie: `session_id=${value}` } }));
+    const res = await send(new Request('http://example.com/users/api/me', { headers: { Cookie: `__Host-session_id=${value}` } }));
     expect(res.status).toBe(200);
     expect(res.headers.getSetCookie().filter((c) => c.includes('Max-Age=0'))).toEqual([]);
   });
 
   it('are replaced, not cleared, by a login in the same response', async () => {
-    const { callback } = await googleLogin('g-old-cookie', {}, `session_id=${await legacyEncrypt('sid:doid')}`);
-    const sessionCookies = callback.headers.getSetCookie().filter((c) => c.startsWith('session_id='));
+    const { callback } = await googleLogin('g-old-cookie', {}, `__Host-session_id=${await legacyEncrypt('sid:doid')}`);
+    const sessionCookies = callback.headers.getSetCookie().filter((c) => c.startsWith('__Host-session_id='));
     expect(sessionCookies).toHaveLength(1);
     expect(sessionCookies[0]).not.toContain('Max-Age=0');
-    expect(sessionCookies[0].startsWith('session_id=;')).toBe(false);
+    expect(sessionCookies[0].startsWith('__Host-session_id=;')).toBe(false);
   });
 });
 
@@ -393,7 +393,7 @@ describe('session ids at rest', () => {
     await env.USER.get(target).updateProfile({ name: 'Target' });
     const { sessionId: adminSession } = await env.USER.get(admin).createSession();
     const cm = new CookieManager(SECRET);
-    const adminCookie = `session_id=${await cm.encrypt(`${adminSession}:${admin.toString()}`)}`;
+    const adminCookie = `__Host-session_id=${await cm.encrypt(`${adminSession}:${admin.toString()}`)}`;
     const api = createStartupAPI();
     const run = async (path: string, cookie: string, body?: unknown) => {
       const ctx = createExecutionContext();
@@ -424,7 +424,7 @@ describe('session ids at rest', () => {
       .map((c) => c.split(';')[0])
       .join('; ');
     const stopped = await run('/users/api/stop-impersonation', cookies);
-    const restored = stopped.headers.getSetCookie().find((c) => c.startsWith('session_id='));
-    expect(await cm.decrypt(restored!.split(';')[0].slice('session_id='.length))).toBe(`${adminSession}:${admin.toString()}`);
+    const restored = stopped.headers.getSetCookie().find((c) => c.startsWith('__Host-session_id='));
+    expect(await cm.decrypt(restored!.split(';')[0].slice('__Host-session_id='.length))).toBe(`${adminSession}:${admin.toString()}`);
   });
 });

@@ -42,7 +42,7 @@ describe('Admin Administration', () => {
       profile_data: { email: 'normal@example.com' },
     });
 
-    const cookieHeader = `session_id=${await cookieManager.encrypt(`${sessionId}:${userIdStr}`)}`;
+    const cookieHeader = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${userIdStr}`)}`;
 
     // 2. Try to access admin route
     const res = await SELF.fetch('http://example.com/users/admin/api/users', {
@@ -71,7 +71,7 @@ describe('Admin Administration', () => {
       profile_data: { email: 'admin@example.com' },
     });
 
-    const cookieHeader = `session_id=${await cookieManager.encrypt(`${sessionId}:${userIdStr}`)}`;
+    const cookieHeader = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${userIdStr}`)}`;
 
     // 2. Access admin route
     const res = await SELF.fetch('http://example.com/users/admin/api/users', {
@@ -102,7 +102,7 @@ describe('Admin Administration', () => {
       profile_data: { email: 'admin@example.com' },
     });
 
-    const cookieHeader = `session_id=${await cookieManager.encrypt(`${sessionId}:${userIdStr}`)}`;
+    const cookieHeader = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${userIdStr}`)}`;
 
     // 2. Access admin dashboard
     const res = await SELF.fetch('http://example.com/users/admin/', {
@@ -153,7 +153,7 @@ describe('Admin Administration', () => {
     // Create session
     const { sessionId } = await userStub.createSession();
 
-    const cookieHeader = `session_id=${await cookieManager.encrypt(`${sessionId}:${userIdStr}`)}`;
+    const cookieHeader = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${userIdStr}`)}`;
 
     // 2. Create a new account
     const accountName = 'New Admin Account';
@@ -213,7 +213,7 @@ describe('Admin Administration', () => {
     const adminId = env.USER.idFromName('admin');
     const { sessionId } = await env.USER.get(adminId).createSession();
     const headers = {
-      Cookie: `session_id=${await cookieManager.encrypt(`${sessionId}:${adminId.toString()}`)}`,
+      Cookie: `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${adminId.toString()}`)}`,
       'Content-Type': 'application/json',
     };
 
@@ -261,7 +261,7 @@ describe('Admin Administration', () => {
     const adminIdStr = adminId.toString();
 
     const { sessionId } = await adminStub.createSession();
-    const cookieHeader = `session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
+    const cookieHeader = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
 
     // 2. Create a target user who will be the owner
     const ownerId = env.USER.newUniqueId();
@@ -308,7 +308,7 @@ describe('Admin Administration', () => {
     const adminIdStr = adminId.toString();
 
     const { sessionId } = await adminStub.createSession();
-    const cookieHeader = `session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
+    const cookieHeader = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
 
     // 2. Create an account
     const createRes = await SELF.fetch('http://example.com/users/admin/api/accounts', {
@@ -365,7 +365,7 @@ describe('Admin Administration', () => {
     const adminIdStr = adminId.toString();
 
     const { sessionId } = await adminStub.createSession();
-    const cookieHeader = `session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
+    const cookieHeader = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
 
     // 2. Create an account
     const createRes = await SELF.fetch('http://example.com/users/admin/api/accounts', {
@@ -427,7 +427,7 @@ describe('Admin Administration', () => {
     const adminIdStr = adminId.toString();
 
     const { sessionId } = await adminStub.createSession();
-    const cookieHeader = `session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
+    const cookieHeader = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
 
     // 2. Create an account
     const createRes = await SELF.fetch('http://example.com/users/admin/api/accounts', {
@@ -479,7 +479,7 @@ describe('Admin Administration', () => {
     const adminIdStr = adminId.toString();
 
     const { sessionId } = await adminStub.createSession();
-    const cookieHeader = `session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
+    const cookieHeader = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
 
     // 2. Create an account
     const createRes = await SELF.fetch('http://example.com/users/admin/api/accounts', {
@@ -519,7 +519,7 @@ describe('Admin Administration', () => {
     const adminIdStr = adminId.toString();
 
     const { sessionId } = await adminStub.createSession();
-    const cookieHeader = `session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
+    const cookieHeader = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
 
     // 2. Create a user to delete
     const userId = env.USER.newUniqueId();
@@ -557,7 +557,7 @@ describe('Admin Administration', () => {
     const adminIdStr = adminId.toString();
 
     const { sessionId } = await adminStub.createSession();
-    const cookieHeader = `session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
+    const cookieHeader = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
 
     // 2. Create a user to update
     const userId = env.USER.newUniqueId();
@@ -601,7 +601,7 @@ describe('Admin Administration', () => {
     const adminIdStr = adminId.toString();
 
     const { sessionId } = await adminStub.createSession();
-    const cookieHeader = `session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
+    const cookieHeader = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
 
     // 2. Create an account with an owner
     const ownerId = env.USER.newUniqueId();
@@ -640,7 +640,7 @@ describe('Admin Administration', () => {
 
     const { sessionId: adminSessionId } = await adminStub.createSession();
     const encryptedAdminSession = await cookieManager.encrypt(`${adminSessionId}:${adminIdStr}`);
-    const adminCookie = `session_id=${encryptedAdminSession}`;
+    const adminCookie = `__Host-session_id=${encryptedAdminSession}`;
 
     // 2. Impersonate another user
     const targetUserId = env.USER.newUniqueId().toString();
@@ -654,12 +654,12 @@ describe('Admin Administration', () => {
     });
 
     const setCookie = impRes.headers.get('Set-Cookie');
-    expect(setCookie).toContain('backup_session_id=');
+    expect(setCookie).toContain('__Host-backup_session_id=');
 
     // Get the new session cookie
     const cookies = impRes.headers.getSetCookie();
-    const impCookie = cookies.find((c) => c.startsWith('session_id='));
-    const backupCookieStr = cookies.find((c) => c.startsWith('backup_session_id='));
+    const impCookie = cookies.find((c) => c.startsWith('__Host-session_id='));
+    const backupCookieStr = cookies.find((c) => c.startsWith('__Host-backup_session_id='));
     const backupCookieValue = backupCookieStr?.split(';')[0].split('=')[1];
 
     // Verify backup session contains the original session info
@@ -676,12 +676,12 @@ describe('Admin Administration', () => {
 
     expect(stopRes.status).toBe(200);
     const stopSetCookie = stopRes.headers.getSetCookie();
-    const restoredSessionCookie = stopSetCookie.find((c) => c.startsWith('session_id='));
+    const restoredSessionCookie = stopSetCookie.find((c) => c.startsWith('__Host-session_id='));
     const restoredSessionValue = restoredSessionCookie?.split(';')[0].split('=')[1];
     const decryptedRestored = await cookieManager.decrypt(restoredSessionValue!);
     expect(decryptedRestored).toBe(`${adminSessionId}:${adminIdStr}`);
 
-    const deletedBackup = stopSetCookie.find((c) => c.startsWith('backup_session_id=;'));
+    const deletedBackup = stopSetCookie.find((c) => c.startsWith('__Host-backup_session_id=;'));
     expect(deletedBackup).toBeDefined();
   });
 
@@ -692,7 +692,7 @@ describe('Admin Administration', () => {
 
     const userStub = env.USER.get(adminId);
     const { sessionId } = await userStub.createSession();
-    const cookieHeader = `session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
+    const cookieHeader = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${adminIdStr}`)}`;
 
     // 2. Try to impersonate themselves
     const res = await SELF.fetch('http://example.com/users/admin/api/impersonate', {
@@ -712,7 +712,7 @@ describe('Admin Administration', () => {
     async function adminCookie(): Promise<string> {
       const adminId = env.USER.idFromName('admin');
       const { sessionId } = await env.USER.get(adminId).createSession();
-      return `session_id=${await cookieManager.encrypt(`${sessionId}:${adminId.toString()}`)}`;
+      return `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${adminId.toString()}`)}`;
     }
 
     const api = (path: string, cookie: string, init: RequestInit = {}) =>

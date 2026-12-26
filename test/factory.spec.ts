@@ -15,9 +15,7 @@ describe('durationToMs', () => {
     expect(durationToMs({ days: 30 })).toBe(30 * 24 * 60 * 60 * 1000);
     expect(durationToMs({ minutes: 15 })).toBe(15 * 60 * 1000);
     expect(durationToMs({ hours: 1, minutes: 30 })).toBe(90 * 60 * 1000);
-    expect(durationToMs({ days: 1, hours: 2, minutes: 3, seconds: 4, ms: 5 })).toBe(
-      1 * 86400000 + 2 * 3600000 + 3 * 60000 + 4 * 1000 + 5,
-    );
+    expect(durationToMs({ days: 1, hours: 2, minutes: 3, seconds: 4, ms: 5 })).toBe(1 * 86400000 + 2 * 3600000 + 3 * 60000 + 4 * 1000 + 5);
   });
 });
 
@@ -73,7 +71,11 @@ describe('createStartupAPI factory', () => {
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('OK', { status: 200 }));
       try {
         const ctx = createExecutionContext();
-        const res = await api.fetch(new Request('http://example.com/page', { headers: { Cookie: `session_id=${cookie}` } }), env, ctx);
+        const res = await api.fetch(
+          new Request('http://example.com/page', { headers: { Cookie: `__Host-session_id=${cookie}` } }),
+          env,
+          ctx,
+        );
         await waitOnExecutionContext(ctx);
         return res.headers.get('Set-Cookie');
       } finally {
@@ -84,7 +86,7 @@ describe('createStartupAPI factory', () => {
     it('renews with a custom session ttl (named units) reflected in Max-Age', async () => {
       // Remaining 1h is below the 7d/2 threshold → renew with the custom 7-day Max-Age.
       const setCookie = await proxyRenewalCookie({ session: { ttl: { days: 7 } } }, 60 * 60 * 1000);
-      expect(setCookie).toContain('session_id=');
+      expect(setCookie).toContain('__Host-session_id=');
       expect(setCookie).toContain(`Max-Age=${7 * 24 * 60 * 60}`); // 604800
     });
 
@@ -103,7 +105,11 @@ describe('createStartupAPI factory', () => {
       const sig = hmacMd5Hex(env.PATREON_WEBHOOK_SECRET!, webhookBody);
       const ctx = createExecutionContext();
       const res = await api.fetch(
-        new Request('http://example.com/users/webhooks/patreon', { method: 'POST', body: webhookBody, headers: { 'X-Patreon-Signature': sig } }),
+        new Request('http://example.com/users/webhooks/patreon', {
+          method: 'POST',
+          body: webhookBody,
+          headers: { 'X-Patreon-Signature': sig },
+        }),
         env,
         ctx,
       );
@@ -115,7 +121,11 @@ describe('createStartupAPI factory', () => {
       const api = createStartupAPI({ providers: { patreon: { entitlementWebhook: true } } });
       const ctx = createExecutionContext();
       const res = await api.fetch(
-        new Request('http://example.com/users/webhooks/patreon', { method: 'POST', body: webhookBody, headers: { 'X-Patreon-Signature': 'deadbeef' } }),
+        new Request('http://example.com/users/webhooks/patreon', {
+          method: 'POST',
+          body: webhookBody,
+          headers: { 'X-Patreon-Signature': 'deadbeef' },
+        }),
         env,
         ctx,
       );
@@ -128,7 +138,11 @@ describe('createStartupAPI factory', () => {
       const sig = hmacMd5Hex(env.PATREON_WEBHOOK_SECRET!, webhookBody);
       const ctx = createExecutionContext();
       const res = await api.fetch(
-        new Request('http://example.com/users/webhooks/patreon', { method: 'POST', body: webhookBody, headers: { 'X-Patreon-Signature': sig } }),
+        new Request('http://example.com/users/webhooks/patreon', {
+          method: 'POST',
+          body: webhookBody,
+          headers: { 'X-Patreon-Signature': sig },
+        }),
         env,
         ctx,
       );

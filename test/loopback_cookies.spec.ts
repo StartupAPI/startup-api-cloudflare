@@ -24,7 +24,10 @@ describe('INSECURE_LOOPBACK_COOKIES (testing in Safari on the local dev server)'
     expect(insecureSetCookie('__Host-oauth_state_google=abc; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600')).toBe(
       'insecure-loopback-host-oauth_state_google=abc; Path=/; HttpOnly; SameSite=Lax; Max-Age=600',
     );
-    expect(insecureSetCookie('session_id=x; Path=/; HttpOnly; Secure')).toBe('session_id=x; Path=/; HttpOnly');
+    expect(insecureSetCookie('plain=x; Path=/; HttpOnly; Secure')).toBe('plain=x; Path=/; HttpOnly');
+    expect(insecureSetCookie('__Host-session_id=x; Path=/; HttpOnly; Secure')).toBe(
+      'insecure-loopback-host-session_id=x; Path=/; HttpOnly',
+    );
     expect(insecureSetCookie('__Secure-a=1; secure; Path=/')).toBe('insecure-loopback-secure-a=1; Path=/');
   });
 
@@ -66,7 +69,8 @@ describe('INSECURE_LOOPBACK_COOKIES (testing in Safari on the local dev server)'
     );
 
     expect(callback.status).toBe(302);
-    const session = callback.headers.getSetCookie().find((c) => c.startsWith('session_id=') && !c.includes('Max-Age=0')) ?? '';
+    const session =
+      callback.headers.getSetCookie().find((c) => c.startsWith('insecure-loopback-host-session_id=') && !c.includes('Max-Age=0')) ?? '';
     expect(session).not.toBe('');
     expect(session).not.toMatch(/;\s*Secure/i);
   });

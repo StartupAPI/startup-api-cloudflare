@@ -28,10 +28,11 @@ async function logIn(origin: string, name: string, cookie?: string): Promise<{ s
   const flow = cookieValue(start, FLOW_COOKIE);
   const callback = new URL(start.headers.get('Location')!);
   const res = await get(callback.toString(), [`${FLOW_COOKIE}=${flow}`, cookie].filter(Boolean).join('; '));
-  return { session: cookieValue(res, 'session_id'), res };
+  return { session: cookieValue(res, '__Host-session_id'), res };
 }
 
-const me = async (origin: string, session: string) => (await (await get(`${origin}/users/api/me`, `session_id=${session}`)).json()) as any;
+const me = async (origin: string, session: string) =>
+  (await (await get(`${origin}/users/api/me`, `__Host-session_id=${session}`)).json()) as any;
 
 describe('test login', () => {
   it('logs in as a made-up user on http://127.0.0.1 and http://localhost when the flag is on', async () => {
@@ -72,7 +73,7 @@ describe('test login', () => {
       expect(start.status).not.toBe(303);
       expect(cookieValue(start, FLOW_COOKIE)).toBe('');
       const callback = await get(`${origin}/users/auth/test/callback?code=mallory&state=x`, undefined, flag);
-      expect(cookieValue(callback, 'session_id')).toBe('');
+      expect(cookieValue(callback, '__Host-session_id')).toBe('');
       expect(await (await get(`${origin}/users/`, undefined, flag)).text()).not.toContain('/users/auth/test');
     });
   }
@@ -105,7 +106,7 @@ describe('test login', () => {
 
   it('refuses a callback without the flow cookie this browser got at the start', async () => {
     const res = await get('http://127.0.0.1:8787/users/auth/test/callback?code=mallory&state=forged');
-    expect(cookieValue(res, 'session_id')).toBe('');
+    expect(cookieValue(res, '__Host-session_id')).toBe('');
   });
 
   it('refuses a name that is not a short lowercase identifier, and escapes what it shows', async () => {
@@ -125,6 +126,6 @@ describe('test login', () => {
     const callback = new URL(start.headers.get('Location')!);
     callback.searchParams.set('code', '<script>');
     const res = await get(callback.toString(), `${FLOW_COOKIE}=${flow}`);
-    expect(cookieValue(res, 'session_id')).toBe('');
+    expect(cookieValue(res, '__Host-session_id')).toBe('');
   });
 });

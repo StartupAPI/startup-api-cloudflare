@@ -10,7 +10,7 @@ const XSS_ACCOUNT = `</h2><script>alert('account')</script>`;
 
 async function sessionCookie(userId: DurableObjectId): Promise<string> {
   const { sessionId } = await env.USER.get(userId).createSession({ provider: 'google' });
-  return `session_id=${await new CookieManager('dev-secret').encrypt(`${sessionId}:${userId.toString()}`)}`;
+  return `__Host-session_id=${await new CookieManager('dev-secret').encrypt(`${sessionId}:${userId.toString()}`)}`;
 }
 
 /** Read a `data-*` attribute from rendered HTML and decode it the way the browser's dataset would. */

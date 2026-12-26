@@ -40,7 +40,7 @@ describe('Integration Tests', () => {
     const encryptedCookie = await cookieManager.encrypt(`${sessionId}:${doId}`);
     const res = await SELF.fetch('http://example.com/users/api/me', {
       headers: {
-        Cookie: `session_id=${encryptedCookie}`,
+        Cookie: `__Host-session_id=${encryptedCookie}`,
       },
     });
 
@@ -78,7 +78,7 @@ describe('Integration Tests', () => {
     const updateRes = await SELF.fetch('http://example.com/users/api/me/profile', {
       method: 'POST',
       headers: {
-        Cookie: `session_id=${encryptedCookie}`,
+        Cookie: `__Host-session_id=${encryptedCookie}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ name: 'Updated Name' }),
@@ -91,7 +91,7 @@ describe('Integration Tests', () => {
     // Verify update
     const meRes = await SELF.fetch('http://example.com/users/api/me', {
       headers: {
-        Cookie: `session_id=${encryptedCookie}`,
+        Cookie: `__Host-session_id=${encryptedCookie}`,
       },
     });
 
@@ -128,7 +128,7 @@ describe('Integration Tests', () => {
 
     // List credentials
     const listRes = await SELF.fetch('http://example.com/users/api/me/credentials', {
-      headers: { Cookie: `session_id=${encryptedCookie}` },
+      headers: { Cookie: `__Host-session_id=${encryptedCookie}` },
     });
     const credentials = (await listRes.json()) as any[];
     expect(credentials.length).toBe(2);
@@ -137,7 +137,7 @@ describe('Integration Tests', () => {
     // The request must name the login to remove, not only its provider.
     const providerOnly = await SELF.fetch('http://example.com/users/api/me/credentials', {
       method: 'DELETE',
-      headers: { Cookie: `session_id=${encryptedCookie}`, 'Content-Type': 'application/json' },
+      headers: { Cookie: `__Host-session_id=${encryptedCookie}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ provider: 'twitch' }),
     });
     expect(providerOnly.status).toBe(400);
@@ -145,7 +145,7 @@ describe('Integration Tests', () => {
     // A login of this provider that isn't this user's is not found.
     const notMine = await SELF.fetch('http://example.com/users/api/me/credentials', {
       method: 'DELETE',
-      headers: { Cookie: `session_id=${encryptedCookie}`, 'Content-Type': 'application/json' },
+      headers: { Cookie: `__Host-session_id=${encryptedCookie}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ provider: 'twitch', subject_id: 'someone-else' }),
     });
     expect(notMine.status).toBe(404);
@@ -154,7 +154,7 @@ describe('Integration Tests', () => {
     const deleteRes = await SELF.fetch('http://example.com/users/api/me/credentials', {
       method: 'DELETE',
       headers: {
-        Cookie: `session_id=${encryptedCookie}`,
+        Cookie: `__Host-session_id=${encryptedCookie}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ provider: 'twitch', subject_id: subjectOf('twitch') }),
@@ -165,7 +165,7 @@ describe('Integration Tests', () => {
     const deleteLastRes = await SELF.fetch('http://example.com/users/api/me/credentials', {
       method: 'DELETE',
       headers: {
-        Cookie: `session_id=${encryptedCookie}`,
+        Cookie: `__Host-session_id=${encryptedCookie}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ provider: 'google', subject_id: subjectOf('google') }),
@@ -184,7 +184,7 @@ describe('Integration Tests', () => {
       await userStub.addCredential('atproto', did);
     }
     const { sessionId } = await userStub.createSession({ provider: 'atproto' });
-    const cookie = `session_id=${await cookieManager.encrypt(`${sessionId}:${doId}`)}`;
+    const cookie = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${doId}`)}`;
 
     const res = await SELF.fetch('http://example.com/users/api/me/credentials', {
       method: 'DELETE',
@@ -214,7 +214,7 @@ describe('Integration Tests', () => {
     const encryptedCookie = await cookieManager.encrypt(`${sessionId}:${doId}`);
     const res = await SELF.fetch('http://example.com/users/me/avatar', {
       headers: {
-        Cookie: `session_id=${encryptedCookie}`,
+        Cookie: `__Host-session_id=${encryptedCookie}`,
       },
     });
 
@@ -238,7 +238,7 @@ describe('Integration Tests', () => {
     const logoutRes = await SELF.fetch('http://example.com/users/logout', {
       method: 'POST', // GET only shows a confirmation page (see logout.spec.ts)
       headers: {
-        Cookie: `session_id=${encryptedCookie}`,
+        Cookie: `__Host-session_id=${encryptedCookie}`,
       },
       redirect: 'manual', // Don't follow the redirect to /
     });
@@ -247,7 +247,7 @@ describe('Integration Tests', () => {
     expect(logoutRes.headers.get('Location')).toBe('/');
     // Check Set-Cookie clears the session
     const setCookie = logoutRes.headers.get('Set-Cookie');
-    expect(setCookie).toContain('session_id=;');
+    expect(setCookie).toContain('__Host-session_id=;');
 
     // 3. Verify session is actually deleted in DO
     const validData = await stub.validateSession(sessionId);
@@ -270,7 +270,7 @@ describe('Integration Tests', () => {
     // 3. Try to access a page with the stale cookie
     const res = await SELF.fetch('http://example.com/users/profile', {
       headers: {
-        Cookie: `session_id=${encryptedCookie}`,
+        Cookie: `__Host-session_id=${encryptedCookie}`,
       },
       redirect: 'manual',
     });
@@ -278,7 +278,7 @@ describe('Integration Tests', () => {
     // Should be redirected to clear the cookie
     expect(res.status).toBe(302);
     const cookies = res.headers.getSetCookie();
-    const sessionCookieClear = cookies.find((c) => c.startsWith('session_id=;'));
+    const sessionCookieClear = cookies.find((c) => c.startsWith('__Host-session_id=;'));
     expect(sessionCookieClear).toBeDefined();
     expect(sessionCookieClear).toContain('Max-Age=0');
   });
@@ -375,7 +375,7 @@ describe('Integration Tests', () => {
 
     const res = await SELF.fetch('http://example.com/users/profile', {
       headers: {
-        Cookie: `session_id=${encryptedCookie}`,
+        Cookie: `__Host-session_id=${encryptedCookie}`,
       },
     });
 
@@ -406,7 +406,7 @@ describe('Integration Tests', () => {
 
     const res = await SELF.fetch('http://example.com/users/profile', {
       headers: {
-        Cookie: `session_id=${encryptedCookie}`,
+        Cookie: `__Host-session_id=${encryptedCookie}`,
       },
     });
 
@@ -444,7 +444,7 @@ describe('Integration Tests', () => {
     await userStub.updateProfile({ name: 'Power Strip Tester' });
     const encryptedCookie = await cookieManager.encrypt(`${sessionId}:${id.toString()}`);
     const signedIn = await SELF.fetch('http://example.com/', {
-      headers: { Cookie: `session_id=${encryptedCookie}` },
+      headers: { Cookie: `__Host-session_id=${encryptedCookie}` },
     });
     expect(await signedIn.text()).toContain('auth-state="signed-in"');
     expect(signedIn.headers.get('Cache-Control')).toMatch(/\b(private|no-store)\b/);

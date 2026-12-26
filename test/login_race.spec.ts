@@ -48,7 +48,7 @@ describe('a login method removed while a login with it is in flight', () => {
 
     const res = await logIn('race-read');
     expect(res.status).toBe(409);
-    expect(cookieValue(res, 'session_id')).toBe('');
+    expect(cookieValue(res, '__Host-session_id')).toBe('');
     expect(await credentials().get('race-read')).toBeNull();
   });
 
@@ -65,7 +65,7 @@ describe('a login method removed while a login with it is in flight', () => {
 
     const res = await logIn('race-session');
     expect(res.status).toBe(409);
-    expect(cookieValue(res, 'session_id')).toBe('');
+    expect(cookieValue(res, '__Host-session_id')).toBe('');
     expect(await credentials().get('race-session')).toBeNull();
     // The session created in the race was deleted again.
     expect(raced).toBeDefined();
