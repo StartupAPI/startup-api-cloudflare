@@ -23,6 +23,11 @@ import type { Entitlements } from '../entitlements/types';
 import type { StartupAPIEnv } from '../StartupAPIEnv';
 import type { CookieManager } from '../CookieManager';
 import { clearFlowCookie, flowExpired, readCookie, setFlowCookie } from './flowCookie';
+import { fetchExternal } from '../externalFetch';
+import { readJsonLimited, readTextPreview } from '../limitedBody';
+
+/** Largest token or profile response we read from a login provider (Patreon's identity with its memberships is the biggest). */
+const MAX_PROVIDER_RESPONSE_BYTES = 1024 * 1024;
 
 /**
  * Per-request context handed to a provider's flow hooks. Carries everything needed to run an
@@ -362,11 +367,11 @@ export abstract class OAuthProvider {
   }
 
   protected async fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
-    const response = await fetch(url, options);
+    const response = await fetchExternal(url, options);
     if (!response.ok) {
-      const text = await response.text();
+      const text = await readTextPreview(response);
       throw new OAuthHttpError(`Failed to fetch ${url}: ${response.status} ${response.statusText} - ${text}`, response.status, text);
     }
-    return response.json() as Promise<T>;
+    return readJsonLimited<T>(response, MAX_PROVIDER_RESPONSE_BYTES);
   }
 }

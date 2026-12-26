@@ -17,6 +17,7 @@ import { Plan } from '../billing/Plan';
 import { AdminUserUpdateSchema, USER_NAME_MAX_LENGTH } from '../schemas/user';
 import { ACCOUNT_NAME_MAX_LENGTH, SystemAccountSchema, MemberSchema } from '../schemas/account';
 import { ImpersonateSchema } from '../schemas/admin';
+import { MAX_API_BODY_BYTES, MAX_ASSET_PAGE_BYTES, readJsonLimited, readTextLimited } from '../limitedBody';
 import { Feature } from '../features/Feature';
 import { resolveAccountFeatures, resolveUserFeatures } from '../features/resolve';
 
@@ -138,7 +139,7 @@ export async function handleAdmin(
     const response = await env.ASSETS.fetch(newRequest);
     if (!response.ok) return response;
 
-    let html = await response.text();
+    let html = await readTextLimited(response, MAX_ASSET_PAGE_BYTES);
     html = html.replace(/\{\{ssr:([a-z0-9_]+)\}\}/g, (match, key) => {
       const replacements: Record<string, string> = {
         plans_json: JSON.stringify(Plan.getAll()).replace(/"/g, '&quot;'),
@@ -204,7 +205,7 @@ export async function handleAdmin(
             return Response.json(await systemStub.deleteUser(userId));
           }
           if (request.method === 'PATCH' || request.method === 'PUT') {
-            const data = await request.json();
+            const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
             const validatedData = AdminUserUpdateSchema.parse(data);
             return Response.json(await systemStub.updateUser(userId, validatedData));
           }
@@ -220,7 +221,7 @@ export async function handleAdmin(
         if (parts.length === 1) {
           if (request.method === 'GET') return Response.json(await systemStub.listAccounts(url.searchParams.get('q') || undefined));
           if (request.method === 'POST') {
-            const data = await request.json();
+            const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
             const validatedData = SystemAccountSchema.pick({ name: true, plan: true, ownerId: true }).strict().parse(data);
             return Response.json(await systemStub.registerAccount(validatedData));
           }
@@ -233,7 +234,7 @@ export async function handleAdmin(
             return Response.json({ ...row, ...account, id: accountId });
           }
           if (request.method === 'PUT') {
-            const data = await request.json();
+            const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
             const validatedData = SystemAccountSchema.pick({ name: true, plan: true }).partial().strict().parse(data);
             return Response.json(await systemStub.updateAccount(accountId, validatedData));
           }
@@ -250,19 +251,19 @@ export async function handleAdmin(
               return Response.json(members.map((m: any) => ({ ...m, user: users.find((u: any) => u.id === m.user_id) ?? null })));
             }
             if (request.method === 'POST') {
-              const data = await request.json();
+              const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
               const { user_id, role } = MemberSchema.parse(data);
               return Response.json(await accountStub.addMember(user_id, role));
             }
           } else if (parts.length === 4 && request.method === 'DELETE') {
             return Response.json(await accountStub.removeMember(parts[3]));
           } else if (parts.length === 4 && request.method === 'PATCH') {
-            const { role } = MemberSchema.pick({ role: true }).parse(await request.json());
+            const { role } = MemberSchema.pick({ role: true }).parse(await readJsonLimited(request, MAX_API_BODY_BYTES));
             return Response.json(await accountStub.updateMemberRole(parts[3], role));
           }
         }
       } else if (parts[0] === 'impersonate' && request.method === 'POST') {
-        const body = await request.json();
+        const body = await readJsonLimited(request, MAX_API_BODY_BYTES);
         const data = ImpersonateSchema.parse(body);
         const user_id = data.user_id || data.userId;
         if (!user_id) return new Response('Missing user_id', { status: 400 });

@@ -1,3 +1,4 @@
+import { fetchExternal } from '../externalFetch';
 /**
  * Avatar image pipeline: every user and account avatar — uploaded or fetched from an OAuth provider —
  * goes through {@link processAvatar} before it is stored, and is served through {@link avatarResponse}.
@@ -155,7 +156,7 @@ export async function readAvatarUpload(request: Request): Promise<ArrayBuffer> {
 export async function fetchAvatar(url: string): Promise<ArrayBuffer | null> {
   const parsed = new URL(url);
   if (parsed.protocol !== 'https:') return null;
-  const res = await fetch(parsed.toString(), { redirect: 'follow' });
+  const res = await fetchExternal(parsed, { redirect: 'follow' });
   if (!res.ok) {
     await res.body?.cancel();
     return null;

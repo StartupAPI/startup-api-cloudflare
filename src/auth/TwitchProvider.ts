@@ -2,6 +2,7 @@ import type { StartupAPIEnv } from '../StartupAPIEnv';
 import type { ProviderOptions } from '../schemas/config';
 
 import { OAuthProvider, OAuthTokenResponse, UserProfile } from './OAuthProvider';
+import { fetchExternal } from '../externalFetch';
 
 export class TwitchProvider extends OAuthProvider {
   static create(env: StartupAPIEnv, redirectBase: string, options?: ProviderOptions): TwitchProvider | null {
@@ -33,7 +34,7 @@ export class TwitchProvider extends OAuthProvider {
   }
 
   async revokeToken(token: string): Promise<void> {
-    const res = await fetch('https://id.twitch.tv/oauth2/revoke', {
+    const res = await fetchExternal('https://id.twitch.tv/oauth2/revoke', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ client_id: this.clientId, token }),

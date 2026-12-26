@@ -44,6 +44,27 @@ const MARKUP_ONLY_IN_HTML_TAG = [
 
 const INJECTION_SYNTAX = ['error', ...RAW_HTML_ONLY_CONSTANTS, ...MARKUP_ONLY_IN_HTML_TAG];
 
+/**
+ * Bodies are read with a size cap (src/limitedBody.ts), and requests to servers we don't control go
+ * through fetchExternal (src/externalFetch.ts), which requires https: and sets a timeout.
+ */
+const BOUNDED_IO = [
+  {
+    selector: 'CallExpression[arguments.length=0] > MemberExpression.callee[property.name=/^(json|text|formData|blob)$/]',
+    message: 'This reads a body of any size into memory. Use readJsonLimited / readTextLimited / readTextPreview from src/limitedBody.ts.',
+  },
+  {
+    selector: 'CallExpression[callee.name="fetch"]',
+    message: 'Use fetchExternal (src/externalFetch.ts) for outside servers: it requires https: and sets a timeout.',
+  },
+  {
+    selector: 'MemberExpression[object.name=/^(globalThis|self|window)$/][property.name="fetch"]',
+    message: 'Use fetchExternal (src/externalFetch.ts) for outside servers: it requires https: and sets a timeout.',
+  },
+];
+
+const SERVER_SYNTAX = [...INJECTION_SYNTAX, ...BOUNDED_IO];
+
 /** Sinks such as innerHTML and insertAdjacentHTML only accept a safeHtml`` template. */
 const SINK_OPTIONS = { escape: { taggedTemplates: ['safeHtml'], methods: [] } };
 
@@ -107,6 +128,13 @@ export default [
   {
     // The server: every page and fragment it builds.
     files: ['src/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': SERVER_SYNTAX,
+    },
+  },
+  {
+    // The one file that calls the global fetch and the one that reads bodies.
+    files: ['src/externalFetch.ts', 'src/limitedBody.ts'],
     rules: {
       'no-restricted-syntax': INJECTION_SYNTAX,
     },

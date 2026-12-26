@@ -14,6 +14,8 @@
  */
 
 import { dpopFetch } from './crypto';
+import { fetchExternal } from '../../externalFetch';
+import { readJsonLimited, readTextLimited } from '../../limitedBody';
 
 const DID_PREFIX = /^did:(plc|web):/;
 
@@ -42,10 +44,16 @@ export interface ResolverOptions {
 const DEFAULT_PLC_URL = 'https://plc.directory';
 const DEFAULT_DOH_URL = 'https://cloudflare-dns.com/dns-query';
 
+/** Largest discovery document (DID document, PLC entry, server metadata, DoH answer) we read. */
+const MAX_DISCOVERY_BYTES = 64 * 1024;
+
 async function fetchJson(url: string, init?: RequestInit): Promise<any> {
-  const res = await fetch(url, init);
-  if (!res.ok) throw new Error(`Request to ${url} failed: ${res.status} ${res.statusText}`);
-  return res.json();
+  const res = await fetchExternal(url, init);
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new Error(`Request to ${url} failed: ${res.status} ${res.statusText}`);
+  }
+  return readJsonLimited(res, MAX_DISCOVERY_BYTES);
 }
 
 /** Resolve a handle to a DID via the HTTPS well-known method, falling back to DNS TXT over DoH. */
@@ -56,9 +64,9 @@ async function resolveHandleToDid(handle: string, options: ResolverOptions): Pro
   // this method (and break resolution for *.bsky.social handles, which have no `_atproto` DNS record).
   // With `'manual'`, a redirected response is not followed and `res.ok` is false, so we fall through.
   try {
-    const res = await fetch(`https://${handle}/.well-known/atproto-did`, { redirect: 'manual' });
+    const res = await fetchExternal(`https://${handle}/.well-known/atproto-did`, { redirect: 'manual' });
     if (res.ok) {
-      const did = (await res.text()).trim();
+      const did = (await readTextLimited(res, 1024)).trim();
       if (DID_PREFIX.test(did)) return did;
     }
   } catch {
@@ -171,10 +179,12 @@ export async function fetchProfile(pds: string, did: string, handle?: string): P
     url.searchParams.set('collection', 'app.bsky.actor.profile');
     url.searchParams.set('rkey', 'self');
 
-    const res = await fetch(url.toString());
+    const res = await fetchExternal(url);
     if (!res.ok) return { name: handle };
 
-    const data = (await res.json()) as { value?: { displayName?: string; avatar?: { ref?: { $link?: string } } } };
+    const data = (await readJsonLimited(res, MAX_DISCOVERY_BYTES)) as {
+      value?: { displayName?: string; avatar?: { ref?: { $link?: string } } };
+    };
     const value = data.value ?? {};
     let picture: string | undefined;
     const cid = value.avatar?.ref?.$link;
@@ -205,7 +215,7 @@ export async function fetchSession(
     const url = new URL('/xrpc/com.atproto.server.getSession', pds);
     const { res } = await dpopFetch(url.toString(), { method: 'GET' }, dpopKey, undefined, accessToken);
     if (!res.ok) return {};
-    const data = (await res.json()) as { handle?: string; email?: string; emailConfirmed?: boolean };
+    const data = (await readJsonLimited(res, MAX_DISCOVERY_BYTES)) as { handle?: string; email?: string; emailConfirmed?: boolean };
     return { email: data.email, emailConfirmed: data.emailConfirmed, handle: data.handle };
   } catch {
     return {};

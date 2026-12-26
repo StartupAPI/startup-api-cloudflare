@@ -3,6 +3,7 @@ import { CookieManager } from '../CookieManager';
 import type { ProviderConfigs } from '../auth/providers';
 import { revokeCredentialTokens } from '../auth/revoke';
 import { getUserFromSession, checkAndClearStaleSession, isAdmin } from './utils';
+import { MAX_API_BODY_BYTES, readJsonLimited } from '../limitedBody';
 import { Plan } from '../billing/Plan';
 import { ProfileSelfUpdateSchema } from '../schemas/user';
 import { DeleteCredentialSchema } from '../schemas/credential';
@@ -79,7 +80,7 @@ export async function handleUpdateProfile(request: Request, env: StartupAPIEnv, 
   }
 
   try {
-    const profileData = await request.json();
+    const profileData = await readJsonLimited(request, MAX_API_BODY_BYTES);
     const validatedData = ProfileSelfUpdateSchema.parse(profileData);
     const userStub = env.USER.get(env.USER.idFromString(user.id));
     await userStub.updateProfile(validatedData);
@@ -113,7 +114,7 @@ export async function handleDeleteCredential(
   }
 
   try {
-    const data = await request.json();
+    const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
     const { provider, subject_id: subjectId } = DeleteCredentialSchema.parse(data);
     const userStub = env.USER.get(env.USER.idFromString(user.id));
 

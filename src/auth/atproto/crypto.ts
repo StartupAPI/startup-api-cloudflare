@@ -1,4 +1,5 @@
 import { readJsonLimited } from '../../limitedBody';
+import { fetchExternal } from '../../externalFetch';
 /**
  * Cryptographic primitives for the AT Protocol OAuth flow: base64url helpers, PKCE, and DPoP
  * (RFC 9449) proof generation. atproto OAuth requires PKCE and sender-constrained (DPoP-bound)
@@ -115,7 +116,7 @@ export async function dpopFetch(
     const headers = new Headers(init.headers);
     headers.set('DPoP', proof);
     if (accessToken) headers.set('Authorization', `DPoP ${accessToken}`);
-    const res = await fetch(url, { ...init, headers });
+    const res = await fetchExternal(url, { ...init, headers });
     const serverNonce = res.headers.get('DPoP-Nonce') ?? undefined;
 
     if ((res.status === 400 || res.status === 401) && serverNonce && attempt === 0) {

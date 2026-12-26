@@ -1,18 +1,28 @@
 /**
- * Read a response body without buffering more than a set number of bytes. Use it for responses from
- * servers we don't control (atproto authorization servers can be run by anyone): `res.json()` and
- * `res.text()` read a body of any size into memory first.
+ * Read a request or response body without buffering more than a set number of bytes. `.json()`,
+ * `.text()`, `.formData()` and `.blob()` read a body of any size into memory first, so `src/` never
+ * calls them (a lint rule in `eslint.config.mjs` enforces it): read every body with these functions,
+ * whether it comes from a visitor, a webhook, a server we don't control or our own assets.
  */
+
+/** Anything with a body: a Request or a Response. */
+type HasBody = Pick<Response, 'headers' | 'body'>;
+
+/** Largest JSON body a visitor may send to the API. The real ones are a few hundred bytes. */
+export const MAX_API_BODY_BYTES = 64 * 1024;
+
+/** Largest page template read from our own assets for server-side rendering. */
+export const MAX_ASSET_PAGE_BYTES = 4 * 1024 * 1024;
 
 export class BodyTooLargeError extends Error {
   constructor(maxBytes: number) {
-    super(`Response body is larger than ${maxBytes} bytes`);
+    super(`Body is larger than ${maxBytes} bytes`);
     this.name = 'BodyTooLargeError';
   }
 }
 
 /** Read up to `maxBytes`. With `truncate`, stop there and return what was read; otherwise throw. */
-async function readBytes(res: Response, maxBytes: number, truncate: boolean): Promise<{ bytes: Uint8Array; cut: boolean }> {
+async function readBytes(res: HasBody, maxBytes: number, truncate: boolean): Promise<{ bytes: Uint8Array; cut: boolean }> {
   const declared = Number(res.headers.get('Content-Length'));
   if (!truncate && Number.isFinite(declared) && declared > maxBytes) {
     await res.body?.cancel();
@@ -49,17 +59,17 @@ async function readBytes(res: Response, maxBytes: number, truncate: boolean): Pr
 }
 
 /** The body as text, or a {@link BodyTooLargeError} when it is larger than `maxBytes`. */
-export async function readTextLimited(res: Response, maxBytes: number): Promise<string> {
+export async function readTextLimited(res: HasBody, maxBytes: number): Promise<string> {
   return new TextDecoder().decode((await readBytes(res, maxBytes, false)).bytes);
 }
 
 /** The body parsed as JSON, or a {@link BodyTooLargeError} when it is larger than `maxBytes`. */
-export async function readJsonLimited<T = unknown>(res: Response, maxBytes: number): Promise<T> {
+export async function readJsonLimited<T = unknown>(res: HasBody, maxBytes: number): Promise<T> {
   return JSON.parse(await readTextLimited(res, maxBytes)) as T;
 }
 
 /** At most the first `maxBytes` of the body as text, for error messages; never throws for size. */
-export async function readTextPreview(res: Response, maxBytes = 1024): Promise<string> {
+export async function readTextPreview(res: HasBody, maxBytes = 1024): Promise<string> {
   const { bytes, cut } = await readBytes(res, maxBytes, true);
   return new TextDecoder().decode(bytes) + (cut ? '…' : '');
 }

@@ -8,6 +8,7 @@ import { Plan } from '../billing/Plan';
 import { USER_NAME_MAX_LENGTH } from '../schemas/user';
 import { safeHtml } from '../safeHtml';
 import { getUserFromSession, isAdmin } from './utils';
+import { MAX_API_BODY_BYTES, readTextLimited } from '../limitedBody';
 
 /** How long an invitation link stays valid. */
 export const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -78,7 +79,7 @@ export async function handleAccountInvitations(
   if (rest.length === 0 && request.method === 'POST') {
     let input: z.infer<typeof CreateInvitationSchema>;
     try {
-      const text = await request.text();
+      const text = await readTextLimited(request, MAX_API_BODY_BYTES);
       input = CreateInvitationSchema.parse(text ? JSON.parse(text) : {});
     } catch (e) {
       const message = e instanceof z.ZodError ? e.issues.map((issue) => issue.message).join('; ') : 'Invalid request';

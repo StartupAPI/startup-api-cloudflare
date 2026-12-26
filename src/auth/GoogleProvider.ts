@@ -2,6 +2,7 @@ import type { StartupAPIEnv } from '../StartupAPIEnv';
 import type { ProviderOptions } from '../schemas/config';
 
 import { OAuthProvider, OAuthTokenResponse, UserProfile } from './OAuthProvider';
+import { fetchExternal } from '../externalFetch';
 
 export class GoogleProvider extends OAuthProvider {
   static create(env: StartupAPIEnv, redirectBase: string, options?: ProviderOptions): GoogleProvider | null {
@@ -52,7 +53,7 @@ export class GoogleProvider extends OAuthProvider {
 
   /** Revoking a refresh token also ends the grant and its access tokens. */
   async revokeToken(token: string): Promise<void> {
-    const res = await fetch('https://oauth2.googleapis.com/revoke', {
+    const res = await fetchExternal('https://oauth2.googleapis.com/revoke', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ token }),
