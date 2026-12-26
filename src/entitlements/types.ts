@@ -15,6 +15,17 @@ export interface Entitlements {
   checked_at: number;
   /** How the latest refresh was triggered. */
   source: EntitlementSource;
+  /**
+   * The end of the period the user has already paid for (epoch ms), when the provider reports it
+   * (Patreon: the membership's next charge date). Bounds how long these entitlements are honored when
+   * they can't be refreshed. Null or absent when unknown.
+   */
+  paid_through?: number | null;
+  /**
+   * Set on the cached value written when entitlements could not be refreshed and the old ones ran out:
+   * the user has none, and the next refresh waits for the TTL (or the grace period with the TTL off).
+   */
+  lapsed?: true;
   /** Patreon-specific entitlement details (present only for the Patreon provider). */
   patreon?: PatreonEntitlement;
 }
@@ -29,4 +40,9 @@ export interface PatreonEntitlement {
   entitled_benefit_ids: string[];
   /** Currently-entitled amount in cents, if known. */
   pledge_amount_cents: number | null;
+  /**
+   * Earliest `next_charge_date` (epoch ms) among the counted paid memberships that grant something (active,
+   * or with entitled tiers). Null when there are none, or when one of them has no date.
+   */
+  next_charge_at?: number | null;
 }

@@ -285,7 +285,7 @@ Reading the table:
 
 - One refresh runs at a time for a login. A refresh token may work only once, so a second request waits for the first one's result instead of spending the token again.
 - The new tokens replace the old ones, encrypted; nothing else stored for that login changes.
-- If the provider refuses the refresh token (`invalid_grant`: revoked, expired or already used), the stored tokens are deleted and no more attempts are made. The user gets new ones by logging in again. Entitlements keep their last known value until then.
+- If the provider refuses the refresh token (`invalid_grant`: revoked, expired or already used), the stored tokens are deleted and no more attempts are made. The user gets new ones by logging in again. Until then their last known entitlements are honored only up to the end of the paid period plus `entitlementGrace` (see [Keeping entitlements fresh](#keeping-entitlements-fresh)).
 - Any other failure (a network error, a provider outage, a wrong client secret) leaves the tokens in place for the next attempt.
 
 Independently of the provider, StartupAPI keeps provider tokens only when something uses them and encrypts them at rest (see [Provider tokens and API access](#provider-tokens-and-api-access)), and keeps the login `state` in an encrypted, HttpOnly cookie.
@@ -625,6 +625,8 @@ Entitlements are fetched at login and then kept fresh per-provider via three mec
 - **TTL** (`entitlementTtl`) — lazily re-check on the request path when the cache is older than the duration, using the OAuth refresh token. **On by default** for entitlement providers: default **1 day for Patreon** (memberships change slowly; this backstops missed webhooks) and 15 min for other providers. Pass a Duration to tune it (`entitlementTtl: { hours: 6 }`), or `entitlementTtl: false` to disable (e.g. rely on the webhook only).
 - **Cron** (`entitlementCron: { schedule }`) — a scheduled re-sync of all of a provider's credentials. Off by default. The `scheduled()` handler is only present when at least one provider enables cron; you must also add a matching `triggers.crons` to your wrangler config.
 - **Webhook** (Patreon only, `entitlementWebhook: true`) — off by default. Provide `PATREON_WEBHOOK_SECRET` (a secret, in env) and point a Patreon webhook at `<your-worker-url>/users/webhooks/patreon` (signature verified with HMAC-MD5).
+
+When a refresh fails (the user revoked the app at the provider, the provider refused the token, or it is down), the last known entitlements are honored for a limited time only: until the end of the period the user has paid for, plus a grace period (`entitlementGrace`, a Duration, default 3 days). For Patreon the paid period ends at the earliest next charge date among the paid memberships that grant something; free memberships have no paid period and don't count. Without one (entitlements cached by an older version, only free memberships, or a paid membership with no date), the grace period counts from the last successful check. After that the user has no entitlements until a refresh succeeds or they log in again; a failed refresh is then retried after the TTL, not on every request. With `entitlementTtl: false` (webhook-only), the cache is trusted until it would lapse, then re-checked the same way, and retried once per grace period.
 
 Set `providers.patreon.campaignId` to count only memberships of your campaign. Without it, an active pledge to any creator counts. With it, a membership of another campaign, or one whose campaign Patreon doesn't name, is ignored.
 

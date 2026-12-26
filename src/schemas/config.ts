@@ -89,6 +89,12 @@ export const ProviderOptionsObjectSchema = z.object({
    * Duration to tune the interval, or `false` to disable (e.g. rely on the webhook only).
    */
   entitlementTtl: z.union([DurationSchema, z.literal(false)]).optional(),
+  /**
+   * How long cached entitlements are still honored when they can't be refreshed (the provider is down,
+   * or the user revoked the app): past the end of the paid period the provider reported, or past the
+   * last successful check when it reported none. Default 3 days.
+   */
+  entitlementGrace: DurationSchema.optional(),
   /** Update entitlements from provider webhooks (Patreon only). Off by default. */
   entitlementWebhook: z.boolean().optional(),
   /** Periodically re-sync all of this provider's entitlements via a scheduled() handler. Off by default. */
@@ -206,6 +212,7 @@ export type StartupAPIConfig = z.input<typeof StartupAPIConfigSchema>;
 /** Normalized per-provider entitlement freshness after resolving the config forms and defaults. */
 export interface ResolvedFreshness {
   ttl: { enabled: boolean; ms: number };
+  graceMs: number;
   cron: { enabled: boolean; schedule: string };
   webhook: { enabled: boolean };
 }

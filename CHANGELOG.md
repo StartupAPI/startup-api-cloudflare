@@ -4,6 +4,20 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## 0.13.25
+
+### Security
+
+- Cached entitlements stop counting when they can't be refreshed for long. Before, a patron who cancelled and revoked the app at Patreon kept their tier and benefits, and any access gated on them, with no time limit: every failed refresh fell back to the last known value. Now the cached value is honored until the end of the period Patreon says they paid for (the earliest next charge date among the paid memberships that grant something; free memberships don't count) plus a grace period, then dropped until a refresh succeeds or they log in again. This applies with `entitlementTtl: false` too. Once dropped, a failing refresh is retried after the TTL (or the grace period), not on every request.
+
+### Added
+
+- `entitlementGrace` provider option (a Duration, default 3 days): how long past the end of the paid period cached entitlements are honored when they can't be refreshed.
+
+### Upgrade notes
+
+- Entitlements cached before this version carry no paid-through date. If a user's entitlements can't be refreshed, they lapse 3 days (or `entitlementGrace`) after their last successful check. Users whose refreshes work are not affected, and logging in again restores them.
+
 ## 0.13.24
 
 ### Added

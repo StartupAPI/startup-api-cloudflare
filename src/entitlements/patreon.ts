@@ -6,7 +6,7 @@ import type { PatreonEntitlement } from './types';
  * The relevant request is:
  *   GET /api/oauth2/v2/identity
  *     ?include=memberships,memberships.currently_entitled_tiers,memberships.currently_entitled_tiers.benefits
- *     &fields[member]=patron_status,currently_entitled_amount_cents
+ *     &fields[member]=patron_status,currently_entitled_amount_cents,next_charge_date
  *     &fields[tier]=title&fields[benefit]=title
  *
  * The response carries the user in `data`, with `data.relationships.memberships.data` listing member
@@ -23,6 +23,7 @@ export function parsePatreonIdentity(json: any, campaignId?: string): PatreonEnt
     entitled_tier_ids: [],
     entitled_benefit_ids: [],
     pledge_amount_cents: null,
+    next_charge_at: null,
   };
 
   if (!json || typeof json !== 'object' || !json.data) return empty;
@@ -42,6 +43,10 @@ export function parsePatreonIdentity(json: any, campaignId?: string): PatreonEnt
   const benefitIds = new Set<string>();
   let patronStatus: PatreonEntitlement['patron_status'] = null;
   let pledgeAmount: number | null = null;
+  // The earliest next charge among the paid memberships that grant something: the cached value can't be
+  // trusted past the first one to lapse. Unknown (null) if any of them has no date.
+  let nextChargeAt: number | null = null;
+  let nextChargeUnknown = false;
 
   for (const memberRef of membershipRefs) {
     const member = resolve(memberRef);
@@ -65,6 +70,16 @@ export function parsePatreonIdentity(json: any, campaignId?: string): PatreonEnt
     }
 
     const tierRefs: any[] = member.relationships?.currently_entitled_tiers?.data ?? [];
+
+    // A free membership ($0, so no charge and no date) has no paid period to wait for: it doesn't
+    // extend or shorten anything. With only free ones, the grace period counts from the last check.
+    const isFree = amount === 0 && status !== 'active_patron';
+    if (!isFree && (status === 'active_patron' || tierRefs.length > 0)) {
+      const nextCharge = member.attributes?.next_charge_date;
+      const nextChargeMs = typeof nextCharge === 'string' ? Date.parse(nextCharge) : NaN;
+      if (!Number.isFinite(nextChargeMs)) nextChargeUnknown = true;
+      else if (nextChargeAt === null || nextChargeMs < nextChargeAt) nextChargeAt = nextChargeMs;
+    }
     for (const tierRef of tierRefs) {
       if (tierRef?.id == null) continue;
       tierIds.add(String(tierRef.id));
@@ -82,5 +97,6 @@ export function parsePatreonIdentity(json: any, campaignId?: string): PatreonEnt
     entitled_tier_ids: [...tierIds],
     entitled_benefit_ids: [...benefitIds],
     pledge_amount_cents: pledgeAmount,
+    next_charge_at: nextChargeUnknown ? null : nextChargeAt,
   };
 }
