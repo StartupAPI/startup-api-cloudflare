@@ -112,7 +112,7 @@ export async function handleSSR(
         ? `(from ${data.profile.provider.charAt(0).toUpperCase() + data.profile.provider.slice(1)})`
         : '',
       nav_account_display: account && (account.role === 1 || data.is_admin) ? 'display: block;' : 'display: none;',
-      credentials_list_html: String(renderCredentialsList(credentials, data.credential?.provider)),
+      credentials_list_html: String(renderCredentialsList(credentials, data.credential)),
       link_credentials_html: String(renderLinkCredentialsList(getActiveProviders(env, providerConfigs), url.href)),
     };
 
@@ -187,13 +187,19 @@ export function renderSSR(template: string, replacements: Record<string, string>
   });
 }
 
-function renderCredentialsList(credentials: any[], currentProvider?: string): SafeMarkup {
+/** Whether a listed login is the one this session was created with. */
+function isCurrentLogin(c: { provider: string; subject_id: unknown }, current?: { provider?: string; subject_id?: unknown }): boolean {
+  if (!current?.provider || c.provider !== current.provider) return false;
+  return current.subject_id == null || String(c.subject_id) === String(current.subject_id);
+}
+
+function renderCredentialsList(credentials: any[], current?: { provider?: string; subject_id?: unknown }): SafeMarkup {
   if (!credentials || credentials.length === 0) {
     return safeHtml`<p>No credentials linked.</p>`;
   }
 
   return safeHtml`${credentials.map((c) => {
-    const isCurrent = c.provider === currentProvider;
+    const isCurrent = isCurrentLogin(c, current);
     const locked =
       isCurrent || credentials.length === 1
         ? safeHtml`disabled title="${isCurrent ? 'Cannot remove the method you are currently logged in with' : 'Cannot remove your last login method'}"`
@@ -212,7 +218,7 @@ function renderCredentialsList(credentials: any[], currentProvider?: string): Sa
             <div style="font-size: 0.8rem; color: #666;">${credentialIdentifier(c)}</div>
           </div>
         </div>
-        <button class="remove-btn" data-provider="${c.provider}" onclick="removeCredential(this.dataset.provider)" ${locked}>
+        <button class="remove-btn" data-provider="${c.provider}" data-subject-id="${c.subject_id}" data-label="${c.handle ? `@${c.handle}` : c.email || c.subject_id}" onclick="removeCredential(this.dataset)" ${locked}>
           Remove
         </button>
       </div>
