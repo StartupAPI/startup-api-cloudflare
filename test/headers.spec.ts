@@ -1,6 +1,7 @@
 import { env, SELF } from 'cloudflare:test';
 import { describe, it, expect, vi } from 'vitest';
 import { CookieManager } from '../src/CookieManager';
+import { isStartupAPIHeaderName } from '../src/createStartupAPI';
 
 describe('Custom Headers Tests', () => {
   const cookieManager = new CookieManager(env.SESSION_SECRET);
@@ -180,6 +181,51 @@ describe('Custom Headers Tests', () => {
       expect(outbound.headers.get('X-Other_Header')).toBe('kept');
     } finally {
       fetchSpy.mockRestore();
+    }
+  });
+
+  it('should strip every separator spelling an origin could fold into an X-StartupAPI header', async () => {
+    // Every character RFC 9110 allows in a header name besides letters and digits, plus no separator.
+    const separators = ['-', '_', '.', '!', '#', '$', '%', '&', "'", '*', '+', '^', '`', '|', '~', ''];
+    const names = [
+      'User-Id',
+      'Account-Id',
+      'Entitlements',
+      'Features',
+      'Origin-Secret',
+      'Authenticated',
+      'Login-Provider',
+      'Patreon-Active',
+    ];
+    const forged: Record<string, string> = {};
+    for (const sep of separators) {
+      for (const name of names) forged[['X', 'StartupAPI', ...name.split('-')].join(sep)] = 'forged';
+      forged[`x${sep}STARTUPAPI${sep}anything`] = 'forged';
+    }
+    forged['X-Other.Header'] = 'kept';
+    forged['X-Startups-Id'] = 'kept';
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('OK', { status: 200 }));
+    try {
+      const res = await SELF.fetch('http://example.com/forged-separators', { headers: forged });
+      expect(res.status).toBe(200);
+
+      const outbound = fetchSpy.mock.calls.at(-1)![0] as Request;
+      const forgedLeft = [...outbound.headers.entries()].filter(([, v]) => v === 'forged').map(([n]) => n);
+      expect(forgedLeft).toEqual([]);
+      expect(outbound.headers.get('X-Other.Header')).toBe('kept');
+      expect(outbound.headers.get('X-Startups-Id')).toBe('kept');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('isStartupAPIHeaderName ignores case and every non-alphanumeric character', () => {
+    for (const name of ['X-StartupAPI-User-Id', 'x_startupapi_user_id', 'X.StartupAPI.User.Id', 'XStartupAPIUserId', 'X~STARTUPAPI|x']) {
+      expect(isStartupAPIHeaderName(name), name).toBe(true);
+    }
+    for (const name of ['X-Startup-Id', 'StartupAPI-User-Id', 'X-Forwarded-For', 'Authorization']) {
+      expect(isStartupAPIHeaderName(name), name).toBe(false);
     }
   });
 

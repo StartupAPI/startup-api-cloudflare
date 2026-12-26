@@ -75,17 +75,30 @@ const originFetch = (env: StartupAPIEnv, request: Request): Promise<Response> =>
 const hasOrigin = (env: StartupAPIEnv, resolver?: OriginResolver): boolean => !!resolver || !!env.ORIGIN || !!env.ORIGIN_URL;
 
 /**
- * Remove every `X-StartupAPI-*` header the visitor sent. The origin trusts these headers for identity,
- * so it must only ever see the ones this worker sets; a client-supplied `X-StartupAPI-User-Id` would
- * otherwise reach it unchanged whenever the worker doesn't overwrite it (logged out, no current account,
- * bypass paths).
+ * True for any header name that an origin could read as one of the `X-StartupAPI-*` headers.
  *
- * Underscore spellings (`X_StartupAPI_User_Id`) go too: CGI-style stacks (PHP, WSGI, Rack) turn `-` and
- * `_` alike into `HTTP_X_STARTUPAPI_USER_ID`, so the origin would read a forged one as ours.
+ * Origins don't agree on how header names compare: CGI-style stacks (PHP, WSGI, Rack) turn `-` and `_`
+ * alike into `HTTP_X_STARTUPAPI_USER_ID`, and other servers and frameworks fold more punctuation, or
+ * drop it, when they map names to variables. So the check ignores case and every character that is not
+ * a letter or a digit: `X-StartupAPI-User-Id`, `X_StartupAPI_User_Id`, `X.StartupAPI.User.Id` and
+ * `XStartupAPIUserId` all match. Matching too much only drops a header no real client sends.
+ */
+export function isStartupAPIHeaderName(name: string): boolean {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .startsWith('xstartupapi');
+}
+
+/**
+ * Remove every header the visitor sent that the origin could read as an `X-StartupAPI-*` header (see
+ * isStartupAPIHeaderName). The origin trusts these headers for identity, so it must only ever see the
+ * ones this worker sets; a client-supplied `X-StartupAPI-User-Id` would otherwise reach it unchanged
+ * whenever the worker doesn't overwrite it (logged out, no current account, bypass paths).
  */
 function stripStartupAPIHeaders(headers: Headers): void {
   for (const name of [...headers.keys()]) {
-    if (name.replace(/_/g, '-').startsWith('x-startupapi-')) headers.delete(name);
+    if (isStartupAPIHeaderName(name)) headers.delete(name);
   }
 }
 
