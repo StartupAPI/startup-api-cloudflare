@@ -402,6 +402,11 @@ export class UserDO extends DurableObject {
     }
   }
 
+  /** Whether the copy lists any account: login creates a personal account for a user with none. */
+  async hasMemberships(): Promise<boolean> {
+    return !!this.sql.exec('SELECT 1 FROM memberships LIMIT 1').next().value;
+  }
+
   async addMembership(account_id: string, role: number, is_current?: boolean): Promise<{ success: boolean }> {
     if (is_current) {
       this.sql.exec('UPDATE memberships SET is_current = 0');

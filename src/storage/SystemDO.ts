@@ -93,11 +93,6 @@ export class SystemDO extends DurableObject {
     return Array.from(this.sql.exec(`SELECT ${ACCOUNT_INDEX_COLUMNS} FROM accounts WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids));
   }
 
-  async getUserMemberships(userId: string): Promise<any[]> {
-    const userStub = this.env.USER.get(this.env.USER.idFromString(userId));
-    return await userStub.getMemberships();
-  }
-
   async getUser(userId: string): Promise<any> {
     try {
       const userStub = this.env.USER.get(this.env.USER.idFromString(userId));

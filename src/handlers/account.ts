@@ -6,6 +6,7 @@ import { AccountDO } from '../storage/AccountDO';
 import { AccountSelfUpdateSchema, MemberSchema, SwitchAccountSchema } from '../schemas/account';
 import { avatarErrorResponse, avatarResponse, processAvatar, readAvatarUpload } from '../images/avatar';
 import { resolveUsersPath } from '../usersPath';
+import { memberRole, verifiedMemberships } from '../accounts/membership';
 
 export async function handleMyAccounts(request: Request, env: StartupAPIEnv, cookieManager: CookieManager): Promise<Response> {
   const user = await getUserFromSession(request, env, cookieManager);
@@ -14,11 +15,8 @@ export async function handleMyAccounts(request: Request, env: StartupAPIEnv, coo
   }
 
   try {
-    const id = env.USER.idFromString(user.id);
-    const userStub = env.USER.get(id);
-
-    // Fetch memberships
-    const memberships = await userStub.getMemberships();
+    // Each confirmed by its account: the user's own copy can list an account they have left.
+    const memberships = await verifiedMemberships(env, user.id);
 
     const accounts = await Promise.all(
       memberships.map(async (m: any) => {
@@ -53,8 +51,8 @@ export async function handleSwitchAccount(request: Request, env: StartupAPIEnv, 
     const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
     const { account_id } = SwitchAccountSchema.parse(data);
 
-    const id = env.USER.idFromString(user.id);
-    const userStub = env.USER.get(id);
+    if ((await memberRole(env, account_id, user.id)) === null) throw new Error('Membership not found');
+    const userStub = env.USER.get(env.USER.idFromString(user.id));
     return Response.json(await userStub.switchAccount(account_id));
   } catch (e) {
     return new Response(e instanceof Error ? e.message : String(e), { status: 400 });
@@ -72,11 +70,8 @@ export async function handleAccountDetails(
     return checkAndClearStaleSession(request, env, cookieManager, new Response('Unauthorized', { status: 401 }));
   }
 
-  const userStub = env.USER.get(env.USER.idFromString(user.id));
-  const memberships = await userStub.getMemberships();
-  const membership = memberships.find((m: any) => m.account_id === accountId);
-
-  const isAccountAdmin = membership && (membership as any).role === AccountDO.ROLE_ADMIN;
+  const role = await memberRole(env, accountId, user.id);
+  const isAccountAdmin = role === AccountDO.ROLE_ADMIN;
   const isSysAdmin = isAdmin(user, env);
 
   if (!isAccountAdmin && !isSysAdmin) {
@@ -88,7 +83,7 @@ export async function handleAccountDetails(
   if (request.method === 'GET') {
     const info = await accountStub.getInfo();
     const billing = await accountStub.getBillingInfo();
-    return Response.json({ ...info, billing, role: membership?.role });
+    return Response.json({ ...info, billing, role: role ?? undefined });
   }
 
   if (request.method === 'POST') {
@@ -123,12 +118,10 @@ export async function handleAccountImage(
   const user = await getUserFromSession(request, env, cookieManager);
   if (!user) return new Response('Unauthorized', { status: 401 });
 
-  const userStub = env.USER.get(env.USER.idFromString(user.id));
-  const memberships = await userStub.getMemberships();
-  const membership = memberships.find((m: any) => m.account_id === accountId);
+  const role = await memberRole(env, accountId, user.id);
 
-  // For viewing, we might allow any member to see account avatar
-  if (!membership && !isAdmin(user, env)) {
+  // Any member may see the account avatar.
+  if (role === null && !isAdmin(user, env)) {
     return new Response('Forbidden', { status: 403 });
   }
 
@@ -137,12 +130,16 @@ export async function handleAccountImage(
   try {
     if (request.method === 'PUT') {
       // Only admins can upload
-      if (membership?.role !== AccountDO.ROLE_ADMIN && !isAdmin(user, env)) {
+      if (role !== AccountDO.ROLE_ADMIN && !isAdmin(user, env)) {
         return new Response('Forbidden', { status: 403 });
       }
 
       try {
         const avatar = await processAvatar(env, await readAvatarUpload(request));
+        // The upload can take a while: check again that the uploader is still an admin.
+        if ((await memberRole(env, accountId, user.id)) !== AccountDO.ROLE_ADMIN && !isAdmin(user, env)) {
+          return new Response('Forbidden', { status: 403 });
+        }
         await accountStub.storeImage(type, avatar.bytes, avatar.contentType);
       } catch (e) {
         return avatarErrorResponse(e);
@@ -152,7 +149,7 @@ export async function handleAccountImage(
 
     if (request.method === 'DELETE') {
       // Only admins can delete
-      if (membership?.role !== AccountDO.ROLE_ADMIN && !isAdmin(user, env)) {
+      if (role !== AccountDO.ROLE_ADMIN && !isAdmin(user, env)) {
         return new Response('Forbidden', { status: 403 });
       }
 
@@ -181,11 +178,8 @@ export async function handleAccountMembers(
     return checkAndClearStaleSession(request, env, cookieManager, new Response('Unauthorized', { status: 401 }));
   }
 
-  const userStub = env.USER.get(env.USER.idFromString(user.id));
-  const memberships = await userStub.getMemberships();
-  const membership = memberships.find((m: any) => m.account_id === accountId);
-
-  const isAccountAdmin = membership && (membership as any).role === AccountDO.ROLE_ADMIN;
+  const role = await memberRole(env, accountId, user.id);
+  const isAccountAdmin = role === AccountDO.ROLE_ADMIN;
   const isSysAdmin = isAdmin(user, env);
 
   if (!isAccountAdmin && !isSysAdmin) {

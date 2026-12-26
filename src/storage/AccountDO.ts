@@ -252,6 +252,43 @@ export class AccountDO extends DurableObject {
     }
   }
 
+  /**
+   * The member's role in this account, or null when they are not a member. This table is the record:
+   * the copy of memberships in each UserDO is only an index of which accounts to ask, and its sync can
+   * fail or lose a race, so every decision about an account asks here (`src/accounts/membership.ts`).
+   *
+   * `mirroredRole` is what the caller read from the member's UserDO copy (undefined when it read none).
+   * When it differs, the copy is corrected (or the entry removed) while no other request runs in this
+   * account, so a member added at the same time is not removed by mistake.
+   */
+  async memberRole(userId: string, mirroredRole?: number): Promise<number | null> {
+    const role = this.readMemberRole(userId);
+    if (mirroredRole === undefined || mirroredRole === role) return role;
+
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const current = this.readMemberRole(userId);
+      try {
+        const userStub = this.env.USER.get(this.env.USER.idFromString(userId));
+        if (current === null) await userStub.deleteMembership(this.ctx.id.toString());
+        else await userStub.updateMembershipRole(this.ctx.id.toString(), current);
+      } catch (_e) {
+        console.error('Failed to correct the UserDO membership copy');
+      }
+      return current;
+    });
+  }
+
+  private readMemberRole(userId: string): number | null {
+    try {
+      const row = this.sql.exec('SELECT role FROM members WHERE user_id = ?', userId).next().value as any;
+      return row ? Number(row.role) : null;
+    } catch (e) {
+      // A deleted account (delete() wipes storage) has no members table until the object restarts.
+      if (e instanceof Error && e.message.includes('no such table')) return null;
+      throw e;
+    }
+  }
+
   async getMemberCount(): Promise<number> {
     const row = this.sql.exec('SELECT COUNT(*) AS count FROM members').next().value as any;
     return row ? Number(row.count) : 0;

@@ -9,6 +9,7 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 ### Security
 
 - `USERS_PATH` is read the same way everywhere, with its leading and trailing `/` added when missing. Before, a value such as `/auth` put the routes at `/authapi/...` and `/authauth/...`, outside the cross-origin (CSRF) check, which matched `/auth/`.
+- Membership in an account, and the member's role, are now always asked of the account. Each user also keeps a copy of their memberships, written after the account's own record, and every account permission check, the `X-StartupAPI-Account-Id` header and account features used to read that copy. When updating it failed or raced (a removal during an invitation acceptance, a deleted account), a removed or demoted admin kept managing the account and the origin kept receiving the account they had left. Now the copy only says which accounts to ask, and a stale entry is corrected when it is read. An account avatar upload also checks again, once the upload has arrived, that the uploader is still an admin.
 - The session cookies are renamed `__Host-session_id` and `__Host-backup_session_id`. With the `__Host-` prefix, a browser accepts them only from this exact host, over https, with `Path=/` and no `Domain`, so a page on a sibling subdomain (anything else under your registrable domain) can no longer set its own session cookie for your site. Cookies are now read in one place, and a cookie name sent more than once counts as absent, so a planted copy can't be chosen over the real one.
 
 ### Fixed

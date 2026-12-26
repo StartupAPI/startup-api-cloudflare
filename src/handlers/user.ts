@@ -12,6 +12,7 @@ import { resolveUserFeatures, enabledIds } from '../features/resolve';
 import { avatarErrorResponse, avatarResponse, processAvatar, readAvatarUpload } from '../images/avatar';
 
 import { DEFAULT_USERS_PATH } from '../usersPath';
+import { verifiedCurrentAccount } from '../accounts/membership';
 
 export async function handleMe(request: Request, env: StartupAPIEnv, cookieManager: CookieManager): Promise<Response> {
   const user = await getUserFromSession(request, env, cookieManager);
@@ -48,8 +49,8 @@ export async function handleMe(request: Request, env: StartupAPIEnv, cookieManag
     data.credentials = await userStub.listCredentials();
 
     // Fetch memberships to find current account
-    const memberships = await userStub.getMemberships();
-    const currentMembership = memberships.find((m: any) => m.is_current) || memberships[0];
+    // Confirmed by the account: the user's own copy can still list an account they have left.
+    const currentMembership = await verifiedCurrentAccount(env, doId);
 
     // Feature flags enabled for this user (only contextual features read DO data)
     data.features = enabledIds(await resolveUserFeatures(env, doId, Feature.getAll(), currentMembership?.account_id ?? null));

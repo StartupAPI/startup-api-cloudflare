@@ -2,6 +2,7 @@ import { Plan } from '../billing/Plan';
 import type { StartupAPIEnv } from '../StartupAPIEnv';
 import type { FeatureSource } from '../schemas/feature';
 import type { Feature } from './Feature';
+import { verifiedCurrentAccount } from '../accounts/membership';
 
 /**
  * Feature resolution hierarchy (specs/features.md):
@@ -95,7 +96,7 @@ export async function resolveUserFeatures(
 
   let accountId = currentAccountId;
   if (accountId === undefined) {
-    accountId = (await userStub.getCurrentAccount())?.account_id ?? null;
+    accountId = (await verifiedCurrentAccount(env, userId))?.account_id ?? null;
   }
   if (!accountId) {
     return inConfigOrder(features, [...resolved, ...remaining.map((f) => ({ id: f.id, enabled: false, source: null }))]);

@@ -18,7 +18,8 @@ describe('Custom Headers Tests', () => {
     const { sessionId } = await userStub.createSession();
 
     // Setup membership
-    await userStub.addMembership(accountIdStr, 1, true); // 1 = ADMIN, true = current
+    await env.ACCOUNT.get(accountId).addMember(userIdStr, 1); // 1 = ADMIN
+    await userStub.addMembership(accountIdStr, 1, true); // true = current
 
     const encryptedCookie = await cookieManager.encrypt(`${sessionId}:${userIdStr}`);
 
