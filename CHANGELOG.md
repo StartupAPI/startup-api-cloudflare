@@ -4,6 +4,12 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## 0.13.22
+
+### Security
+
+- An invitation stops working when the admin who made it is removed from the account or is no longer an admin. Before, a removed admin could keep a pending invitation link and use it to rejoin, as an admin if that was the role on the link. Removing or demoting an admin now revokes their pending invitations, and an invitation is checked against its creator's current role when it is opened or accepted, which also covers links made before this version; the invitation list shows such links as revoked. Invitations made by system admins (`ADMIN_IDS`) keep working.
+
 ## 0.13.21
 
 ### Security
