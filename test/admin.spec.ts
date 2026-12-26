@@ -1,4 +1,4 @@
-import { env, SELF } from 'cloudflare:test';
+import { env, SELF, runInDurableObject } from 'cloudflare:test';
 import { ACCOUNT_NAME_MAX_LENGTH } from '../src/schemas/account';
 import { USER_NAME_MAX_LENGTH } from '../src/schemas/user';
 import { describe, it, expect, beforeAll } from 'vitest';
@@ -205,6 +205,53 @@ describe('Admin Administration', () => {
     const billingInfo: any = await accountStub.getBillingInfo();
     expect(billingInfo.state.plan_slug).toBe('pro');
     expect(billingInfo.plan_details.name).toBe('Pro');
+  });
+
+  it('has no account status: setting one is refused, and none is shown', async () => {
+    // A status (suspended, canceled) used to be accepted and stored, but nothing enforced it, so an
+    // admin could believe an account was suspended when it was not.
+    const adminId = env.USER.idFromName('admin');
+    const { sessionId } = await env.USER.get(adminId).createSession();
+    const headers = {
+      Cookie: `session_id=${await cookieManager.encrypt(`${sessionId}:${adminId.toString()}`)}`,
+      'Content-Type': 'application/json',
+    };
+
+    const refusedCreate = await SELF.fetch('http://example.com/users/admin/api/accounts', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Status Account', status: 'suspended' }),
+    });
+    expect(refusedCreate.status).toBe(400);
+
+    const created = (await (
+      await SELF.fetch('http://example.com/users/admin/api/accounts', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ name: 'Status Account' }),
+      })
+    ).json()) as any;
+    const refusedUpdate = await SELF.fetch(`http://example.com/users/admin/api/accounts/${created.id}`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ status: 'suspended' }),
+    });
+    expect(refusedUpdate.status).toBe(400);
+
+    // A status stored by an older version stays in storage but is not returned.
+    const systemStub = env.SYSTEM.get(env.SYSTEM.idFromName('global'));
+    await runInDurableObject(systemStub, (instance: any) => {
+      instance.sql.exec("UPDATE accounts SET status = 'suspended' WHERE id = ?", created.id);
+    });
+    const one = (await (await SELF.fetch(`http://example.com/users/admin/api/accounts/${created.id}`, { headers })).json()) as any;
+    expect(one).not.toHaveProperty('status');
+    const list = (await (await SELF.fetch('http://example.com/users/admin/api/accounts', { headers })).json()) as any[];
+    expect(list.find((a) => a.id === created.id)).not.toHaveProperty('status');
+
+    const page = await (await SELF.fetch(`http://example.com/users/admin/accounts/${created.id}`, { headers })).text();
+    expect(page).toContain('Edit Account');
+    expect(page).not.toContain('edit-account-status');
+    expect(page).not.toContain('Suspended');
   });
 
   it('should create a new account with an owner via admin API', async () => {

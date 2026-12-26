@@ -38,9 +38,7 @@ export const USERS = [
   { id: 'user-1111', name: 'Jane Doe', email: 'jane@example.test', provider: 'google', created_at: Date.now() - 3 * DAY, is_admin: false },
   { id: 'user-3333', name: 'Bob <i>', email: 'bob@example.test', provider: 'patreon', created_at: Date.now() - DAY, is_admin: true },
 ];
-export const ACCOUNTS = [
-  { id: 'acct-2222', name: 'Acme', status: 'active', plan: 'pro', member_count: 2, created_at: Date.now() - 10 * DAY },
-];
+export const ACCOUNTS = [{ id: 'acct-2222', name: 'Acme', plan: 'pro', member_count: 2, created_at: Date.now() - 10 * DAY }];
 
 export interface MountOptions {
   features?: typeof FEATURES;

@@ -377,7 +377,6 @@
             <tr>
               <th>ID</th>
               <th>Name</th>
-              <th>Status</th>
               <th>Plan</th>
               <th>Members</th>
               <th>Created</th>
@@ -485,7 +484,7 @@
             <button class="danger-btn" onclick="deleteAccount(viewId)">Delete</button>
           </div>
         </div>
-        <p id="account-status"></p>
+        <p id="account-plan"></p>
         <p id="account-created"></p>
       </section>
 
@@ -501,14 +500,6 @@
           <div class="form-group">
             <label for="edit-account-name">Name</label>
             <input type="text" id="edit-account-name" maxlength="{{ssr:account_name_max_length}}" />
-          </div>
-          <div class="form-group">
-            <label for="edit-account-status">Status</label>
-            <select id="edit-account-status">
-              <option value="active">Active</option>
-              <option value="suspended">Suspended</option>
-              <option value="canceled">Canceled</option>
-            </select>
           </div>
           <div class="form-group">
             <label for="edit-account-plan">Plan</label>
@@ -766,7 +757,6 @@
                 <tr>
                     <td>${a.id.substring(0, 8)}...</td>
                     <td><a href="${accountUrl(a.id)}">${a.name || a.id}</a></td>
-                    <td>${a.status || '-'}</td>
                     <td>${planName(a.plan) || '-'}</td>
                     <td>${a.member_count || 0}</td>
                     <td>${new Date(a.created_at).toLocaleDateString()}</td>
@@ -999,17 +989,13 @@
         document.getElementById('account-title').innerHTML = safeHtml`
           Account: ${account.name || account.id}
           <span class="entity-id">(ID: ${account.id})</span>`;
-        const active = (account.status || 'active') === 'active';
-        document.getElementById('account-status').innerHTML = safeHtml`
-          <b>Status:</b> <span class="label ${active ? 'label-on' : 'label-admin'}">${account.status || 'active'}</span>
-          &nbsp; <b>Current plan:</b> ${planBadge(account.plan)}`;
+        document.getElementById('account-plan').innerHTML = safeHtml`<b>Current plan:</b> ${planBadge(account.plan)}`;
         document.getElementById('account-created').innerHTML = safeHtml`${
           account.created_at
             ? safeHtml`<b>Created:</b> ${formatDateTime(account.created_at)} <span class="label">${daysAgo(account.created_at)}</span>`
             : ''
         }`;
         document.getElementById('edit-account-name').value = account.name || '';
-        document.getElementById('edit-account-status').value = account.status || 'active';
         populatePlanSelect('edit-account-plan', account.plan || 'free');
 
         await Promise.all([loadAccountMembers(), loadMemberCandidates(), loadEntityFeatures('account')]);
@@ -1051,9 +1037,8 @@
 
       async function saveAccount() {
         const name = document.getElementById('edit-account-name').value;
-        const status = document.getElementById('edit-account-status').value;
         const plan = document.getElementById('edit-account-plan').value;
-        const res = await sendAPI('PUT', `/accounts/${viewId}`, { name, status, plan });
+        const res = await sendAPI('PUT', `/accounts/${viewId}`, { name, plan });
         showToast(res.ok ? 'Account updated' : 'Update failed');
         if (res.ok) loadAccountPage();
       }

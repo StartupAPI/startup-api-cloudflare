@@ -537,10 +537,7 @@ export class AccountDO extends DurableObject {
     // Update SystemDO index
     try {
       const systemStub = this.env.SYSTEM.get(this.env.SYSTEM.idFromName('global'));
-      await systemStub.updateAccountIndex(this.ctx.id.toString(), {
-        plan: state.plan_slug,
-        status: state.status,
-      });
+      await systemStub.updateAccountIndex(this.ctx.id.toString(), { plan: state.plan_slug });
     } catch (_e) {
       console.error('Failed to update account index in SystemDO', _e);
     }

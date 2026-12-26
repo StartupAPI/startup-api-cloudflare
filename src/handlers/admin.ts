@@ -211,7 +211,7 @@ export async function handleAdmin(
         }
         if (parts.length === 3 && parts[2] === 'memberships' && request.method === 'GET') {
           const userId = parts[1];
-          // Each membership with its account's name, status and plan, for the user page.
+          // Each membership with its account's name and plan, for the user page.
           const memberships = await systemStub.getUserMemberships(userId);
           const accounts = await systemStub.getAccountsByIds(memberships.map((m: any) => m.account_id));
           return Response.json(memberships.map((m: any) => ({ ...m, account: accounts.find((a: any) => a.id === m.account_id) ?? null })));
@@ -221,7 +221,7 @@ export async function handleAdmin(
           if (request.method === 'GET') return Response.json(await systemStub.listAccounts(url.searchParams.get('q') || undefined));
           if (request.method === 'POST') {
             const data = await request.json();
-            const validatedData = SystemAccountSchema.parse(data);
+            const validatedData = SystemAccountSchema.pick({ name: true, plan: true, ownerId: true }).strict().parse(data);
             return Response.json(await systemStub.registerAccount(validatedData));
           }
         }
@@ -234,7 +234,7 @@ export async function handleAdmin(
           }
           if (request.method === 'PUT') {
             const data = await request.json();
-            const validatedData = SystemAccountSchema.partial().parse(data);
+            const validatedData = SystemAccountSchema.pick({ name: true, plan: true }).partial().strict().parse(data);
             return Response.json(await systemStub.updateAccount(accountId, validatedData));
           }
           if (request.method === 'DELETE') return Response.json(await systemStub.deleteAccount(accountId));

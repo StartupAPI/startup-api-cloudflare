@@ -4,6 +4,20 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## 0.13.26
+
+### Security
+
+- The admin console no longer offers an account status. Its Active / Suspended / Canceled choice was stored but nothing enforced it, so an admin could believe an account was suspended while its members kept full access. The admin API refuses a `status` field when creating or updating an account, and no longer returns one. Account suspension will come back once it is defined, including how an account gets out of it.
+
+### Changed
+
+- Billing no longer copies its stub subscription status into the system account index, which the console showed as the same Status. Plan changes are still copied.
+
+### Upgrade notes
+
+- Account statuses set in the admin console before this version stay in storage but are no longer shown or used. They never had an effect.
+
 ## 0.13.25
 
 ### Security

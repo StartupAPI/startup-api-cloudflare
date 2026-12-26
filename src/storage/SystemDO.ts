@@ -5,6 +5,8 @@ import { SystemAccountSchema } from '../schemas/account';
 import type { SystemUser } from '../schemas/user';
 import type { SystemAccount } from '../schemas/account';
 
+/** The accounts-index columns returned to callers (not the unused `status`). */
+const ACCOUNT_INDEX_COLUMNS = 'id, name, plan, member_count, created_at';
 export class SystemDO extends DurableObject {
   sql: SqlStorage;
 
@@ -24,6 +26,8 @@ export class SystemDO extends DurableObject {
       CREATE TABLE IF NOT EXISTS accounts (
         id TEXT PRIMARY KEY,
         name TEXT,
+        -- Unused: it held an admin-set status that nothing enforced, and a copy of the stub billing
+        -- status. Removed until account status is defined; the column is kept so stored values stay.
         status TEXT,
         plan TEXT,
         member_count INTEGER DEFAULT 0,
@@ -83,10 +87,10 @@ export class SystemDO extends DurableObject {
     return Array.from(result).map((u: any) => this.withAdminFlag(u));
   }
 
-  /** The accounts-index rows for these ids (id, name, status, plan, member_count, created_at). */
+  /** The accounts-index rows for these ids (id, name, plan, member_count, created_at). */
   async getAccountsByIds(ids: string[]): Promise<any[]> {
     if (ids.length === 0) return [];
-    return Array.from(this.sql.exec(`SELECT * FROM accounts WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids));
+    return Array.from(this.sql.exec(`SELECT ${ACCOUNT_INDEX_COLUMNS} FROM accounts WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids));
   }
 
   async getUserMemberships(userId: string): Promise<any[]> {
@@ -165,7 +169,7 @@ export class SystemDO extends DurableObject {
   }
 
   async listAccounts(query?: string): Promise<any[]> {
-    let sql = 'SELECT * FROM accounts';
+    let sql = `SELECT ${ACCOUNT_INDEX_COLUMNS} FROM accounts`;
     const args: any[] = [];
 
     if (query) {
@@ -215,10 +219,9 @@ export class SystemDO extends DurableObject {
     const now = Date.now();
 
     this.sql.exec(
-      'INSERT OR REPLACE INTO accounts (id, name, status, plan, member_count, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT OR REPLACE INTO accounts (id, name, plan, member_count, created_at) VALUES (?, ?, ?, ?, ?)',
       accountIdStr,
       accountName,
-      validatedData.status || 'active',
       validatedData.plan || 'free',
       validatedData.ownerId ? 1 : 0,
       now,
@@ -258,10 +261,6 @@ export class SystemDO extends DurableObject {
     if (data.name !== undefined) {
       updates.push('name = ?');
       args.push(data.name);
-    }
-    if (data.status !== undefined) {
-      updates.push('status = ?');
-      args.push(data.status);
     }
     if (data.plan !== undefined) {
       updates.push('plan = ?');

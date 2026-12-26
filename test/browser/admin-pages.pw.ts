@@ -61,11 +61,12 @@ test('deleting a user goes back to the dashboard', async ({ page }) => {
   expect(calls).toContain('DELETE users/user-1111');
 });
 
-test('an account page shows its status, plan and users', async ({ page }) => {
+test('an account page shows its plan and users, and no status', async ({ page }) => {
   await mountAdmin(page, { path: 'accounts/acct-2222' });
   await expect(page.locator('#account-title')).toContainText('(ID: acct-2222)');
-  await expect(page.locator('#account-status')).toContainText('active');
-  await expect(page.locator('#account-status .label-plan')).toHaveText('Pro');
+  await expect(page.locator('#account-plan .label-plan')).toHaveText('Pro');
+  await expect(page.locator('#account-view')).not.toContainText('Status');
+  await expect(page.locator('#edit-account-status')).toHaveCount(0);
   await expect(page.locator('#account-created')).toContainText('10 days ago');
   await expect(page.locator('#edit-account-name')).toHaveValue('Acme');
   await expect(page.locator('#edit-account-plan')).toHaveValue('pro');
@@ -82,10 +83,10 @@ test('an account page shows its status, plan and users', async ({ page }) => {
 
 test('an account page edits the account and its users', async ({ page }) => {
   const { calls } = await mountAdmin(page, { path: 'accounts/acct-2222' });
-  await page.locator('#edit-account-status').selectOption('suspended');
+  await page.locator('#edit-account-name').fill('Acme Inc');
   await page.locator('#account-view').getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('#toast')).toHaveText('Account updated');
-  expect(calls).toContain('PUT accounts/acct-2222 {"name":"Acme","status":"suspended","plan":"pro"}');
+  expect(calls).toContain('PUT accounts/acct-2222 {"name":"Acme Inc","plan":"pro"}');
 
   const bob = page.locator('#account-members-table tr').filter({ hasText: 'Bob <i>' });
   await bob.getByRole('button', { name: 'Make admin' }).click();
