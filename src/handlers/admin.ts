@@ -211,7 +211,7 @@ export async function handleAdmin(
         }
         if (parts.length === 3 && parts[2] === 'memberships' && request.method === 'GET') {
           const userId = parts[1];
-          // Each membership with its account's name, status and plan, for the user page.
+          // Each membership with its account's name and plan, for the user page.
           const memberships = await systemStub.getUserMemberships(userId);
           const accounts = await systemStub.getAccountsByIds(memberships.map((m: any) => m.account_id));
           return Response.json(memberships.map((m: any) => ({ ...m, account: accounts.find((a: any) => a.id === m.account_id) ?? null })));
