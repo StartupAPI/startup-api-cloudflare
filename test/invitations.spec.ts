@@ -36,7 +36,7 @@ async function send(path: string, init: RequestInit & { cookie?: string } = {}):
 async function user(name: string, id = env.USER.newUniqueId()) {
   await env.USER.get(id).updateProfile({ name });
   const { sessionId } = await env.USER.get(id).createSession();
-  return { id: id.toString(), cookie: `session_id=${await cm.encrypt(`${sessionId}:${id.toString()}`)}` };
+  return { id: id.toString(), cookie: `__Host-session_id=${await cm.encrypt(`${sessionId}:${id.toString()}`)}` };
 }
 
 async function account(plan: string, adminId: string, name = 'Acme') {
@@ -298,7 +298,7 @@ describe('the invitation link', () => {
     const out = await send(action, { method: 'POST', cookie: invitee.cookie, headers: { Origin: 'http://example.com' } });
     expect(out.status).toBe(302);
     expect(out.headers.get('Location')).toBe(`http://example.com${path}`);
-    expect(out.headers.get('Set-Cookie')).toContain('session_id=;');
+    expect(out.headers.get('Set-Cookie')).toContain('__Host-session_id=;');
     // ...which, with nobody logged in, asks to log in; the old session no longer works, and no one joined.
     expect((await send(path)).status).toBe(302);
     expect((await send(path, { cookie: invitee.cookie })).status).toBe(302);

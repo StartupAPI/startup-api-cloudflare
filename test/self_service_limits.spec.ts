@@ -9,7 +9,7 @@ const cookieManager = new CookieManager('dev-secret');
 async function userWithSession(): Promise<{ id: string; cookie: string }> {
   const id = env.USER.newUniqueId();
   const { sessionId } = await env.USER.get(id).createSession();
-  return { id: id.toString(), cookie: `session_id=${await cookieManager.encrypt(`${sessionId}:${id.toString()}`)}` };
+  return { id: id.toString(), cookie: `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${id.toString()}`)}` };
 }
 
 /** A personal-style account where the user is the account admin, like every user gets at signup. */

@@ -9,7 +9,7 @@ async function signedIn() {
   const stub = env.USER.get(id);
   await stub.updateProfile({ name: 'Someone' });
   const { sessionId } = await stub.createSession();
-  return { stub, sessionId, cookie: `session_id=${await cm.encrypt(`${sessionId}:${id.toString()}`)}` };
+  return { stub, sessionId, cookie: `__Host-session_id=${await cm.encrypt(`${sessionId}:${id.toString()}`)}` };
 }
 
 const logout = (init: RequestInit, query = '') => SELF.fetch(`http://example.com/users/logout${query}`, { redirect: 'manual', ...init });
@@ -44,7 +44,7 @@ describe('logout', () => {
 
     expect(res.status).toBe(302);
     expect(res.headers.get('Location')).toBe('http://example.com/dashboard');
-    expect(res.headers.get('Set-Cookie')).toContain('session_id=;');
+    expect(res.headers.get('Set-Cookie')).toContain('__Host-session_id=;');
     expect((await stub.validateSession(sessionId)).valid).toBe(false);
   });
 

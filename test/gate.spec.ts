@@ -18,7 +18,11 @@ function gatePolicy(gate: Gate, on_unauthorized: 'gate' | 'upgrade' | 'login' = 
     rules: [
       {
         pattern: '/gated',
-        requirement: { mode: 'entitlement' as const, provider: 'patreon', condition: { type: 'benefit' as const, benefit_id: 'benefit-vip' } },
+        requirement: {
+          mode: 'entitlement' as const,
+          provider: 'patreon',
+          condition: { type: 'benefit' as const, benefit_id: 'benefit-vip' },
+        },
         on_unauthorized,
         ...(on_unauthorized === 'gate' ? { gate } : {}),
         ...extra,
@@ -31,7 +35,7 @@ function gatePolicy(gate: Gate, on_unauthorized: 'gate' | 'upgrade' | 'login' = 
 function fetchWith(policy: any, path: string, cookie?: string, assetsMock?: (req: Request) => Promise<Response>) {
   const api = createStartupAPI({ accessPolicy: policy });
   const ctx = createExecutionContext();
-  const headers: Record<string, string> = cookie ? { Cookie: `session_id=${cookie}` } : {};
+  const headers: Record<string, string> = cookie ? { Cookie: `__Host-session_id=${cookie}` } : {};
   // Override ASSETS only when a mock is provided (asset-sourced gate pages).
   const testEnv = assetsMock ? { ...env, ASSETS: { fetch: vi.fn(assetsMock) } } : env;
   return api.fetch(new Request('http://example.com' + path, { headers }), testEnv as any, ctx).then(async (res) => {

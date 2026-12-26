@@ -9,9 +9,17 @@ const identity = {
       type: 'member',
       id: 'm1',
       attributes: { patron_status: 'active_patron', currently_entitled_amount_cents: 500 },
-      relationships: { currently_entitled_tiers: { data: [{ type: 'tier', id: 't1' }] }, campaign: { data: { type: 'campaign', id: 'camp-1' } } },
+      relationships: {
+        currently_entitled_tiers: { data: [{ type: 'tier', id: 't1' }] },
+        campaign: { data: { type: 'campaign', id: 'camp-1' } },
+      },
     },
-    { type: 'tier', id: 't1', attributes: { title: 'VIP' }, relationships: { benefits: { data: [{ type: 'benefit', id: 'benefit-vip' }] } } },
+    {
+      type: 'tier',
+      id: 't1',
+      attributes: { title: 'VIP' },
+      relationships: { benefits: { data: [{ type: 'benefit', id: 'benefit-vip' }] } },
+    },
     { type: 'benefit', id: 'benefit-vip', attributes: { title: 'VIP perk' } },
   ],
 };

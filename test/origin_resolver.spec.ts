@@ -90,7 +90,7 @@ describe('origin resolver', () => {
 
     const fetchSpy = spyOrigin();
     try {
-      await fetchWith('https://pr-59.example.net/me-page', { origin: byHostname }, { headers: { Cookie: `session_id=${cookie}` } });
+      await fetchWith('https://pr-59.example.net/me-page', { origin: byHostname }, { headers: { Cookie: `__Host-session_id=${cookie}` } });
       const out = fetchSpy.mock.calls[0][0] as Request;
       expect(out.headers.get('X-StartupAPI-User-Id')).toBe(userId.toString());
       expect(out.headers.get('X-StartupAPI-Account-Id')).toBe(accountIdStr);

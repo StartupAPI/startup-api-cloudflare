@@ -11,7 +11,7 @@ async function signedIn(): Promise<{ id: DurableObjectId; cookie: string }> {
   const id = env.USER.newUniqueId();
   await env.USER.get(id).updateProfile({ name: 'Original' });
   const { sessionId } = await env.USER.get(id).createSession();
-  return { id, cookie: `session_id=${await cm.encrypt(`${sessionId}:${id.toString()}`)}` };
+  return { id, cookie: `__Host-session_id=${await cm.encrypt(`${sessionId}:${id.toString()}`)}` };
 }
 
 function rename(cookie: string, headers: Record<string, string>, name = 'Forged') {
@@ -157,7 +157,7 @@ describe('CSRF protection on requests forwarded to the origin', () => {
   });
 
   it('forwards a cross-origin state change whose session cookie is not valid, as anonymous', async () => {
-    const res = await send({}, '/contact', post(CROSS_SITE, 'session_id=garbage'));
+    const res = await send({}, '/contact', post(CROSS_SITE, '__Host-session_id=garbage'));
     expect(res.status).toBe(200);
     expect((origin.mock.calls[0][0] as Request).headers.get('X-StartupAPI-User-Id')).toBeNull();
   });

@@ -12,7 +12,7 @@ describe('Account Switching Integration', () => {
     const userIdStr = userId.toString();
 
     const { sessionId } = await userStub.createSession();
-    const cookieHeader = `session_id=${await cookieManager.encrypt(`${sessionId}:${userIdStr}`)}`;
+    const cookieHeader = `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${userIdStr}`)}`;
 
     // 2. Setup Accounts
     // Account 1 (Personal)

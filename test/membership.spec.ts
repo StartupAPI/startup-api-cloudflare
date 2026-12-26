@@ -8,7 +8,7 @@ describe('Permission Enforcement', () => {
   async function createSession(userIdStr: string) {
     const userStub = env.USER.get(env.USER.idFromString(userIdStr));
     const { sessionId } = await userStub.createSession();
-    return `session_id=${await cookieManager.encrypt(`${sessionId}:${userIdStr}`)}`;
+    return `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${userIdStr}`)}`;
   }
 
   async function setupAccount(name: string) {

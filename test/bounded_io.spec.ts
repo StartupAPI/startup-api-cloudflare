@@ -128,7 +128,7 @@ describe('request bodies are read with a cap', () => {
     const cookie = await cookieManager.encrypt(`${sessionId}:${id.toString()}`);
     const res = await SELF.fetch('http://example.com/users/api/me/profile', {
       method: 'POST',
-      headers: { Cookie: `session_id=${cookie}`, 'Content-Type': 'application/json' },
+      headers: { Cookie: `__Host-session_id=${cookie}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: 'x'.repeat(MAX_API_BODY_BYTES) }),
     });
     expect(res.status).toBe(400);

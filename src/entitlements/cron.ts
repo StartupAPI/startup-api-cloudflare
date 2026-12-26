@@ -11,7 +11,11 @@ import { refreshEntitlements } from './service';
  * Scale note: all credentials for a provider live in a single Durable Object, so throughput is bounded
  * by that one SQLite instance. Fine to thousands; very large bases would need work-splitting.
  */
-export async function runEntitlementResync(env: StartupAPIEnv, providerNames: string[], providerConfigs: ProviderConfigs = {}): Promise<void> {
+export async function runEntitlementResync(
+  env: StartupAPIEnv,
+  providerNames: string[],
+  providerConfigs: ProviderConfigs = {},
+): Promise<void> {
   // redirectBase is irrelevant for refresh/fetch-entitlement calls (they use tokens + client creds),
   // so a placeholder origin is fine here where there is no inbound request.
   const redirectBase = computeRedirectBase(env, env.AUTH_ORIGIN || 'https://localhost', '/users/');

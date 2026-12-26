@@ -309,7 +309,7 @@ describe('Features over HTTP', () => {
 
   async function sessionCookie(userId: string): Promise<string> {
     const { sessionId } = await env.USER.get(env.USER.idFromString(userId)).createSession({ provider: 'test' });
-    return `session_id=${await cookieManager.encrypt(`${sessionId}:${userId}`)}`;
+    return `__Host-session_id=${await cookieManager.encrypt(`${sessionId}:${userId}`)}`;
   }
 
   // Run a request through a configured instance; return the response and the request the origin got.

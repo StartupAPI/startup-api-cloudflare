@@ -34,7 +34,7 @@ describe('Custom Headers Tests', () => {
     try {
       const res = await SELF.fetch('http://example.com/some-page', {
         headers: {
-          Cookie: `session_id=${encryptedCookie}`,
+          Cookie: `__Host-session_id=${encryptedCookie}`,
         },
       });
 
@@ -69,12 +69,12 @@ describe('Custom Headers Tests', () => {
 
     try {
       const res = await SELF.fetch('http://example.com/renew-page', {
-        headers: { Cookie: `session_id=${encryptedCookie}` },
+        headers: { Cookie: `__Host-session_id=${encryptedCookie}` },
       });
       expect(res.status).toBe(200);
 
       const setCookie = res.headers.get('Set-Cookie');
-      expect(setCookie).toContain(`session_id=${encryptedCookie}`);
+      expect(setCookie).toContain(`__Host-session_id=${encryptedCookie}`);
       expect(setCookie).toContain('Max-Age=2592000'); // 30 days in seconds
       expect(setCookie).toContain('HttpOnly');
     } finally {
@@ -99,7 +99,7 @@ describe('Custom Headers Tests', () => {
 
     try {
       const res = await SELF.fetch('http://example.com/fresh-page', {
-        headers: { Cookie: `session_id=${encryptedCookie}` },
+        headers: { Cookie: `__Host-session_id=${encryptedCookie}` },
       });
       expect(res.status).toBe(200);
       expect(res.headers.get('Set-Cookie')).toBeNull();
@@ -243,7 +243,7 @@ describe('Custom Headers Tests', () => {
     try {
       const res = await SELF.fetch('http://example.com/forged-account', {
         headers: {
-          Cookie: `session_id=${encryptedCookie}`,
+          Cookie: `__Host-session_id=${encryptedCookie}`,
           'X-StartupAPI-User-Id': 'forged-user',
           'X-StartupAPI-Account-Id': 'forged-account',
         },

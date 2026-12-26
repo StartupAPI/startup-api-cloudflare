@@ -634,8 +634,8 @@ Set `providers.patreon.campaignId` to count only memberships of your campaign. W
 
 Login sessions are **separate** from entitlement freshness: how long a user stays logged in (authentication) is independent of how often their paid status is re-checked (authorization). A user can stay logged in for weeks while their entitlements are refreshed every few minutes via TTL/webhook — and a churned subscriber still loses access within the entitlement window regardless of session validity.
 
-- **Default lifetime is 30 days** with a **rolling window**: on activity, once less than half the window remains, the session expiry is pushed forward and the `session_id` cookie's `Max-Age` is refreshed. Active users effectively never have to re-login; idle users expire after the window.
-- The `session_id` cookie is a **persistent cookie** (`Max-Age`), so it survives browser restarts.
+- **Default lifetime is 30 days** with a **rolling window**: on activity, once less than half the window remains, the session expiry is pushed forward and the `__Host-session_id` cookie's `Max-Age` is refreshed. Active users effectively never have to re-login; idle users expire after the window.
+- The `__Host-session_id` cookie is a **persistent cookie** (`Max-Age`), so it survives browser restarts. The `__Host-` prefix makes the browser accept it only from your own host, over https, for the whole site: another subdomain of your domain can't set or replace it. A request that carries the cookie more than once is treated as logged out.
 - Configure the window via the factory (`session.ttl` is a Duration):
 
 ```ts

@@ -69,7 +69,7 @@ describe('ORIGIN service binding', () => {
     const cookie = await cookieManager.encrypt(`${sessionId}:${userId.toString()}`);
 
     const binding = originBinding();
-    await fetchWith({ ...env, ORIGIN: binding, ORIGIN_URL: '' }, '/me-page', { headers: { Cookie: `session_id=${cookie}` } });
+    await fetchWith({ ...env, ORIGIN: binding, ORIGIN_URL: '' }, '/me-page', { headers: { Cookie: `__Host-session_id=${cookie}` } });
 
     const out = binding.fetch.mock.calls[0][0] as Request;
     expect(out.headers.get('X-StartupAPI-User-Id')).toBe(userId.toString());

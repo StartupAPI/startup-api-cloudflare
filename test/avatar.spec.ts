@@ -51,7 +51,7 @@ async function signedInUser(): Promise<{ id: string; cookie: string }> {
   await stub.updateProfile({ name: 'Avatar Tester' });
   const { sessionId } = await stub.createSession({ provider: 'google' });
   const cookie = await new CookieManager('dev-secret').encrypt(`${sessionId}:${id.toString()}`);
-  return { id: id.toString(), cookie: `session_id=${cookie}` };
+  return { id: id.toString(), cookie: `__Host-session_id=${cookie}` };
 }
 
 describe('sniffImageFormat', () => {
