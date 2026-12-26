@@ -105,6 +105,7 @@ This package handles login, sessions, accounts and billing for every app built o
 
 - Check every place that shows user-, account- or provider-controlled values against the rules in [Output and XSS](#output-and-xss) above: markup built with the `safeHtml` tag, `rawHtml()` only on constants, nothing interpolated into inline JavaScript, URLs built safely.
 - Serve user-uploaded content only as an allowlisted, browser-displayable type with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`. Never accept or serve SVG or HTML as an image.
+- Every response under the users path gets `frame-ancestors 'none'` and `X-Frame-Options: DENY`, added in one place (`withFrameProtection`, `src/frameProtection.ts`). The CSRF check trusts our own pages, so they must never be framable. Don't serve a framework page from anywhere else.
 - Redirect targets taken from input (`return_url`) must be checked to be same-origin.
 
 ### Server-side requests
