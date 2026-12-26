@@ -2,7 +2,8 @@ import { env, SELF, createExecutionContext, waitOnExecutionContext } from 'cloud
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createStartupAPI } from '../src/createStartupAPI';
 import { CookieManager } from '../src/CookieManager';
-import { IMPERSONATION_TTL_MS } from '../src/handlers/utils';
+import { IMPERSONATION_TTL_MS, getUserFromSession, isAdmin } from '../src/handlers/utils';
+import { sha256Hex } from '../src/crypto/keys';
 import { cookieValue as flowCookieValue, startRequest, stateCookieName } from './helpers/authFlow';
 
 const cm = new CookieManager('dev-secret');
@@ -92,7 +93,12 @@ describe('linking a new login to the current user', () => {
   it('refuses to link while impersonating', async () => {
     const target = env.USER.newUniqueId();
     await env.USER.get(target).updateProfile({ name: 'Target' });
-    const { value } = await sessionFor(target, { provider: 'admin-impersonation', impersonator: adminId().toString() });
+    const admin = await sessionFor(adminId());
+    const { value } = await sessionFor(target, {
+      provider: 'admin-impersonation',
+      impersonator: adminId().toString(),
+      impersonator_session_hash: await sha256Hex(admin.sessionId),
+    });
 
     const res = await googleLogin('link-imp', `session_id=${value}`);
     expect(res.status).toBe(400);
@@ -198,9 +204,86 @@ describe('impersonation', () => {
   });
 
   it('refuses nested impersonation', async () => {
-    // An admin account reached through an impersonation session can't start another one.
-    const { value } = await sessionFor(adminId(), { provider: 'admin-impersonation', impersonator: 'someone-else' });
+    // An admin account reached through an impersonation session has no admin rights, so it can't
+    // start another one.
+    const admin = await sessionFor(adminId());
+    const { value } = await sessionFor(adminId(), {
+      provider: 'admin-impersonation',
+      impersonator: adminId().toString(),
+      impersonator_session_hash: await sha256Hex(admin.sessionId),
+    });
     const res = await impersonate(`session_id=${value}`, env.USER.newUniqueId().toString());
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(403);
+  });
+
+  const me = (cookie: string) => SELF.fetch('http://example.com/users/api/me', { headers: { Cookie: cookie } });
+
+  it('works while the admin session behind it is live', async () => {
+    const { impCookie } = await startImpersonation();
+    expect((await me(impCookie)).status).toBe(200);
+  });
+
+  it('ends when the admin logs out', async () => {
+    const { admin, target, impCookie, impSessionId } = await startImpersonation();
+    await env.USER.get(adminId()).deleteSession(admin.sessionId);
+    expect((await me(impCookie)).status).toBe(401);
+    // The dead impersonation session is deleted, not just refused.
+    expect(await isValid(target, impSessionId)).toBe(false);
+  });
+
+  it('ends when the admin session expires', async () => {
+    const admin = await sessionFor(adminId(), undefined, 1);
+    const target = env.USER.newUniqueId();
+    const { value } = await sessionFor(target, {
+      provider: 'admin-impersonation',
+      impersonator: adminId().toString(),
+      impersonator_session_hash: await sha256Hex(admin.sessionId),
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    expect((await me(`session_id=${value}`)).status).toBe(401);
+  });
+
+  it('ends when the admin user is deleted', async () => {
+    const adminUser = env.USER.newUniqueId();
+    const admin = await sessionFor(adminUser);
+    const target = env.USER.newUniqueId();
+    const { value } = await sessionFor(target, {
+      provider: 'admin-impersonation',
+      impersonator: adminUser.toString(),
+      impersonator_session_hash: await sha256Hex(admin.sessionId),
+    });
+    const asAdmin = { ...env, ADMIN_IDS: adminUser.toString() };
+    const request = new Request('http://example.com/', { headers: { Cookie: `session_id=${value}` } });
+    expect(await getUserFromSession(request, asAdmin, cm)).not.toBeNull();
+    await env.USER.get(adminUser).delete();
+    expect(await getUserFromSession(request, asAdmin, cm)).toBeNull();
+  });
+
+  it('ends when the admin is removed from ADMIN_IDS', async () => {
+    const { impCookie } = await startImpersonation();
+    const request = new Request('http://example.com/', { headers: { Cookie: impCookie } });
+    expect(await getUserFromSession(request, env, cm)).not.toBeNull();
+    expect(await getUserFromSession(request, { ...env, ADMIN_IDS: 'someone-else' }, cm)).toBeNull();
+  });
+
+  it('refuses a session that claims an impersonator but records no admin session', async () => {
+    const target = env.USER.newUniqueId();
+    const { value } = await sessionFor(target, { provider: 'admin-impersonation', impersonator: adminId().toString() });
+    expect((await me(`session_id=${value}`)).status).toBe(401);
+  });
+
+  it('never grants admin rights, even when the impersonated user is an admin', async () => {
+    const admin = await sessionFor(adminId());
+    const { value } = await sessionFor(adminId(), {
+      provider: 'admin-impersonation',
+      impersonator: adminId().toString(),
+      impersonator_session_hash: await sha256Hex(admin.sessionId),
+    });
+    const request = new Request('http://example.com/', { headers: { Cookie: `session_id=${value}` } });
+    const user = await getUserFromSession(request, env, cm);
+    expect(user?.impersonator).toBeDefined();
+    expect(isAdmin(user, env)).toBe(false);
+    const res = await SELF.fetch('http://example.com/users/admin/api/users', { headers: { Cookie: `session_id=${value}` } });
+    expect(res.status).toBe(403);
   });
 });
