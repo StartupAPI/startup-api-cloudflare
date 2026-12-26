@@ -8,7 +8,12 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 
 ### Security
 
+- `USERS_PATH` is read the same way everywhere, with its leading and trailing `/` added when missing. Before, a value such as `/auth` put the routes at `/authapi/...` and `/authauth/...`, outside the cross-origin (CSRF) check, which matched `/auth/`.
 - The session cookies are renamed `__Host-session_id` and `__Host-backup_session_id`. With the `__Host-` prefix, a browser accepts them only from this exact host, over https, with `Path=/` and no `Domain`, so a page on a sibling subdomain (anything else under your registrable domain) can no longer set its own session cookie for your site. Cookies are now read in one place, and a cookie name sent more than once counts as absent, so a planted copy can't be chosen over the real one.
+
+### Fixed
+
+- With a custom `USERS_PATH`, the profile, accounts and admin pages, their stylesheet and power strip, the link-another-login buttons, and the member avatars in account member lists use it. They pointed at `/users/` before, so they broke on any other path.
 
 ### Upgrade notes
 

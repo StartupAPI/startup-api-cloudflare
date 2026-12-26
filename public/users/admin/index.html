@@ -319,13 +319,13 @@
       }
     </style>
   </head>
-  <body data-ssr-plans="{{ssr:plans_json}}">
+  <body data-users-path="{{ssr:users_path}}" data-ssr-plans="{{ssr:plans_json}}">
     <power-strip providers="{{ssr:providers}}" style="position: absolute; top: 0; right: 0; z-index: 9999; border-radius: 0 0 0 0.3rem">
       <svg viewBox="0 0 24 24" style="width: 1rem; height: 1rem"><path d="M7 2v11h3v9l7-12h-4l4-8z" fill="#ffcc00" /></svg>
     </power-strip>
-    <script type="module" src="/users/power-strip.js" async></script>
+    <script type="module" src="{{ssr:users_path}}power-strip.js" async></script>
 
-    <h1><a href="/users/admin/" style="color: inherit; text-decoration: none">StartupAPI Admin</a></h1>
+    <h1><a href="{{ssr:users_path}}admin/" style="color: inherit; text-decoration: none">StartupAPI Admin</a></h1>
 
     <!-- The dashboard: users, accounts and features. Rows link to the user and account pages. -->
     <div id="list-view" hidden>
@@ -407,7 +407,7 @@
 
     <!-- A user's page (/users/admin/users/<id>), laid out like the PHP StartupAPI admin's user.php -->
     <div id="user-view" hidden>
-      <a class="back-link" href="/users/admin/">&larr; All users</a>
+      <a class="back-link" href="{{ssr:users_path}}admin/">&larr; All users</a>
       <section>
         <div class="entity-header">
           <h2 id="user-title"></h2>
@@ -476,7 +476,7 @@
 
     <!-- An account's page (/users/admin/accounts/<id>), laid out like the PHP StartupAPI admin's account.php -->
     <div id="account-view" hidden>
-      <a class="back-link" href="/users/admin/">&larr; All accounts</a>
+      <a class="back-link" href="{{ssr:users_path}}admin/">&larr; All accounts</a>
       <section>
         <div class="entity-header">
           <h2 id="account-title"></h2>
@@ -585,8 +585,10 @@
     </dialog>
 
     <script>
-      const ADMIN_BASE = '/users/admin/';
-      const API_BASE = '/users/admin/api';
+      // Where this page lives: USERS_PATH, set by the server (/users/ when it is not).
+      const USERS_PATH = document.body.dataset.usersPath?.startsWith('/') ? document.body.dataset.usersPath : '/users/';
+      const ADMIN_BASE = USERS_PATH + 'admin/';
+      const API_BASE = USERS_PATH + 'admin/api';
       let currentUsers = [];
       let availablePlans = [];
       // The id of the user or account whose page is shown
