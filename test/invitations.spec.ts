@@ -381,6 +381,16 @@ describe('the invitation link', () => {
       expect((await send(path, { method: 'POST', cookie: (await user('Accomplice')).cookie })).status).toBe(410);
     });
 
+    it("lists an expired link as expired, even when its creator can't invite any more", async () => {
+      const { other, stub } = await twoAdmins();
+      await stub.createInvitation(0, other.id, -1000, { name: 'Late' });
+      await runInDurableObject(stub, (instance: any) => {
+        instance.sql.exec('DELETE FROM members WHERE user_id = ?', other.id);
+      });
+      const list = (await stub.listInvitations()) as any[];
+      expect(list.find((i) => i.name === 'Late')?.status).toBe('expired');
+    });
+
     it('is refused even if it was left pending when its creator lost the role', async () => {
       // Invitations made before this check existed were not revoked on removal or demotion.
       const { other, accountId, stub } = await twoAdmins();

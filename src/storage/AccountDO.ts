@@ -305,11 +305,13 @@ export class AccountDO extends DurableObject {
       // An open link whose creator can no longer invite doesn't work, so it isn't listed as pending.
       status: row.used_at
         ? 'accepted'
-        : row.revoked_at || !this.creatorCanStillInvite(row.created_by)
+        : row.revoked_at
           ? 'revoked'
-          : row.expires_at > now
-            ? 'pending'
-            : 'expired',
+          : row.expires_at <= now
+            ? 'expired'
+            : this.creatorCanStillInvite(row.created_by)
+              ? 'pending'
+              : 'revoked',
       created_by: row.created_by,
       created_at: row.created_at,
       expires_at: row.expires_at,
