@@ -530,7 +530,8 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
       if (!resolvedPolicy.ok) {
         return new Response(`Bad Request: ambiguous URL path (${resolvedPolicy.reason})`, { status: 400 });
       }
-      const rule = resolvedPolicy.rule;
+      // Every rule the path must satisfy: its spelling's and, when different, its alias's.
+      const rules = resolvedPolicy.rules;
       const requestOrigin = env.AUTH_ORIGIN && env.AUTH_ORIGIN !== '' ? env.AUTH_ORIGIN : url.origin;
       const returnUrl = url.pathname + url.search;
       // `url` is pointed at the origin below; keep the URL the visitor actually requested.
@@ -551,7 +552,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
       stripStartupAPIHeaders(newRequest.headers);
       setOriginSecret(newRequest.headers, env);
 
-      if (rule.requirement.mode === 'bypass') {
+      if (rules.every((r) => r.requirement.mode === 'bypass')) {
         // Pure pass-through: no identity resolution, no headers, no power-strip injection.
         return originFetch(env, newRequest);
       }
@@ -631,7 +632,8 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
       }
 
       // Enforce the requirement. Admins bypass the gate (identity/headers above still apply).
-      const decision = evaluateAccess(rule, { authenticated, entitlements, isAdmin: userIsAdmin, features });
+      const accessContext = { authenticated, entitlements, isAdmin: userIsAdmin, features };
+      const decision = rules.map((r) => evaluateAccess(r, accessContext)).find((d) => !d.allow) ?? { allow: true as const };
       if (!decision.allow) {
         return denyResponse(decision, {
           usersPath,

@@ -87,6 +87,16 @@ export const AmbiguousPathOptionsSchema = z.object({
   allow_encoded_percent: z.boolean().optional(),
   /** Let `%2E` through. */
   allow_encoded_period: z.boolean().optional(),
+  /** Let `%3F` and `%23` through; they are matched as `?` and `#`. */
+  allow_encoded_delimiter: z.boolean().optional(),
+  /** Let segments that end in `.` or a space through (Windows servers trim them). */
+  allow_trailing_dot_or_space: z.boolean().optional(),
+  /** Let characters through that case folding or Unicode normalization turns into others (`ı`, `ß`, fullwidth). */
+  allow_ambiguous_unicode: z.boolean().optional(),
+  /** Let `::$` and 8.3 short names such as `ADMINI~1` through (IIS resolves them to other files). */
+  allow_windows_aliases: z.boolean().optional(),
+  /** Let a script followed by more path through (`/app.php/x`). `/index.php/x` is always matched as `/x`. */
+  allow_script_path_info: z.boolean().optional(),
 });
 
 export const AccessPolicySchema = z.object({
@@ -99,6 +109,12 @@ export const AccessPolicySchema = z.object({
   default_gate: GateSchema.optional(),
   /** Which ambiguous path forms to let through instead of refusing them. All refused by default. */
   ambiguous_paths: AmbiguousPathOptionsSchema.default({}),
+  /**
+   * Also match each path in its alias form (trailing slash, index page, page extension, `/index.php/`
+   * prefix; see canonicalPath). A request must then satisfy both the rule for its spelling and the rule
+   * for its alias, so aliases only add requirements and never open a page. `false` matches spellings only.
+   */
+  aliases: z.boolean().default(true),
 });
 
 export type EntitlementCondition = z.infer<typeof EntitlementConditionSchema>;
