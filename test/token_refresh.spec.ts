@@ -208,10 +208,11 @@ describe('token refresh safeguards', () => {
   });
 
   it('lets a later request refresh after an abandoned claim lapses', async () => {
-    expect(await stub().claimTokenRefresh('lapse', 50)).toBe(true);
-    expect(await stub().claimTokenRefresh('lapse', 50)).toBe(false);
-    await new Promise((resolve) => setTimeout(resolve, 80));
-    expect(await stub().claimTokenRefresh('lapse', 50)).toBe(true);
+    // A 1s claim, not a few ms, so a slow run can't let it lapse between the first two calls.
+    expect(await stub().claimTokenRefresh('lapse', 1000)).toBe(true);
+    expect(await stub().claimTokenRefresh('lapse', 1000)).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(await stub().claimTokenRefresh('lapse', 1000)).toBe(true);
     await stub().releaseTokenRefresh('lapse');
   });
 });
