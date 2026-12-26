@@ -415,6 +415,12 @@ A login starts only when one of these buttons is pressed: it's a `POST` from thi
 
 Logging out is a `POST` to `/users/logout` (with an optional same-origin `return_url`), and it's refused from other sites like every state-changing `/users/` request. The power strip's Log out controls send that POST themselves. They stay ordinary links to `/users/logout`, so opening one in a new tab, or a page without JavaScript, gets a small "Log out?" page whose button sends the POST. To add your own logout control, link to `/users/logout?return_url=…` (users confirm on that page), or submit a form with `method="POST"` to the same URL to log out in one click.
 
+### Framing
+
+No page or response under `/users/` can be shown in a frame: each carries `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`. Requests from the framework's own pages pass the cross-origin check, so a page that another site (a sibling subdomain included) could frame would let it trick a visitor into clicking Remove, Make admin or Log out.
+
+Your own pages are yours to decide. The power strip on them has account switching and Log out, so unless a page must be framed, send `frame-ancestors 'none'` (or `'self'`) from your origin too.
+
 ### Customizing the power strip
 
 By default the worker injects its own `<power-strip>` pinned to the top-right corner of the page. If that overlaps your own menu or you simply want it somewhere else, **place a `<power-strip>` element in your own HTML**. When the worker sees one, it injects only `power-strip.js` (which defines the custom element) and leaves your element exactly where you put it — so you control placement and styling:

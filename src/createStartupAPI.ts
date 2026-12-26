@@ -57,6 +57,7 @@ import { Feature } from './features/Feature';
 import { resolveUserFeatures, resolveAnonymousFeatures, enabledIds, deltaTokens } from './features/resolve';
 import { FeatureDeliverySchema } from './schemas/feature';
 import { verifiedCurrentAccount } from './accounts/membership';
+import { withFrameProtection } from './frameProtection';
 
 const DEFAULT_CRON_SCHEDULE = '0 */6 * * *';
 const DEFAULT_ENTITLEMENT_TTL_MS = 15 * 60 * 1000;
@@ -656,10 +657,14 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
 
   const fetch = async (request: Request, env: StartupAPIEnv, ctx: ExecutionContext): Promise<Response> => {
     // Opt-in for testing in Safari on the local dev server; see src/loopbackCookies.ts.
-    if (usesInsecureLoopbackCookies(request, env)) {
-      return withInsecureCookies(await fetchWithCookieCleanup(restoreCookieNames(request), env, ctx));
-    }
-    return fetchWithCookieCleanup(request, env, ctx);
+    const response = usesInsecureLoopbackCookies(request, env)
+      ? withInsecureCookies(await fetchWithCookieCleanup(restoreCookieNames(request), env, ctx))
+      : await fetchWithCookieCleanup(request, env, ctx);
+    // The framework's own pages and API are never framed (src/frameProtection.ts).
+    const usersPath = resolveUsersPath(env);
+    const pathname = new URL(request.url).pathname;
+    const framework = pathname.startsWith(usersPath) || pathname === usersPath.slice(0, -1);
+    return framework ? withFrameProtection(response) : response;
   };
 
   /**
