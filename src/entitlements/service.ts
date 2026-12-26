@@ -34,7 +34,12 @@ export async function refreshEntitlements(
   const credStub = env.CREDENTIAL.get(env.CREDENTIAL.idFromName(provider.name));
   await credStub.putEntitlements(credential.subject_id, entitlements as unknown as Record<string, any>);
   const userStub = env.USER.get(env.USER.idFromString(credential.user_id));
-  await userStub.setEntitlements(provider.name, credential.subject_id, entitlements as unknown as Record<string, any>, entitlements.checked_at);
+  await userStub.setEntitlements(
+    provider.name,
+    credential.subject_id,
+    entitlements as unknown as Record<string, any>,
+    entitlements.checked_at,
+  );
 
   return entitlements;
 }
@@ -53,25 +58,47 @@ export async function loadEntitlements(opts: {
   subjectId: string;
   ttlEnabled: boolean;
   ttlMs: number;
+  /** How long past `paid_through` (or past the last check, without one) a cached value that can't be refreshed is honored. */
+  graceMs: number;
 }): Promise<Entitlements | null> {
-  const { env, provider, userStub, userId, subjectId, ttlEnabled, ttlMs } = opts;
+  const { env, provider, userStub, userId, subjectId, ttlEnabled, ttlMs, graceMs } = opts;
   if (!provider.supportsEntitlements()) return null;
 
+  const now = Date.now();
   const cached = await userStub.getEntitlements(provider.name, subjectId);
-  const isFresh = cached && (!ttlEnabled || Date.now() - cached.checked_at < ttlMs);
+  const honoredUntil = cached ? cachedEntitlementsHonoredUntil(cached, graceMs) : 0;
+  // Past the paid period, a cached value is stale even when the TTL is off.
+  const isFresh = cached && (ttlEnabled ? now - cached.checked_at < ttlMs : !hasPaidThrough(cached) || now < honoredUntil);
   if (isFresh) return cached!.data as Entitlements;
 
-  // Missing or stale → refresh (lazy TTL). Fall back to the cached value if the refresh fails.
+  // Missing or stale → refresh (lazy TTL). If the refresh fails, the cached value is honored only up
+  // to the end of the paid period plus the grace period: a user who revoked the app, so it can no
+  // longer check, must not keep a lapsed membership's perks forever.
+  const fallback = cached && now < honoredUntil ? (cached.data as Entitlements) : null;
   try {
     const credStub = env.CREDENTIAL.get(env.CREDENTIAL.idFromName(provider.name));
     const cred = await credStub.get(subjectId);
-    if (!cred) return (cached?.data as Entitlements) ?? null;
+    if (!cred) return fallback;
     const refreshed = await refreshEntitlements(env, provider, { ...cred, user_id: cred.user_id ?? userId }, 'oauth');
-    return refreshed ?? ((cached?.data as Entitlements) ?? null);
+    return refreshed ?? fallback;
   } catch (e) {
     console.error('[entitlements] loadEntitlements refresh failed', e);
-    return (cached?.data as Entitlements) ?? null;
+    return fallback;
   }
+}
+
+function hasPaidThrough(cached: { data: any }): boolean {
+  return typeof cached.data?.paid_through === 'number' && Number.isFinite(cached.data.paid_through);
+}
+
+/**
+ * Until when a cached value is honored without a successful refresh: the end of the paid period the
+ * provider reported plus the grace period, or, when it reported none, the last successful check plus
+ * the grace period.
+ */
+export function cachedEntitlementsHonoredUntil(cached: { data: any; checked_at: number }, graceMs: number): number {
+  const anchor = hasPaidThrough(cached) ? Math.max(cached.data.paid_through, cached.checked_at) : cached.checked_at;
+  return anchor + graceMs;
 }
 
 /**

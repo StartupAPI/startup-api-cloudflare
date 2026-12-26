@@ -98,7 +98,9 @@ export class PatreonProvider extends OAuthProvider {
       // campaignId filter depends on it.
       include: 'memberships,memberships.campaign,memberships.currently_entitled_tiers,memberships.currently_entitled_tiers.benefits',
       'fields[campaign]': 'creation_name',
-      'fields[member]': 'patron_status,currently_entitled_amount_cents',
+      // next_charge_date: the end of the paid period, which bounds how long cached entitlements are
+      // honored when they can't be refreshed.
+      'fields[member]': 'patron_status,currently_entitled_amount_cents,next_charge_date',
       'fields[tier]': 'title',
       'fields[benefit]': 'title',
     });
@@ -109,6 +111,7 @@ export class PatreonProvider extends OAuthProvider {
       },
     });
 
-    return { patreon: parsePatreonIdentity(data, this.campaignId) };
+    const patreon = parsePatreonIdentity(data, this.campaignId);
+    return { patreon, paid_through: patreon.next_charge_at ?? null };
   }
 }

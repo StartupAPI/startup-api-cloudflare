@@ -58,6 +58,7 @@ const DEFAULT_ENTITLEMENT_TTL_MS = 15 * 60 * 1000;
 // the webhook, so a per-request re-check every 15 min is wasteful. Default Patreon's TTL to 1 day; it
 // acts as a backstop for missed webhooks rather than the primary freshness mechanism.
 const DEFAULT_PATREON_ENTITLEMENT_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_ENTITLEMENT_GRACE_MS = 3 * 24 * 60 * 60 * 1000;
 
 /** Provider-specific default entitlement TTL, used when `entitlementTtl` is on but no interval is given. */
 function defaultEntitlementTtlMs(providerName?: string): number {
@@ -113,8 +114,10 @@ function resolveFreshness(options: ProviderOptions | undefined, providerName?: s
   const cron = options?.entitlementCron;
   const cronEnabled = isCronEnabled(options ?? {});
   const cronSchedule = typeof cron === 'object' && cron?.schedule ? cron.schedule : DEFAULT_CRON_SCHEDULE;
+  const graceFromConfig = options?.entitlementGrace !== undefined ? durationToMs(options.entitlementGrace) : -1;
   return {
     ttl: { enabled: ttlEnabled, ms: ttlMs },
+    graceMs: graceFromConfig >= 0 ? graceFromConfig : DEFAULT_ENTITLEMENT_GRACE_MS,
     cron: { enabled: cronEnabled, schedule: cronSchedule },
     webhook: { enabled: options?.entitlementWebhook === true },
   };
@@ -536,6 +539,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
               subjectId,
               ttlEnabled: fr.ttl.enabled,
               ttlMs: fr.ttl.ms,
+              graceMs: fr.graceMs,
             });
           }
         }
