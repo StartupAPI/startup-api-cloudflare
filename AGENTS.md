@@ -69,6 +69,8 @@ Every value that comes from a user, an account or a login provider (names, email
 
 This package handles login, sessions, accounts and billing for every app built on it, and its pages and avatars are served from the app's own origin. Treat every change as security-sensitive. Before committing, review your diff against this checklist. When a change touches one of these areas, add a test that tries the attack and checks it fails, not only a happy-path test.
 
+`THREAT-MODEL.md` states who can attack, what must hold, and what security audits should and should not report (for example, new request-path spellings only when well known to be exploitable). When a change adds a surface or an invariant, or the owners decide a class is not wanted, update it in the same change.
+
 ### Untrusted input
 
 - Treat everything from the request as attacker-controlled: query, path segments, body, headers, cookies. That includes data from OAuth providers and from atproto PDSes and authorization servers, which are discovered from user input and can be run by an attacker.

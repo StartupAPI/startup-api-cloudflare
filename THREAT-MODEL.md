@@ -1,0 +1,131 @@
+# Threat model: Startup API for Cloudflare
+
+<!-- threat-model-format: 1 -->
+
+## System
+
+`@startup-api/cloudflare` is an npm package. Apps call `createStartupAPI()` to get a Cloudflare Worker that sits in front of their own origin. It serves login, sessions, accounts, memberships, invitations, feature flags, entitlements and an admin dashboard under `USERS_PATH` (default `/users/`), from the app's own origin. It proxies every other request to the origin, enforcing the app's access policy and sending identity in `X-StartupAPI-*` headers. State lives in Durable Objects (UserDO, AccountDO, CredentialDO, SystemDO) and R2. Tests, `scripts/`, `specs/` and `test/` do not ship.
+
+Deployment facts: the worker is internet-facing. The origin is any server the app owner runs, behind the worker; it trusts the `X-StartupAPI-*` headers. Sibling subdomains of the app's registrable domain may be run by other parties (assumed).
+
+## Principals
+
+- P1 Anonymous visitor: anyone on the internet. Controls: every part of the request (path, query, headers, cookies, body). Trusted for: nothing.
+- P2 Login provider or atproto server: Google, Twitch, Patreon, or a PDS / authorization server discovered from a handle the visitor typed, which the visitor may run. Controls: every response body, redirect and claim it returns. Trusted for: only the identity it can prove (atproto: the `sub` must resolve to an identity whose authorization server is the issuer).
+- P3 Sibling subdomain: a page on another host under the same registrable domain. Controls: same-site requests, cookies it can set for the parent domain, frames. Trusted for: nothing.
+- P4 Logged-in user: controls their own profile and their login methods, and acts on accounts only through their role in each.
+- P5 Account admin: role 1 in an account. Trusted for: that account's name, avatar, members (except adding people directly) and invitations. Not trusted for: plan, billing state, other accounts.
+- P6 System admin: a user listed in `ADMIN_IDS`. Trusted for: everything in the admin dashboard, including impersonation.
+- P7 Origin: the app's own server. Trusted for: its own pages. Not trusted for: framework routes.
+- P8 Repository collaborator: can push branches and open pull requests. Trusted for: changes that pass review on `main`.
+
+## Assets
+
+- A1 Sessions and login methods: logging in as someone else, or keeping access after logout or removal.
+- A2 Identity at the origin: the origin acting for a forged user, account, entitlement or feature.
+- A3 Account control: membership, roles, invitations, plan and billing state.
+- A4 Stored secrets: provider tokens, DPoP keys, session ids (stored hashed), invitation tokens (stored hashed).
+- A5 Gated origin content: pages the access policy reserves for logged-in, entitled or feature-flagged visitors.
+- A6 The npm package: a release published from code that did not pass review.
+
+## Wanted
+
+- W1 A visitor logs in, or stays logged in, as an identity no provider proved for them (A1). Where: S2.
+- W2 The origin receives a forged or stale identity, account, entitlement or feature (A2). Where: S1, S3.
+- W3 A user acts on an account beyond their current role, or changes plan or billing (A3). Where: S3, S4.
+- W4 A visitor gets gated origin content through a request path that the policy reads as another page (A5). Where: S1. Within the stance of N1.
+- W5 State changes from another site: CSRF, a login started cross-site, clickjacking a framework page. Where: S2, S3, S4.
+- W6 Script injection in a framework page from user-, account- or provider-controlled values. Where: S3, S4.
+- W7 A secret is stored unhashed or unencrypted, logged, or returned (A4). Where: S5.
+- W8 A release published from unreviewed code (A6). Where: S7.
+
+## Not wanted
+
+- N1 New request-path spellings for the access policy, beyond its stated baseline, unless the spelling is well known to be exploitable against a common origin server or framework. The baseline: the path is decoded once (RFC 3986 normalization); forms servers read differently are refused (`readPath`, following Spring Security's `StrictHttpFirewall`, plus encoded delimiters, trailing dots and spaces, case- and normalization-ambiguous Unicode, IIS stream and 8.3 names, script path info); and the aliases in `canonicalPath`, which only add requirements. A route only one origin's own configuration creates (a custom rewrite) is the app owner's to protect. Reason: the space of origin quirks is open-ended; the README tells owners to use a strict default, gate by prefix, and check identity at the origin. Source: owner decision, PR #214.
+- N2 User avatars served to anyone who knows the user id (`/users/api/users/<id>/avatar`). Reason: intended; avatars are public, like a profile picture. Account avatars stay members-only. Source: README "User avatars are public", PR #208.
+- N3 `csrf.trusted_origins` not applying to framework routes under `USERS_PATH`. Reason: intended; trusted origins may act as the visitor against the origin, never against accounts, login methods or the admin API. Source: owner decision; `src/createStartupAPI.ts` comment at the CSRF check.
+
+## Validation
+
+- V1 A finding names the request (method, path, headers, body), the principal that sends it, and the handler path from the route to the operation, with file and line.
+- V2 A finding that depends on origin behaviour names the server or framework that behaves that way, and is weighed against N1.
+- V3 A fix comes with an attack test that fails without it (`npm test`; browser tests with `npx playwright test test/browser/ --project=chromium`).
+
+## Surfaces
+
+### S1 Proxy and access policy
+
+- paths: `src/createStartupAPI.ts`, `src/policy/**`, `src/features/**`, `src/PowerStrip.ts`
+- reached by: P1, P3, P4
+- input: the request path, headers and cookies of every request that isn't a framework route
+- invariants:
+  - I1 Every client header an origin could read as `X-StartupAPI-*`, or as a path, method or host override, is removed before forwarding. Enforced: `src/createStartupAPI.ts` `stripStartupAPIHeaders`, `isStartupAPIHeaderName`, `isRequestOverrideHeaderName`.
+  - I2 A path that some server reads differently is refused before any rule is matched. Enforced: `src/policy/accessPolicy.ts` `readPath`, `unmatchablePattern`.
+  - I3 A request satisfies the rule for its spelling and the rule for its alias. Enforced: `AccessPolicy.evaluateAll`; `src/createStartupAPI.ts` (every rule must allow).
+  - I4 `X-StartupAPI-Account-Id` and account features come from a membership the account confirms. Enforced: `src/accounts/membership.ts` `verifiedCurrentAccount`.
+- sinks: `originFetch`, the identity headers
+
+### S2 Login, sessions and login methods
+
+- paths: `src/auth/**`, `src/handlers/auth.ts`, `src/handlers/utils.ts`, `src/handlers/logoutPage.ts`, `src/cookies.ts`, `src/CookieManager.ts`, `src/crypto/**`, `src/loopbackCookies.ts`
+- reached by: P1, P2, P3, P4
+- input: start POSTs, provider callbacks, provider and PDS responses, cookies
+- invariants:
+  - I5 A flow starts only with a POST from our pages, binds `state` to the browser and the session it started in, and uses PKCE/PAR/DPoP where the provider supports them. Enforced: `src/auth/flowCookie.ts`, `finishLogin` in `src/auth/index.ts`.
+  - I6 A credential is written only if it still belongs to the user read at the start, and the new session is ended if it was removed meanwhile. Enforced: `CredentialDO.putIfOwner`, `finishLogin`.
+  - I7 Session cookies use the `__Host-` prefix, and a cookie name sent twice counts as absent. Enforced: `src/handlers/utils.ts` `SESSION_COOKIE`, `src/cookies.ts` `parseCookies`.
+  - I8 An impersonation session holds only while the admin's own session is live and the admin is in `ADMIN_IDS`, and never grants admin. Enforced: `derivedSessionHolds`, `isAdmin`.
+- sinks: `UserDO.createSession`, `CredentialDO` writes
+
+### S3 User and account API, invitations and pages
+
+- paths: `src/handlers/**`, `src/accounts/**`, `src/images/**`, `src/schemas/**`, `public/users/**`, `src/frameProtection.ts`, `src/safeHtml.ts`
+- reached by: P3, P4, P5
+- input: JSON bodies, path ids, uploaded images
+- invariants:
+  - I9 Who belongs to an account, and with which role, is asked of the AccountDO, never read from the UserDO copy. Enforced: `src/accounts/membership.ts`; lint `MEMBERSHIP_FROM_ACCOUNT` in `eslint.config.mjs`.
+  - I10 Every state-changing request under `USERS_PATH` passes the cross-origin check, and no response there can be framed. Enforced: `src/handlers/csrf.ts` `rejectCrossOrigin`, `withFrameProtection`.
+  - I11 Markup is built only with `safeHtml`. Enforced: `src/safeHtml.ts`; lint rules in `eslint.config.mjs`.
+  - I12 Request bodies are validated with strict schemas for that caller, and read with a size cap. Enforced: `src/schemas/**`, `src/limitedBody.ts`.
+- sinks: AccountDO and UserDO writes, R2 image writes
+
+### S4 Admin dashboard
+
+- paths: `src/handlers/admin.ts`, `public/users/admin/**`
+- reached by: P6, and P1–P5 trying to
+- input: admin API requests
+- invariants:
+  - I13 Every admin route goes through `handleAdmin` and `isAdmin`. Enforced: `src/handlers/admin.ts`.
+- sinks: SystemDO, AccountDO, UserDO writes; impersonation
+
+### S5 Storage
+
+- paths: `src/storage/**`, `src/entitlements/tokenManager.ts`
+- reached by: S1–S4 and S6
+- input: RPC arguments from the worker
+- invariants:
+  - I14 Session ids and invitation tokens are stored and looked up by hash only; provider secrets are encrypted with `TokenCipher` and never returned by list methods. Enforced: `UserDO`, `AccountDO`, `CredentialDO.list`.
+- sinks: SQLite, R2
+
+### S6 Server-side requests, webhooks and cron
+
+- paths: `src/externalFetch.ts`, `src/limitedBody.ts`, `src/auth/atproto/**`, `src/webhooks/**`, `src/entitlements/**`
+- reached by: P1 (a handle or DID that names a server), P2
+- input: URLs discovered from user input, provider and webhook bodies
+- invariants:
+  - I15 Every request to a server we don't control is `https:` with a timeout, and every body is read with a cap. Enforced: `fetchExternal`, `readJsonLimited` / `readTextLimited`; lint `BOUNDED_IO`.
+  - I16 The Patreon webhook is authenticated by its signature before it acts. Enforced: `src/webhooks/patreon.ts`.
+- sinks: entitlement writes
+
+### S7 Release pipeline
+
+- paths: `.github/workflows/**`, `package.json`
+- reached by: P8
+- input: branches, tags, workflow dispatches
+- invariants:
+  - I17 A release is published only from `main`. Enforced: `.github/workflows/publish.yml`.
+- sinks: `npm publish`
+
+## Global invariants
+
+- G1 Paths under `USERS_PATH` are built from `resolveUsersPath`, never written as `/users/`. Enforced: `src/usersPath.ts`; lint `USERS_PATH_ONLY`.
