@@ -92,4 +92,18 @@ describe('removing a login method', () => {
       ]),
     );
   });
+
+  it('ends a session that recorded its login id as a number', async () => {
+    const { id, stub } = await userWith([
+      ['google', 'g-keep'],
+      ['twitch', '12345'],
+    ]);
+    const google = await session(stub, id, { provider: 'google', subject_id: 'g-keep' });
+    const twitch = await session(stub, id, { provider: 'twitch', subject_id: 12345 });
+    expect((await stub.validateSession(twitch.sessionId)).credential).toMatchObject({ provider: 'twitch', subject_id: '12345' });
+
+    expect((await remove(google.cookie, 'twitch', '12345')).status).toBe(200);
+    expect((await stub.validateSession(twitch.sessionId)).valid).toBe(false);
+    expect((await stub.validateSession(google.sessionId)).valid).toBe(true);
+  });
 });

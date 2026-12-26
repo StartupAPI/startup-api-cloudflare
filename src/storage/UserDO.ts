@@ -140,10 +140,11 @@ export class UserDO extends DurableObject {
       const loginProvider = sessionMeta.provider;
       const credential: Record<string, any> = {};
 
-      if (loginProvider && typeof sessionMeta.subject_id === 'string') {
+      const sessionSubject = sessionMeta.subject_id;
+      if (loginProvider && (typeof sessionSubject === 'string' || typeof sessionSubject === 'number')) {
         // Sessions record the exact login that created them.
         credential.provider = loginProvider;
-        credential.subject_id = sessionMeta.subject_id;
+        credential.subject_id = String(sessionSubject);
       } else if (loginProvider) {
         credential.provider = loginProvider;
         const credResult = this.sql.exec('SELECT subject_id FROM user_credentials WHERE provider = ?', loginProvider);
@@ -324,7 +325,7 @@ export class UserDO extends DurableObject {
       this.sql.exec('DELETE FROM user_credentials WHERE provider = ? AND subject_id = ?', cred.provider, cred.subject_id);
       this.sql.exec(
         `DELETE FROM sessions WHERE json_extract(meta, '$.provider') = ?
-           AND (json_extract(meta, '$.subject_id') = ? OR json_extract(meta, '$.subject_id') IS NULL)`,
+           AND (CAST(json_extract(meta, '$.subject_id') AS TEXT) = ? OR json_extract(meta, '$.subject_id') IS NULL)`,
         cred.provider,
         String(cred.subject_id),
       );

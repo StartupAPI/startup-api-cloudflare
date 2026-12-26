@@ -315,7 +315,7 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
 
   // Create Session
   // The session records which login created it, so removing that login can end it (deleteCredential).
-  const session = await userStub.createSession({ provider: provider.name, subject_id: profile.id }, sessionTtlMs);
+  const session = await userStub.createSession({ provider: provider.name, subject_id: String(profile.id) }, sessionTtlMs);
 
   // Set cookie and redirect (persistent cookie so the session survives browser restarts)
   const encryptedSession = await cookieManager.encrypt(`${session.sessionId}:${userIdStr}`);
