@@ -23,6 +23,8 @@ export function normalizeScope(val: unknown): string | null | undefined {
   let scope: unknown = val;
   if (Array.isArray(val)) {
     if (val.length > 256 || !val.every((s) => typeof s === 'string')) return null;
+    // Check the length before joining, so a few huge strings aren't copied into a bigger one.
+    if (val.reduce((total, s) => total + s.length + 1, 0) - 1 > MAX_SCOPE_LENGTH) return null;
     scope = val.join(' ');
   }
   return typeof scope === 'string' && scope.length <= MAX_SCOPE_LENGTH ? scope : null;

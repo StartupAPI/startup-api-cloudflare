@@ -9,6 +9,7 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 ### Security
 
 - A provider's `scope` is kept only when it is a string or a list of strings of normal size, at login and on token refresh. Before, an atproto authorization server, which anyone can run, could send a huge array of non-strings that made zod build one error per element ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)), and so exhaust the memory of the storage every atproto login uses. zod 3 has no fixed release; moving to zod 4 is a separate change.
+- Responses from an atproto authorization server (pushed authorization, token and refresh) are read only up to 64 KB, and an error body only up to 1 KB for its message. Before, they were read into memory whatever their size.
 
 ## 0.13.19
 

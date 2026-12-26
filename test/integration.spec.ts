@@ -576,6 +576,10 @@ describe('Integration Tests', () => {
     expect(Date.now() - started).toBeLessThan(1000);
     expect(OAuthCredentialSchema.parse({ ...base, scope: new Array(300).fill('a') }).scope).toBeNull();
     expect(OAuthCredentialSchema.parse({ ...base, scope: 'x'.repeat(5000) }).scope).toBeNull();
+    // A few huge strings are refused before they are joined into a bigger one.
+    expect(OAuthCredentialSchema.parse({ ...base, scope: ['a'.repeat(3000), 'b'.repeat(3000)] }).scope).toBeNull();
+    expect(OAuthCredentialSchema.parse({ ...base, scope: ['a'.repeat(2047), 'b'.repeat(2048)] }).scope).toHaveLength(4096);
+    expect(OAuthCredentialSchema.parse({ ...base, scope: [] }).scope).toBe('');
     expect(OAuthCredentialSchema.parse({ ...base, scope: { evil: true } }).scope).toBeNull();
     expect(OAuthCredentialSchema.parse({ ...base, scope: 'atproto transition:generic' }).scope).toBe('atproto transition:generic');
     expect(OAuthCredentialSchema.parse(base).scope).toBeUndefined();
