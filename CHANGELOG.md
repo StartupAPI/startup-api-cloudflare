@@ -10,6 +10,7 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 
 - `USERS_PATH` is read the same way everywhere, with its leading and trailing `/` added when missing. Before, a value such as `/auth` put the routes at `/authapi/...` and `/authauth/...`, outside the cross-origin (CSRF) check, which matched `/auth/`.
 - Membership in an account, and the member's role, are now always asked of the account. Each user also keeps a copy of their memberships, written after the account's own record, and every account permission check, the `X-StartupAPI-Account-Id` header and account features used to read that copy. When updating it failed or raced (a removal during an invitation acceptance, a deleted account), a removed or demoted admin kept managing the account and the origin kept receiving the account they had left. Now the copy only says which accounts to ask, and a stale entry is corrected when it is read. An account avatar upload also checks again, once the upload has arrived, that the uploader is still an admin.
+- Headers that some servers and frameworks let a request use to name another path, method or host (`X-Original-URL`, `X-Rewrite-URL`, `X-HTTP-Method-Override`, `X-Forwarded-Host` and the others listed in the README) are removed before a request reaches the origin, in every spelling. An origin behind IIS URL Rewrite or a PHP framework that reads `X-Original-URL` could otherwise serve a gated page for a request the access policy let through as a public one.
 - The session cookies are renamed `__Host-session_id` and `__Host-backup_session_id`. With the `__Host-` prefix, a browser accepts them only from this exact host, over https, with `Path=/` and no `Domain`, so a page on a sibling subdomain (anything else under your registrable domain) can no longer set its own session cookie for your site. Cookies are now read in one place, and a cookie name sent more than once counts as absent, so a planted copy can't be chosen over the real one.
 
 ### Fixed
@@ -19,6 +20,7 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 ### Upgrade notes
 
 - **Everyone is logged out once.** The old `session_id` cookie is no longer read, and the browser is told to delete it. Users log in again, and nothing else is lost: accounts, memberships and billing state stay. Admins who were impersonating someone are logged out too. The old cookie is not converted, because accepting it would keep the path a sibling subdomain could use.
+- The origin no longer receives a client's `X-Forwarded-Host`, `X-Original-URL`, `X-HTTP-Method-Override` or the other override headers listed in the README. Requests through the worker never needed them: the worker is the proxy, and it sends the request's own host, path and method.
 - If your own app's code reads the `session_id` cookie (it shouldn't: use the `X-StartupAPI-*` headers), it now has to read `__Host-session_id`.
 
 ## 0.13.29
