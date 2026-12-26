@@ -1,7 +1,13 @@
-import { describe, it, expect } from 'vitest';
+import { env } from 'cloudflare:test';
+import { describe, it, expect, afterEach } from 'vitest';
+import { PatreonProvider } from '../src/auth/PatreonProvider';
 import { parsePatreonIdentity } from '../src/entitlements/patreon';
 
-function identity(memberStatus: string | null, tiers: Array<{ id: string; benefits: string[] }>, opts: { amount?: number; campaign?: string } = {}) {
+function identity(
+  memberStatus: string | null,
+  tiers: Array<{ id: string; benefits: string[] }>,
+  opts: { amount?: number; campaign?: string | null } = {},
+) {
   const included: any[] = [];
   if (memberStatus !== null || tiers.length) {
     included.push({
@@ -10,7 +16,7 @@ function identity(memberStatus: string | null, tiers: Array<{ id: string; benefi
       attributes: { patron_status: memberStatus, currently_entitled_amount_cents: opts.amount ?? null },
       relationships: {
         currently_entitled_tiers: { data: tiers.map((t) => ({ type: 'tier', id: t.id })) },
-        campaign: { data: { type: 'campaign', id: opts.campaign ?? 'camp-1' } },
+        ...(opts.campaign === null ? {} : { campaign: { data: { type: 'campaign', id: opts.campaign ?? 'camp-1' } } }),
       },
     });
     for (const t of tiers) {
@@ -30,10 +36,14 @@ function identity(memberStatus: string | null, tiers: Array<{ id: string; benefi
 
 describe('parsePatreonIdentity', () => {
   it('parses an active patron with multiple tiers and dedupes benefits', () => {
-    const json = identity('active_patron', [
-      { id: 't1', benefits: ['benefit-vip', 'b-shared'] },
-      { id: 't2', benefits: ['b-shared'] },
-    ], { amount: 500 });
+    const json = identity(
+      'active_patron',
+      [
+        { id: 't1', benefits: ['benefit-vip', 'b-shared'] },
+        { id: 't2', benefits: ['b-shared'] },
+      ],
+      { amount: 500 },
+    );
 
     const result = parsePatreonIdentity(json);
     expect(result.patron_status).toBe('active_patron');
@@ -69,8 +79,38 @@ describe('parsePatreonIdentity', () => {
     expect(result.entitled_benefit_ids).toEqual([]);
   });
 
+  it("skips a membership with no campaign when a campaign id is configured (it may be another creator's)", () => {
+    const json = identity('active_patron', [{ id: 't1', benefits: ['b1'] }], { campaign: null });
+    const result = parsePatreonIdentity(json, 'camp-1');
+    expect(result.is_active_patron).toBe(false);
+    expect(result.pledge_amount_cents).toBeNull();
+    expect(result.entitled_benefit_ids).toEqual([]);
+    // Without a configured campaign every membership counts, as before.
+    expect(parsePatreonIdentity(json).is_active_patron).toBe(true);
+  });
+
   it('handles malformed input gracefully', () => {
     expect(parsePatreonIdentity(null).is_active_patron).toBe(false);
     expect(parsePatreonIdentity({}).is_active_patron).toBe(false);
+  });
+});
+
+describe('PatreonProvider.fetchEntitlements', () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it("asks Patreon for each membership's campaign, which the campaign filter needs", async () => {
+    let requested = '';
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      requested = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url;
+      return Response.json({ data: { type: 'user', id: 'u', relationships: { memberships: { data: [] } } }, included: [] });
+    }) as typeof fetch;
+
+    await PatreonProvider.create(env, 'http://example.com/users/auth', { campaignId: 'camp-1' })!.fetchEntitlements('token');
+
+    const include = new URL(requested).searchParams.get('include')!.split(',');
+    expect(include).toContain('memberships.campaign');
   });
 });

@@ -609,7 +609,7 @@ Entitlements are fetched at login and then kept fresh per-provider via three mec
 - **Cron** (`entitlementCron: { schedule }`) — a scheduled re-sync of all of a provider's credentials. Off by default. The `scheduled()` handler is only present when at least one provider enables cron; you must also add a matching `triggers.crons` to your wrangler config.
 - **Webhook** (Patreon only, `entitlementWebhook: true`) — off by default. Provide `PATREON_WEBHOOK_SECRET` (a secret, in env) and point a Patreon webhook at `<your-worker-url>/users/webhooks/patreon` (signature verified with HMAC-MD5).
 
-Set `providers.patreon.campaignId` to disambiguate when a user belongs to multiple campaigns.
+Set `providers.patreon.campaignId` to count only memberships of your campaign. Without it, an active pledge to any creator counts. With it, a membership of another campaign, or one whose campaign Patreon doesn't name, is ignored.
 
 ### Login session lifetime
 

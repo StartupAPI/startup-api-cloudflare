@@ -47,10 +47,11 @@ export function parsePatreonIdentity(json: any, campaignId?: string): PatreonEnt
     const member = resolve(memberRef);
     if (!member) continue;
 
-    // Filter to a specific campaign when configured.
+    // Filter to a specific campaign when configured. A membership whose campaign we can't tell is
+    // skipped too: it may be a pledge to another creator.
     if (campaignId) {
       const memberCampaignId = member.relationships?.campaign?.data?.id;
-      if (memberCampaignId && String(memberCampaignId) !== String(campaignId)) continue;
+      if (memberCampaignId == null || String(memberCampaignId) !== String(campaignId)) continue;
     }
 
     const status = member.attributes?.patron_status ?? null;
