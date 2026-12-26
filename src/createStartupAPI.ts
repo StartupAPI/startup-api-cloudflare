@@ -56,6 +56,7 @@ import { handlePatreonWebhook } from './webhooks/patreon';
 import { Feature } from './features/Feature';
 import { resolveUserFeatures, resolveAnonymousFeatures, enabledIds, deltaTokens } from './features/resolve';
 import { FeatureDeliverySchema } from './schemas/feature';
+import { verifiedCurrentAccount } from './accounts/membership';
 
 const DEFAULT_CRON_SCHEDULE = '0 */6 * * *';
 const DEFAULT_ENTITLEMENT_TTL_MS = 15 * 60 * 1000;
@@ -541,7 +542,8 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
       if (user) {
         newRequest.headers.set('X-StartupAPI-User-Id', user.id);
         const userStub = env.USER.get(env.USER.idFromString(user.id));
-        currentAccount = await userStub.getCurrentAccount();
+        // Confirmed by the account, so the origin is never told about an account the user has left.
+        currentAccount = await verifiedCurrentAccount(env, user.id);
         if (currentAccount) {
           newRequest.headers.set('X-StartupAPI-Account-Id', currentAccount.account_id);
         }

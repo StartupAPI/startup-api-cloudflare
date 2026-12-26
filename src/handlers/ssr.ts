@@ -11,6 +11,7 @@ import { Plan } from '../billing/Plan';
 import { safeHtml, type SafeMarkup } from '../safeHtml';
 import { ASSETS_USERS_DIR } from '../usersPath';
 import { MAX_ASSET_PAGE_BYTES, readTextLimited } from '../limitedBody';
+import { verifiedCurrentAccount } from '../accounts/membership';
 
 export async function handleSSR(
   request: Request,
@@ -69,8 +70,8 @@ export async function handleSSR(
     data.is_admin = isAdmin({ id: doId, profile: data.profile, credential }, env);
 
     // Fetch memberships to find current account
-    const memberships = await userStub.getMemberships();
-    const currentMembership = memberships.find((m: any) => m.is_current) || memberships[0];
+    // Confirmed by the account: the user's own copy can still list an account they have left.
+    const currentMembership = await verifiedCurrentAccount(env, doId);
 
     // Fetch credentials
     const credentials = await userStub.listCredentials();

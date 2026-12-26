@@ -304,9 +304,7 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
   }
 
   // Ensure user has at least one account
-  const memberships = await userStub.getMemberships();
-
-  if (memberships.length === 0) {
+  if (!(await userStub.hasMemberships())) {
     // Create a personal account
     const accountId = env.ACCOUNT.newUniqueId();
     const accountStub = env.ACCOUNT.get(accountId);

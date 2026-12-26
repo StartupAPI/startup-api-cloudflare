@@ -77,7 +77,19 @@ const USERS_PATH_ONLY = [
   },
 ];
 
-const SERVER_SYNTAX = [...INJECTION_SYNTAX, ...BOUNDED_IO, ...USERS_PATH_ONLY];
+/**
+ * The UserDO copy of memberships is only an index: who belongs to an account, and with which role,
+ * is asked of the account through src/accounts/membership.ts.
+ */
+const MEMBERSHIP_FROM_ACCOUNT = [
+  {
+    selector: 'CallExpression > MemberExpression.callee[property.name=/^(getMemberships|getCurrentAccount)$/]',
+    message:
+      'The UserDO membership copy can be stale. Use memberRole / verifiedMemberships / verifiedCurrentAccount (src/accounts/membership.ts), which ask the account.',
+  },
+];
+
+const SERVER_SYNTAX = [...INJECTION_SYNTAX, ...BOUNDED_IO, ...USERS_PATH_ONLY, ...MEMBERSHIP_FROM_ACCOUNT];
 
 /** Sinks such as innerHTML and insertAdjacentHTML only accept a safeHtml`` template. */
 const SINK_OPTIONS = { escape: { taggedTemplates: ['safeHtml'], methods: [] } };
@@ -158,6 +170,13 @@ export default [
     files: ['src/externalFetch.ts', 'src/limitedBody.ts', 'src/usersPath.ts'],
     rules: {
       'no-restricted-syntax': INJECTION_SYNTAX,
+    },
+  },
+  {
+    // The one place that reads the UserDO membership copy, to know which accounts to ask.
+    files: ['src/accounts/membership.ts'],
+    rules: {
+      'no-restricted-syntax': [...INJECTION_SYNTAX, ...BOUNDED_IO, ...USERS_PATH_ONLY],
     },
   },
   {

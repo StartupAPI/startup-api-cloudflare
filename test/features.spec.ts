@@ -53,7 +53,10 @@ async function newAccount(plan?: string): Promise<string> {
 
 async function newUserInAccount(accountId?: string): Promise<string> {
   const id = env.USER.newUniqueId();
-  if (accountId) await env.USER.get(id).addMembership(accountId, 1, true);
+  if (accountId) {
+    await env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId)).addMember(id.toString(), 1);
+    await env.USER.get(id).addMembership(accountId, 1, true);
+  }
   return id.toString();
 }
 
@@ -192,7 +195,7 @@ describe('Feature resolution', () => {
     const proAccount = await newAccount('pro');
     const freeAccount = await newAccount();
     const userId = await newUserInAccount(proAccount);
-    await env.USER.get(env.USER.idFromString(userId)).addMembership(freeAccount, 1, false);
+    await env.ACCOUNT.get(env.ACCOUNT.idFromString(freeAccount)).addMember(userId, 1);
 
     const res = await resolveUserFeatures(env, userId, Feature.getAll());
     expect(res.find((r) => r.id === 'pro_reports')).toEqual({ id: 'pro_reports', enabled: true, source: 'account' });
@@ -563,6 +566,7 @@ describe('Features over HTTP', () => {
       const freeAccount = await newAccount();
       // Current account is the free one; the feature still shows as enabled in the pro account.
       const userId = await newUserInAccount(proAccount);
+      await env.ACCOUNT.get(env.ACCOUNT.idFromString(freeAccount)).addMember(userId, 1);
       await env.USER.get(env.USER.idFromString(userId)).addMembership(freeAccount, 1, true);
 
       let features = (await (await admin(api, 'GET', `users/${userId}/features`)).json()) as any[];

@@ -22,6 +22,7 @@ import { renderSSR } from './ssr';
 import { MAX_API_BODY_BYTES, MAX_ASSET_PAGE_BYTES, readJsonLimited, readTextLimited } from '../limitedBody';
 import { Feature } from '../features/Feature';
 import { resolveAccountFeatures, resolveUserFeatures } from '../features/resolve';
+import { verifiedMemberships } from '../accounts/membership';
 
 /** Feature definition fields shared by the admin feature responses. */
 function featureDefinition(feature: Feature) {
@@ -64,7 +65,7 @@ async function userFeatures(env: StartupAPIEnv, userId: string) {
   const [resolutions, overrides, memberships] = await Promise.all([
     resolveUserFeatures(env, userId, features),
     userStub.getFeatureOverrides(),
-    userStub.getMemberships(),
+    verifiedMemberships(env, userId),
   ]);
   const contextual = features.filter((f) => f.staticState() === 'contextual');
   const accounts: { id: string; name: string | null; features: string[] }[] = await Promise.all(
@@ -213,7 +214,7 @@ export async function handleAdmin(
         if (parts.length === 3 && parts[2] === 'memberships' && request.method === 'GET') {
           const userId = parts[1];
           // Each membership with its account's name and plan, for the user page.
-          const memberships = await systemStub.getUserMemberships(userId);
+          const memberships = await verifiedMemberships(env, userId);
           const accounts = await systemStub.getAccountsByIds(memberships.map((m: any) => m.account_id));
           return Response.json(memberships.map((m: any) => ({ ...m, account: accounts.find((a: any) => a.id === m.account_id) ?? null })));
         }

@@ -4,6 +4,7 @@ import type { StartupAPIEnv } from '../StartupAPIEnv';
 import type { CookieManager } from '../CookieManager';
 import type { ProviderConfigs } from '../auth/providers';
 import { AccountDO } from '../storage/AccountDO';
+import { memberRole } from '../accounts/membership';
 import { Plan } from '../billing/Plan';
 import { USER_NAME_MAX_LENGTH } from '../schemas/user';
 import { safeHtml } from '../safeHtml';
@@ -64,9 +65,7 @@ export async function handleAccountInvitations(
   const user = await getUserFromSession(request, env, cookieManager);
   if (!user) return new Response('Unauthorized', { status: 401 });
 
-  const memberships = await env.USER.get(env.USER.idFromString(user.id)).getMemberships();
-  const membership = memberships.find((m: any) => m.account_id === accountId);
-  if (membership?.role !== AccountDO.ROLE_ADMIN && !isAdmin(user, env)) {
+  if ((await memberRole(env, accountId, user.id)) !== AccountDO.ROLE_ADMIN && !isAdmin(user, env)) {
     return new Response('Forbidden', { status: 403 });
   }
 

@@ -64,6 +64,7 @@ describe('ORIGIN service binding', () => {
     const userId = env.USER.newUniqueId();
     const userStub = env.USER.get(userId);
     const accountIdStr = env.ACCOUNT.newUniqueId().toString();
+    await env.ACCOUNT.get(env.ACCOUNT.idFromString(accountIdStr)).addMember(userId.toString(), 1);
     await userStub.addMembership(accountIdStr, 1, true);
     const { sessionId } = await userStub.createSession();
     const cookie = await cookieManager.encrypt(`${sessionId}:${userId.toString()}`);
