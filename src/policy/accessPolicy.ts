@@ -108,13 +108,56 @@ export function unmatchablePattern(pattern: string, allow: AmbiguousPathOptions 
   return null;
 }
 
+/** `/index.html` or `/index.htm` at the end of a path: the page a directory URL serves. */
+const INDEX_FILE = /\/index\.html?$/;
+/** A `.html` / `.htm` extension on the last segment (not a segment that is only the extension). */
+const HTML_EXTENSION = /([^/])\.html?$/;
+
 /**
- * Match a single path pattern against a request path.
+ * The one spelling a rule compares, for paths that origins commonly serve as the same page: a trailing
+ * `/` (Express, Rails, Laravel and most frameworks route `/special/` as `/special`), `/index.html`
+ * (static hosts serve a directory's index at both), and a `.html` extension (static hosts and
+ * `try_files $uri.html` setups serve `/special.html` as `/special`). `/special`, `/special/`,
+ * `/special.html` and `/special/index.html` all become `/special`; `/index.html` becomes `/`.
+ *
+ * Used for matching only, on both the path and the pattern: the request still goes to the origin as
+ * it was sent. Expects a path from `readPath` (decoded once, no `//`), lowercased.
+ */
+export function canonicalPath(path: string): string {
+  let current = path;
+  let previous: string;
+  do {
+    previous = current;
+    current = current.replace(INDEX_FILE, '/').replace(HTML_EXTENSION, '$1');
+    if (current.length > 1) current = current.replace(/\/+$/, '') || '/';
+  } while (current !== previous);
+  return current || '/';
+}
+
+/**
+ * Match a single path pattern against a request path. Both are compared in their canonical form
+ * (`canonicalPath`), so a rule covers every spelling of its page.
  * - `/`        → the homepage only
  * - `/foo/*`   → `/foo` and anything under `/foo/`
  * - `/foo`     → exact match
  */
 export function matchPattern(pattern: string, path: string): boolean {
+  return matchSpelling(canonicalPattern(pattern), canonicalPath(path));
+}
+
+/**
+ * Match a pattern against the path exactly as written, with no aliases. For lists that waive a check
+ * (the CSRF exemptions): widening those to other spellings would waive it for routes nobody listed.
+ */
+export function matchPatternExact(pattern: string, path: string): boolean {
+  return matchSpelling(pattern, path);
+}
+
+function canonicalPattern(pattern: string): string {
+  return pattern.endsWith('/*') ? canonicalPath(pattern.slice(0, -2) || '/').replace(/^\/$/, '') + '/*' : canonicalPath(pattern);
+}
+
+function matchSpelling(pattern: string, path: string): boolean {
   if (pattern === '/') return path === '/';
   if (pattern.endsWith('/*')) {
     const base = pattern.slice(0, -2);

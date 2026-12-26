@@ -1,6 +1,6 @@
 import type { StartupAPIEnv } from '../StartupAPIEnv';
 import type { AmbiguousPathOptions } from '../schemas/policy';
-import { matchPattern, readPath } from '../policy/accessPolicy';
+import { matchPatternExact, readPath } from '../policy/accessPolicy';
 
 /** Methods that can't change state, so they never need a cross-origin check. */
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -62,7 +62,8 @@ export function isExemptPath(pathname: string, patterns: readonly string[], allo
   const reading = readPath(pathname, allow);
   if (!reading.ok) return false;
   const path = reading.path.toLowerCase();
-  return patterns.some((pattern) => matchPattern(pattern.toLowerCase(), path));
+  // Exact spellings only: an exemption waives the check, so it must not spread to aliases of its path.
+  return patterns.some((pattern) => matchPatternExact(pattern.toLowerCase(), path));
 }
 
 export function crossOriginRefused(): Response {

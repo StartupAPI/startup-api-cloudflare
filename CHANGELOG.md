@@ -4,7 +4,7 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
-## Unreleased
+## 0.13.29
 
 ### Security
 
@@ -13,10 +13,12 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 
 - An impersonation session now ends as soon as the admin who started it loses the right to it: when the admin logs out, their session expires, the login method they used is removed, their user is deleted, or they are removed from `ADMIN_IDS`. Before, it stayed valid for up to an hour after any of these. Impersonation also no longer grants admin rights, even when the impersonated user is an admin.
 - A login that finishes after its login method was removed no longer brings the method back or logs in with it. The login writes the credential only if it still belongs to the user it read at the start, and ends the new session if the method was removed by the time it was created; the visitor sees "This login method changed while you were logging in". The same check stops two links of one new login method, finishing at once, from attaching it to two users.
+- Access-policy rules cover the other spellings that origins commonly serve as the same page: a trailing slash, `/index.html` and a `.html` or `.htm` extension. Before, a page gated as `/special` could be reached as `/special/`, `/special.html` or `/special/index.html` on an origin that serves those as the same page (Express, Rails and Laravel do for the trailing slash; static hosts and `try_files` setups do for the file names). CSRF exemptions still match only the spelling listed.
 
 ### Upgrade notes
 
 - A `plcUrl`, `dohUrl` or `typeahead` host that is not `https:` is refused. Use an `https:` URL for each.
+- An access rule now also applies to `/x/`, `/x.html` and `/x/index.html` when it names `/x`. If your origin serves different content at those spellings and they should follow another rule, give that spelling a rule of its own above this one.
 
 ## 0.13.28
 

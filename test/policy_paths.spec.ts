@@ -117,6 +117,95 @@ describe('AccessPolicy.resolve', () => {
   });
 });
 
+describe('aliases of a page', () => {
+  const gated = {
+    rules: [
+      { pattern: '/', requirement: { mode: 'public' as const } },
+      { pattern: '/special', requirement: { mode: 'authenticated' as const }, on_unauthorized: 'forbidden' as const },
+      { pattern: '/app/*', requirement: { mode: 'authenticated' as const }, on_unauthorized: 'forbidden' as const },
+    ],
+    default: { mode: 'public' as const },
+  };
+  // Every spelling that common origins (Express, Rails, Laravel, S3, nginx try_files) serve as the page.
+  const SPECIAL = [
+    '/special',
+    '/special/',
+    '/special.html',
+    '/special.htm',
+    '/special/index.html',
+    '/special/index.htm',
+    '/SPECIAL.HTML',
+    '/special.html/',
+    '/%73pecial/',
+  ];
+  const APP = ['/app', '/app/', '/app.html', '/app/index.html', '/app/page.html', '/app/page/', '/app/sub/index.htm'];
+
+  it('an exact rule covers every spelling of its page', () => {
+    AccessPolicy.init(gated);
+    for (const path of SPECIAL) {
+      const resolved = AccessPolicy.resolve(path);
+      expect(resolved.ok && resolved.rule.pattern, path).toBe('/special');
+    }
+  });
+
+  it('a prefix rule covers every spelling of its pages', () => {
+    AccessPolicy.init(gated);
+    for (const path of APP) {
+      const resolved = AccessPolicy.resolve(path);
+      expect(resolved.ok && resolved.rule.pattern, path).toBe('/app/*');
+    }
+  });
+
+  it('the homepage rule covers /index.html', () => {
+    AccessPolicy.init({ ...gated, default: { mode: 'authenticated' as const } });
+    for (const path of ['/', '/index.html', '/index.htm']) {
+      const resolved = AccessPolicy.resolve(path);
+      expect(resolved.ok && resolved.rule.pattern, path).toBe('/');
+    }
+  });
+
+  it('a pattern written as a file name covers the page too', () => {
+    AccessPolicy.init({
+      rules: [{ pattern: '/special.html', requirement: { mode: 'authenticated' as const } }],
+      default: { mode: 'public' as const },
+    });
+    for (const path of SPECIAL) {
+      const resolved = AccessPolicy.resolve(path);
+      expect(resolved.ok && resolved.rule.pattern, path).toBe('/special.html');
+    }
+  });
+
+  it('does not cover other pages', () => {
+    AccessPolicy.init(gated);
+    for (const path of [
+      '/specials',
+      '/special-offer',
+      '/special/x',
+      '/special.json',
+      '/special.html.bak',
+      '/application',
+      '/.html',
+      '/x/index.html',
+    ]) {
+      const resolved = AccessPolicy.resolve(path);
+      expect(resolved.ok && resolved.rule.pattern, path).toBe('*');
+    }
+  });
+
+  it('a logged-out visitor gets the gated page under no spelling', async () => {
+    const origin = vi.fn(async () => new Response('secret page'));
+    globalThis.fetch = origin as unknown as typeof fetch;
+    const api = createStartupAPI({ accessPolicy: gated });
+    for (const path of [...SPECIAL, ...APP]) {
+      const ctx = createExecutionContext();
+      const res = await api.fetch(new Request(`http://example.com${path}`), { ...env, ORIGIN_URL: 'https://origin.example' }, ctx);
+      await waitOnExecutionContext(ctx);
+      expect(res.status, path).toBe(403);
+    }
+    expect(origin).not.toHaveBeenCalled();
+  });
+});
+
 describe('pattern validation at startup', () => {
   const rule = (pattern: string) => ({ pattern, requirement: { mode: 'authenticated' as const } });
 
@@ -228,5 +317,16 @@ describe('gated paths through the worker', () => {
     expect((await send(api, '/list;page=2')).status).toBe(200);
     const forwarded = origin.mock.calls[0] as unknown as [Request];
     expect(new URL(forwarded[0].url).pathname).toBe('/list;page=2');
+  });
+});
+
+describe('CSRF exemptions', () => {
+  it('match only the spelling that was listed', async () => {
+    const { isExemptPath } = await import('../src/handlers/csrf');
+    expect(isExemptPath('/hooks/stripe', ['/hooks/stripe'])).toBe(true);
+    // An exemption waives a check: it never spreads to other spellings of its path.
+    for (const path of ['/hooks/stripe/', '/hooks/stripe.html', '/hooks/stripe/index.html']) {
+      expect(isExemptPath(path, ['/hooks/stripe']), path).toBe(false);
+    }
   });
 });

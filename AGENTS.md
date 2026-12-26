@@ -96,7 +96,7 @@ This package handles login, sessions, accounts and billing for every app built o
 - Check permissions in the handler for the specific resource ID in the path (membership and role in _that_ account), not just "is logged in".
 - Users must never be able to change their own plan, billing state, roles they don't already administer, or fields a login provider vouches for (email, `verified_email`, provider). Plans change only through the payment engine or the system-admin API.
 - Admin routes go through `handleAdmin` and `isAdmin`. Don't add admin capabilities elsewhere.
-- Access-policy rules match paths: make sure encoded, doubled-slash or differently-cased variants can't skip a rule.
+- Access-policy rules match paths: make sure encoded, doubled-slash or differently-cased variants can't skip a rule (`readPath` refuses the ambiguous ones), and that a rule covers every spelling an origin serves as the same page (`canonicalPath`: trailing slash, `/index.html`, `.html`). A list that waives a check (CSRF exemptions) matches exact spellings only (`matchPatternExact`), so widening it never waives the check for a route nobody listed.
 - Never change state on a `GET` or `HEAD`. The cross-origin (CSRF) check in `src/handlers/csrf.ts` covers `POST`, `PUT`, `PATCH`, `DELETE` and WebSocket handshakes only. A new state-changing route under the users path is covered automatically; don't exempt one unless it authenticates the sender another way (the signed Patreon webhook).
 
 ### Output and XSS
