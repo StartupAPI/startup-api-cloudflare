@@ -183,7 +183,11 @@ test.describe('signed in', () => {
     expect(await cache(page)).toEqual({ state: 'signed-out' });
   });
 
-  test('a modified click on Log out follows the link (GET confirmation) and keeps the visitor signed in', async ({ page, context }) => {
+  test('a modified click on Log out follows the link (GET confirmation) and keeps the visitor signed in', async ({
+    page,
+    context,
+    browserName,
+  }) => {
     await mount(page);
     await ready(page);
     await avatarButton(page).click();
@@ -194,7 +198,9 @@ test.describe('signed in', () => {
     const popup = context.waitForEvent('request', (r) => r.url().includes('/users/logout'));
     await menuItems(page)
       .last()
-      .click({ modifiers: ['ControlOrMeta'] });
+      // Playwright's WebKit opens nothing on Cmd-click (nor Shift-click); it follows a Ctrl-click in the
+      // same page. Either way the power strip must leave the click to the link.
+      .click({ modifiers: [browserName === 'webkit' ? 'Control' : 'ControlOrMeta'] });
     expect((await popup).method()).toBe('GET');
     expect(posts).toEqual([]);
     expect((await cache(page)).state).toBe('signed-in');
