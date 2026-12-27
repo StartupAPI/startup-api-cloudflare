@@ -18,6 +18,18 @@ function fetchWith(path: string, testEnv: any, config: any = {}, init: RequestIn
 
 const without = (name: string) => ({ ...env, [name]: undefined });
 
+/** Each row of the checklist: the setting it names and whether it is marked set or missing. */
+function rows(body: string): { state: string; text: string }[] {
+  return [...body.matchAll(/<li class="(ok|missing)">(.*?)<\/li>/g)].map((m) => ({ state: m[1], text: m[2] }));
+}
+
+/** The names of the rows marked missing, from the start of each row's `<code>`. */
+function missing(body: string): string[] {
+  return rows(body)
+    .filter((row) => row.state === 'missing')
+    .map((row) => /<code>(\w+)/.exec(row.text)![1]);
+}
+
 describe('required configuration', () => {
   it('serves the site when everything required is set', async () => {
     const res = await fetchWith('/users/', env);
@@ -34,7 +46,9 @@ describe('required configuration', () => {
         expect(res.status, path).toBe(500);
         const body = await res.text();
         expect(body).toContain('This site is not fully configured');
-        expect(body).toMatch(new RegExp(`class="missing">.*?<code>${name}\\b`));
+        // That row and no other: a mark on the wrong row would send the developer to the wrong setting.
+        expect(missing(body), path).toEqual([name]);
+        expect(rows(body)).toHaveLength(8);
       }
       // The page templates and the static files are no longer served in this state.
       expect(assets.fetch).not.toHaveBeenCalled();
@@ -44,7 +58,7 @@ describe('required configuration', () => {
   it('answers 500 when no origin is configured', async () => {
     const res = await fetchWith('/', { ...env, ORIGIN_URL: '', ORIGIN: undefined });
     expect(res.status).toBe(500);
-    expect(await res.text()).toMatch(/class="missing">.*?Origin:/);
+    expect(missing(await res.text())).toEqual(['ORIGIN_URL']);
   });
 
   it('accepts a service binding or the origin option as the origin', async () => {
@@ -52,6 +66,26 @@ describe('required configuration', () => {
     expect((await fetchWith('/', { ...env, ORIGIN_URL: '', ORIGIN: binding })).status).toBe(200);
     const res = await fetchWith('/', { ...env, ORIGIN_URL: '', ORIGIN: binding }, { origin: () => 'https://origin.example.org' });
     expect(res.status).toBe(200);
+  });
+
+  it('accepts the origin option alone, with no ORIGIN_URL and no binding', async () => {
+    const testEnv = { ...env, ORIGIN_URL: '', ORIGIN: undefined };
+    expect(checkRequiredConfiguration(testEnv as any, true).every((item) => item.ok)).toBe(true);
+    expect(checkRequiredConfiguration(testEnv as any, false).filter((item) => !item.ok)).toHaveLength(1);
+    const realFetch = globalThis.fetch;
+    const seen: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      seen.push(input instanceof Request ? input.url : String(input));
+      return new Response('from the origin');
+    }) as typeof fetch;
+    try {
+      const res = await fetchWith('/page', testEnv, { origin: () => 'https://origin.example.org' });
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe('from the origin');
+      expect(seen).toEqual(['https://origin.example.org/page']);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 
   it('does not change state or reach the origin while something is missing', async () => {
@@ -78,8 +112,8 @@ describe('required configuration', () => {
       IMAGE_STORAGE: undefined,
     };
     const body = await (await fetchWith('/', testEnv)).text();
-    expect(body).toMatch(/class="ok">.*?Session secret/);
-    expect(body).toMatch(/class="ok">.*?Origin:/);
+    expect(missing(body)).toEqual(['IMAGE_STORAGE']);
+    expect(rows(body).filter((row) => row.state === 'ok')).toHaveLength(7);
     for (const value of [secret, 'secret-origin.example.net', 'origin-secret-value', 'admin-user-id', 'google-client-id-value']) {
       expect(body).not.toContain(value);
     }

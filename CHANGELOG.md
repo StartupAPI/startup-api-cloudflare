@@ -20,6 +20,7 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 
 ### Upgrade notes
 
+- A deployment that is missing a required binding now answers `500` on every path until it is added. That mostly concerns `IMAGE_STORAGE`: a worker without the R2 bucket used to run, and failed only when an avatar was read or uploaded. Add the bucket binding before upgrading (a Worker Preview needs it in the `previews` block). Nobody is logged out and nothing stored is lost.
 - An origin that read `__Host-session_id` (or the older `session_id`) from the `Cookie` header no longer receives it. Use the `X-StartupAPI-User-Id` and related headers, which are the supported way to identify the visitor. Nobody is logged out.
 - **Breaking:** if your access policy has a Patreon `entitlement` requirement and you have not set `providers.patreon.campaignId`, the worker throws at start and the deploy fails. Set it before upgrading; the README section "Finding your Patreon campaign id" shows where to get it. Nobody is logged out. Members of other creators' campaigns, who passed an `active_patron` rule before, lose that access the next time their entitlements are refreshed.
 
