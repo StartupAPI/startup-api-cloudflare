@@ -74,6 +74,7 @@ export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver
       setting: ORIGIN_HTTPS_SETTING,
       purpose: 'Requests to your application are encrypted on the way.',
       docs: 'origin-security-what-each-option-protects',
+      docsTitle: 'Origin security',
       ok: originUrlAllowed(e, hasOriginResolver),
     },
     {

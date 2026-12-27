@@ -199,6 +199,7 @@ describe('required configuration', () => {
     // What the developer has to provide comes before the bindings a generated configuration has.
     expect(rows(body).map((row) => /<code>(\w+)/.exec(row.text)![1])).toEqual([
       'ORIGIN_URL',
+      'an', // the https row: "an https:// origin URL"
       'SESSION_SECRET',
       'IMAGE_STORAGE',
       'ASSETS',
