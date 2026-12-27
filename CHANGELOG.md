@@ -23,7 +23,7 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 
 - An origin that read `__Host-session_id` (or the older `session_id`) from the `Cookie` header no longer receives it. Use the `X-StartupAPI-User-Id` and related headers, which are the supported way to identify the visitor. Nobody is logged out.
 - A Google or Twitch login that was started before the upgrade and finishes after it (a window of at most 10 minutes) fails with a message to try again. Nobody is logged out.
-- atproto users keep their accounts and sessions. Their stored email is marked unverified at their next login, and a handle that does not resolve back to their account is no longer shown.
+- atproto users keep their accounts and sessions. An email already stored for them keeps the verified flag it has: nothing that was stored as verified is changed. Only users who sign up from now on get an atproto email stored as unverified. A handle that does not resolve back to their account is no longer shown.
 - **Breaking:** if your access policy has a Patreon `entitlement` requirement and you have not set `providers.patreon.campaignId`, the worker throws at start and the deploy fails. Set it before upgrading; the README section "Finding your Patreon campaign id" shows where to get it. Nobody is logged out. Members of other creators' campaigns, who passed an `active_patron` rule before, lose that access the next time their entitlements are refreshed.
 
 ## 0.14.0
