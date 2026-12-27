@@ -309,6 +309,102 @@ describe('deleting an account', () => {
     const [row] = await system().getAccountsByIds([accountId.toString()]);
     expect(row.plan).toBe('free');
   });
+
+  describe('a deleted account takes nothing new', () => {
+    const WEEK = 7 * 86_400_000;
+    const memberRows = (stub: DurableObjectStub<AccountDO>) =>
+      runInDurableObject(stub, async (_i, state) => state.storage.sql.exec('SELECT COUNT(*) AS n FROM members').one().n);
+
+    it('refuses every write afterwards, and stores nothing', async () => {
+      const { u, accountId, stub } = await account();
+      const invitation = await stub.createInvitation(0, u.id.toString(), WEEK);
+      await system().deleteAccount(accountId.toString());
+      const joiner = await user('Late joiner');
+
+      const writes: [string, () => Promise<unknown>][] = [
+        ['addMember', () => stub.addMember(joiner.id.toString(), 1)],
+        ['createInvitation', () => stub.createInvitation(1, u.id.toString(), WEEK)],
+        ['acceptInvitation', () => stub.acceptInvitation(invitation.token, joiner.id.toString(), 10)],
+        ['revokeInvitation', () => stub.revokeInvitation(invitation.id)],
+        ['updateMemberRole', () => stub.updateMemberRole(u.id.toString(), 0)],
+        ['setFeatureOverride', () => stub.setFeatureOverride('anything', true)],
+        ['subscribe', () => stub.subscribe('free')],
+        ['cancelSubscription', () => stub.cancelSubscription()],
+        ['updateInfo', () => stub.updateInfo({ name: 'Back again' })],
+      ];
+      for (const [name, write] of writes) await expect(write(), name).rejects.toThrow('deleted');
+
+      expect(await memberRows(stub)).toBe(0);
+      expect(await joiner.stub.getMemberships()).toEqual([]);
+      expect(await stub.getInfo()).toEqual({});
+      expect(await stub.getMembers()).toEqual([]);
+      expect(await stub.listInvitations()).toEqual([]);
+      expect((await stub.getFeatureContext()).features).toEqual([]);
+    });
+
+    it('an invitation accepted while the account is being deleted adds nobody', async () => {
+      const { u, accountId, stub } = await account();
+      const invitation = await stub.createInvitation(0, u.id.toString(), WEEK);
+      const joiner = await user('Racing joiner');
+      let attempted = false;
+
+      await runInDurableObject(stub, async (instance: AccountDO) => {
+        const realEnv = (instance as any).env;
+        const real = realEnv.USER;
+        (instance as any).env = {
+          ...realEnv,
+          USER: {
+            idFromString: (id: string) => real.idFromString(id),
+            get: (id: DurableObjectId) =>
+              new Proxy(real.get(id), {
+                get(target, prop) {
+                  if (prop === 'deleteMembership') {
+                    // The deletion is telling a member; the invitation is accepted right now.
+                    return async (...args: unknown[]) => {
+                      attempted = true;
+                      await expect(instance.acceptInvitation(invitation.token, joiner.id.toString(), 10)).rejects.toThrow('deleted');
+                      await expect(instance.addMember(joiner.id.toString(), 0)).rejects.toThrow('deleted');
+                      return (target as any).deleteMembership(...args);
+                    };
+                  }
+                  const value = (target as any)[prop];
+                  return typeof value === 'function' ? value.bind(target) : value;
+                },
+              }),
+          },
+        };
+        try {
+          await instance.delete();
+        } finally {
+          (instance as any).env = realEnv;
+        }
+      });
+
+      expect(attempted).toBe(true);
+      expect(await joiner.stub.getMemberships()).toEqual([]);
+      expect(await u.stub.getMemberships()).toEqual([]);
+      expect(await stub.memberRole(joiner.id.toString())).toBeNull();
+      void accountId;
+    });
+
+    it('can be deleted again: the retry after a wipe that the admin list never heard of succeeds', async () => {
+      const { accountId, stub } = await account();
+      // The account wiped itself, and the admin index was not updated.
+      await stub.delete();
+      expect(await system().getAccountsByIds([accountId.toString()])).toHaveLength(1);
+
+      await expect(stub.delete()).resolves.toEqual({ success: true });
+      await expect(system().deleteAccount(accountId.toString())).resolves.toEqual({ success: true });
+      expect(await system().getAccountsByIds([accountId.toString()])).toHaveLength(0);
+    });
+
+    it('still lets a member leave, so deleting a user is never blocked by a deleted account', async () => {
+      const { u, accountId, stub } = await account();
+      await stub.delete();
+      await expect(stub.removeMember(u.id.toString())).resolves.toEqual({ success: true });
+      void accountId;
+    });
+  });
 });
 
 describe('deleting images', () => {

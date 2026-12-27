@@ -63,7 +63,15 @@ export class AccountDO extends DurableObject {
       initPlans();
     }
 
-    // Initialize database schema
+    this.initSchema();
+
+    // Ensure the single row exists (a deleted account has none).
+    this.gone = isMarkedDeleted(this.sql);
+    if (!this.gone) this.sql.exec('INSERT OR IGNORE INTO account_info (id, plan) VALUES (1, "free")');
+  }
+
+  /** Create the tables. Also run after the account is wiped, so reads answer "nothing" instead of failing. */
+  private initSchema(): void {
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS account_info (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -110,16 +118,21 @@ export class AccountDO extends DurableObject {
     ]) {
       if (!invitationColumns.has(column)) this.sql.exec(`ALTER TABLE invitations ADD COLUMN ${column} ${type}`);
     }
-
-    // Ensure the single row exists (a deleted account has none).
-    this.gone = isMarkedDeleted(this.sql);
-    if (!this.gone) this.sql.exec('INSERT OR IGNORE INTO account_info (id, plan) VALUES (1, "free")');
   }
 
   /** True once this account's data was deleted (see `src/storage/deleted.ts`). */
   private gone = false;
   /** True while `delete()` runs. */
   private deleting = false;
+
+  /**
+   * Every method that adds or changes something calls this first: a deleted account, or one being
+   * deleted, takes no members, invitations, plan or feature. Removing a member is not refused, so a
+   * user who is being deleted can always leave.
+   */
+  private assertLive(): void {
+    if (this.gone || this.deleting) throw new Error('This account was deleted');
+  }
 
   async getImage(key: string): Promise<{ value: ArrayBuffer; mime_type: string } | null> {
     const r2Key = `account/${this.ctx.id.toString()}/${key}`;
@@ -170,7 +183,7 @@ export class AccountDO extends DurableObject {
   }
 
   async updateInfo(data: Record<string, any>): Promise<{ success: boolean }> {
-    if (this.gone || this.deleting) throw new Error('This account was deleted');
+    this.assertLive();
     try {
       const validatedData = AccountInfoSchema.partial().parse(data);
       const updates: string[] = [];
@@ -243,6 +256,7 @@ export class AccountDO extends DurableObject {
   }
 
   async addMember(user_id: string, role: number): Promise<{ success: boolean }> {
+    this.assertLive();
     const now = Date.now();
 
     // Update Account DO
@@ -323,6 +337,7 @@ export class AccountDO extends DurableObject {
     ttlMs: number,
     invitee: { name?: string | null; email?: string | null } = {},
   ): Promise<{ id: string; token: string; role: number; expires_at: number }> {
+    this.assertLive();
     const token = randomToken(32);
     const id = randomToken(9);
     const now = Date.now();
@@ -382,6 +397,7 @@ export class AccountDO extends DurableObject {
    * (`success` is false).
    */
   async revokeInvitation(id: string, revokedBy?: string): Promise<{ success: boolean }> {
+    this.assertLive();
     const now = Date.now();
     const result = this.sql.exec(
       'UPDATE invitations SET revoked_at = ?, revoked_by = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
@@ -415,6 +431,7 @@ export class AccountDO extends DurableObject {
     userId: string,
     maxMembers: number,
   ): Promise<{ status: 'joined' | 'already_member' | 'invalid' | 'full'; role?: number }> {
+    this.assertLive();
     const tokenHash = await sha256Hex(token);
     const now = Date.now();
     const invite = this.sql
@@ -466,6 +483,7 @@ export class AccountDO extends DurableObject {
   }
 
   async updateMemberRole(userId: string, role: number): Promise<{ success: boolean }> {
+    this.assertLive();
     this.sql.exec('UPDATE members SET role = ? WHERE user_id = ?', role, userId);
     if (role !== AccountDO.ROLE_ADMIN) this.revokeInvitationsCreatedBy(userId);
 
@@ -522,6 +540,7 @@ export class AccountDO extends DurableObject {
   }
 
   async setFeatureOverride(featureId: string, enabled: boolean): Promise<{ success: boolean }> {
+    this.assertLive();
     if (enabled) {
       this.sql.exec('INSERT OR IGNORE INTO account_features (feature_id, enabled_at) VALUES (?, ?)', featureId, Date.now());
     } else {
@@ -566,6 +585,9 @@ export class AccountDO extends DurableObject {
 
       await this.ctx.storage.deleteAll();
       this.gone = true;
+      // The wipe took the tables too. Put empty ones back, so reads answer "nothing" and deleting
+      // again (an admin retrying after the index was not updated) succeeds.
+      this.initSchema();
       markDeleted(this.sql);
     } finally {
       this.deleting = false;
@@ -634,6 +656,7 @@ export class AccountDO extends DurableObject {
   }
 
   async subscribe(plan_slug: string, schedule_idx: number = 0): Promise<{ success: boolean; state: BillingState }> {
+    this.assertLive();
     const plan = Plan.get(plan_slug);
 
     if (!plan) {
@@ -676,6 +699,7 @@ export class AccountDO extends DurableObject {
   }
 
   async cancelSubscription(): Promise<{ success: boolean; state: BillingState }> {
+    this.assertLive();
     const currentState = this.getBillingState();
     const currentPlan = Plan.get(currentState.plan_slug);
 
