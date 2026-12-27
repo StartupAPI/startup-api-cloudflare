@@ -132,3 +132,4 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 ## Global invariants
 
 - G1 Paths under `USERS_PATH` are built from `resolveUsersPath`, never written as `/users/`. Enforced: `src/usersPath.ts`; lint `USERS_PATH_ONLY`.
+- G2 Nothing is served while a required setting or binding is missing: every path gets the "not fully configured" page (status 500), which lists required items by name and state only, never a value or an optional setting. Enforced: `src/configCheck.ts`, called first in `createStartupAPI`; `test/config_check.spec.ts`.

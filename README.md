@@ -76,6 +76,77 @@ Either way, set your production secrets (`SESSION_SECRET`, OAuth credentials) on
 
 ¹ Not required when the origin is reached through an `ORIGIN` [service binding](#reaching-the-origin-through-a-service-binding), or chosen per request with the [`origin` option](#choosing-the-origin-per-request).
 
+### Required settings
+
+The worker needs these five things before it serves anything. A project made with `npm create startup-api` has all the bindings in its `wrangler.jsonc` already; what is left to you is the origin and, for production, the session secret.
+
+#### Origin
+
+Where your application lives. One of:
+
+- `ORIGIN_URL`: its base URL, `https://your-app-origin.com`. Set it as a variable (see [How to set environment variables](#how-to-set-environment-variables)).
+- An `ORIGIN` [service binding](#reaching-the-origin-through-a-service-binding), when the origin is another Worker.
+- The [`origin` option](#choosing-the-origin-per-request), to choose the origin for each request in code.
+
+#### Session secret
+
+`SESSION_SECRET` is the key every cookie is encrypted with. Use a long random value, set it as a secret and never commit it:
+
+```bash
+openssl rand -hex 32
+npx wrangler secret put SESSION_SECRET
+```
+
+For local development put it in `.dev.vars`. Changing it logs everyone out.
+
+#### Image storage
+
+Avatars are stored in an R2 bucket bound as `IMAGE_STORAGE`. Create a bucket and bind it:
+
+```bash
+npx wrangler r2 bucket create my-app-images
+```
+
+```jsonc
+"r2_buckets": [{ "binding": "IMAGE_STORAGE", "bucket_name": "my-app-images" }],
+```
+
+See [Avatars and Cloudflare Images](#avatars-and-cloudflare-images) for what is stored there and how it is served.
+
+#### Pages binding
+
+The login, profile, account and admin pages are static assets served through a binding named `ASSETS`, with the worker running first:
+
+```jsonc
+"assets": { "directory": "./public", "run_worker_first": true, "binding": "ASSETS" },
+```
+
+#### Storage bindings
+
+Users, accounts, the admin index and login methods are each kept in a Durable Object. All four bindings and their migrations are required:
+
+```jsonc
+"durable_objects": {
+  "bindings": [
+    { "name": "USER", "class_name": "UserDO" },
+    { "name": "ACCOUNT", "class_name": "AccountDO" },
+    { "name": "SYSTEM", "class_name": "SystemDO" },
+    { "name": "CREDENTIAL", "class_name": "CredentialDO" },
+  ],
+},
+"migrations": [{ "tag": "v1", "new_sqlite_classes": ["UserDO", "AccountDO", "SystemDO", "CredentialDO"] }],
+```
+
+Your worker's entry file must export the four classes, as the generated `src/index.ts` does.
+
+### When something required is missing
+
+The worker checks, on every request, that everything it cannot run without is there: an origin (`ORIGIN_URL`, an `ORIGIN` service binding or the `origin` option), `SESSION_SECRET`, the four Durable Object bindings (`USER`, `ACCOUNT`, `SYSTEM`, `CREDENTIAL`), the `ASSETS` binding and the `IMAGE_STORAGE` R2 bucket. When one is missing, every path answers with status `500` and a page titled "This site is not fully configured". Nothing else runs: no page, no API route, no request to the origin.
+
+The page is a checklist of those required items only, each marked as set or missing and linked to its part of [Required settings](#required-settings), so you can see what is left to do. It is public, so it never shows a value, which of the origin options is in use, or anything about optional settings and login providers. The missing items are also written once to the Worker's logs.
+
+A [Worker Preview](https://developers.cloudflare.com/workers/configuration/previews/) is the usual place to meet this page: previews do not inherit the top-level bindings, so each binding has to be repeated in the `previews` block of the Wrangler configuration.
+
 > AT Protocol (Atmosphere) login needs **no client secret** — it is a public OAuth client. Enable it either by setting `ATPROTO_ENABLED` truthy (a per-deployment switch) **or** through the `createStartupAPI` factory (see [AT Protocol / Atmosphere](#at-protocol--atmosphere-atproto) below). A factory `atproto: { enabled: false }` overrides the env flag, so a deployment can force it off.
 
 > Environment variables hold only credentials/secrets (OAuth client IDs and all secrets) plus the per‑deployment values `ORIGIN_URL`, `AUTH_ORIGIN`, `USERS_PATH`, `ADMIN_IDS`, and `ENVIRONMENT`. **All other configuration — OAuth scopes, Patreon campaign id, the access policy, entitlement freshness — is passed to the `createStartupAPI` factory** (see [Access policy & provider entitlements](#access-policy--provider-entitlements)).
