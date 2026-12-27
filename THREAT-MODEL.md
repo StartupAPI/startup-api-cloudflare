@@ -93,6 +93,7 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
   - I10 Every state-changing request under `USERS_PATH` passes the cross-origin check, and no response there can be framed. Enforced: `src/handlers/csrf.ts` `rejectCrossOrigin`, `withFrameProtection`.
   - I11 Markup is built only with `safeHtml`. Enforced: `src/safeHtml.ts`; lint rules in `eslint.config.mjs`.
   - I12 Request bodies are validated with strict schemas for that caller, and read with a size cap. Enforced: `src/schemas/**`, `src/limitedBody.ts`.
+  - I25 Who belongs to an account is shown only to that account's admins and to system admins. Any other member gets the admins' names and nothing more: the server leaves the rest out of the response instead of hiding it in the page. Enforced: `seesMembers` in `src/handlers/ssr.ts`, `AccountDO.getAdminNames`; `test/account_page_members.spec.ts`. The same holds for the account's billing status (status, next billing date, next plan): such a member gets the plan and nothing else, in the pages and in `/api/me`. Enforced: `billingVisibleTo` in `src/billing/visibility.ts`.
 - sinks: AccountDO and UserDO writes, R2 image writes
 
 ### S4 Admin dashboard
