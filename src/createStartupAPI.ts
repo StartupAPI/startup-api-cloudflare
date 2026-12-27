@@ -1,4 +1,5 @@
 import { fetchOrigin } from './externalFetch';
+import { withoutOwnCookies } from './cookies';
 import { ASSETS_USERS_DIR, resolveUsersPath } from './usersPath';
 import { handleAuth, handleProviderExtraRoutes } from './auth/index';
 import { injectPowerStrip } from './PowerStrip';
@@ -141,10 +142,18 @@ export function isRequestOverrideHeaderName(name: string): boolean {
  *   doesn't overwrite it (logged out, no current account, bypass paths).
  * - every path, method or host override (isRequestOverrideHeaderName), which would let the origin
  *   serve something other than what the access policy decided on.
+ * - the worker's own cookies (withoutOwnCookies): the session, the impersonation backup and the login
+ *   flow cookies. An origin that kept one could use it against the worker as that visitor.
  */
 function stripStartupAPIHeaders(headers: Headers): void {
   for (const name of [...headers.keys()]) {
     if (isStartupAPIHeaderName(name) || isRequestOverrideHeaderName(name)) headers.delete(name);
+  }
+  const cookie = headers.get('Cookie');
+  if (cookie !== null) {
+    const kept = withoutOwnCookies(cookie);
+    if (kept === null) headers.delete('Cookie');
+    else if (kept !== cookie) headers.set('Cookie', kept);
   }
 }
 

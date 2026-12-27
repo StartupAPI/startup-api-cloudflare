@@ -4,6 +4,18 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## Unreleased
+
+### Security
+
+- The origin no longer receives the worker's own cookies. The session cookie, the impersonation backup cookie and the login flow cookies were forwarded with every proxied request, so an origin (or its logs) held values that work as the visitor against the worker. They are now removed from the `Cookie` header on every request to the origin, including `bypass` paths and origin-sourced gate pages. Every other cookie is forwarded unchanged.
+- A login from a browser that already holds a session ends that session. Before, logging in again, linking another login method, or logging in during impersonation replaced the cookie and left the old session alive on the server, where a copy of the old cookie kept working until it expired.
+- Logout reports a session it could not end. When deleting the session on the server failed, logout cleared the cookie and redirected as if it had worked. It now tries twice, and if the session is still there it answers with status `500` and a page that says so. The cookies are cleared either way.
+
+### Upgrade notes
+
+- An origin that read `__Host-session_id` (or the older `session_id`) from the `Cookie` header no longer receives it. Use the `X-StartupAPI-User-Id` and related headers, which are the supported way to identify the visitor. Nobody is logged out.
+
 ## 0.14.0
 
 ### Security

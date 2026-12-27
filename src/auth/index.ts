@@ -3,7 +3,7 @@ import type { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
 import { DEFAULT_SESSION_TTL_MS } from '../schemas/config';
 import { personalAccountName } from '../schemas/account';
-import { CLEAR_BACKUP_SESSION_COOKIE, getUserFromSession, sessionSetCookie } from '../handlers/utils';
+import { CLEAR_BACKUP_SESSION_COOKIE, endSessions, getUserFromSession, sessionSetCookie, sessionsInCookies } from '../handlers/utils';
 import { sha256Hex } from '../crypto/keys';
 import { clearFlowCookie } from './flowCookie';
 import { refreshEntitlements } from '../entitlements/service';
@@ -343,6 +343,12 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
     await userStub.deleteSession(session.sessionId);
     throw loginChangedError();
   }
+
+  // This browser's cookies are about to be replaced, so the sessions behind them (the one this flow
+  // started in and, while impersonating, the admin's own) would stay alive with no cookie pointing at
+  // them. End them: a copy of an old cookie must not outlive the login that replaced it. The login
+  // itself is not undone when this fails; the failure is logged.
+  await endSessions(env, await sessionsInCookies(request, cookieManager));
 
   // Set cookie and redirect (persistent cookie so the session survives browser restarts)
   const encryptedSession = await cookieManager.encrypt(`${session.sessionId}:${userIdStr}`);
