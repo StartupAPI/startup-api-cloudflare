@@ -439,6 +439,125 @@ describe('deleting an account', () => {
       void accountId;
     });
   });
+
+  describe("a deleted user's own personal account", () => {
+    /** The account a first login creates: marked personal, with the user as its only member. */
+    async function personalAccount(name: string) {
+      const u = await user(name);
+      const accountId = env.ACCOUNT.newUniqueId();
+      const stub = env.ACCOUNT.get(accountId);
+      await stub.updateInfo({ name: `${name}'s account`, personal: true });
+      await system().registerAccount({ id: accountId.toString(), name: `${name}'s account`, status: 'active', plan: 'free' } as any);
+      await stub.addMember(u.id.toString(), 1);
+      await u.stub.addMembership(accountId.toString(), 1, true);
+      await stub.storeImage('avatar', PNG.buffer as ArrayBuffer, 'image/png');
+      return { u, accountId, stub };
+    }
+
+    it('is deleted with the user: name, picture and its row in the admin list', async () => {
+      const { u, accountId, stub } = await personalAccount('<img src=x onerror=alert(1)>');
+      const other = await user('Bystander');
+      const invitation = await stub.createInvitation(u.id.toString(), 0, 5);
+
+      await system().deleteUser(u.id.toString());
+
+      expect(await system().getAccountsByIds([accountId.toString()])).toHaveLength(0);
+      expect(await stub.getInfo()).toEqual({});
+      expect(await env.IMAGE_STORAGE.get(`account/${accountId.toString()}/avatar`)).toBeNull();
+      await expect(stub.acceptInvitation(invitation.token, other.id.toString(), 10)).rejects.toThrow('deleted');
+      await expect(stub.updateInfo({ name: 'Back' })).rejects.toThrow('deleted');
+      expect(await u.stub.exists()).toBe(false);
+    });
+
+    it('is deleted for a user who logged in for real', async () => {
+      const subject = unique('g');
+      const userId = await userIdOfSession(await googleLogin(subject));
+      const userStub = env.USER.get(env.USER.idFromString(userId));
+      const [membership] = await userStub.getMemberships();
+      expect((await env.ACCOUNT.get(env.ACCOUNT.idFromString(membership.account_id)).getInfo()).personal).toBe(true);
+
+      await system().deleteUser(userId);
+
+      expect(await system().getAccountsByIds([membership.account_id])).toHaveLength(0);
+      expect(await env.ACCOUNT.get(env.ACCOUNT.idFromString(membership.account_id)).getInfo()).toEqual({});
+    });
+
+    it('is kept when somebody else is in it', async () => {
+      const { u, accountId, stub } = await personalAccount('Host');
+      const guest = await user('Guest');
+      await stub.addMember(guest.id.toString(), 0);
+
+      await system().deleteUser(u.id.toString());
+
+      expect((await stub.getInfo()).name).toBe("Host's account");
+      expect(await stub.memberRole(guest.id.toString())).toBe(0);
+      expect(await stub.memberRole(u.id.toString())).toBeNull();
+      expect(await system().getAccountsByIds([accountId.toString()])).toHaveLength(1);
+      expect(await env.IMAGE_STORAGE.get(`account/${accountId.toString()}/avatar`)).not.toBeNull();
+    });
+
+    it('an account that is not personal is kept, also with no members left', async () => {
+      const { u, accountId, stub } = await account();
+      await system().deleteUser(u.id.toString());
+
+      expect((await stub.getInfo()).name).toBe('Team');
+      const [row] = await system().getAccountsByIds([accountId.toString()]);
+      expect(row.member_count).toBe(0);
+    });
+
+    it('a guest being deleted does not take the host personal account with them', async () => {
+      const { u, accountId, stub } = await personalAccount('Host');
+      const guest = await user('Guest');
+      await stub.addMember(guest.id.toString(), 1);
+      await guest.stub.addMembership(accountId.toString(), 1, false);
+
+      await system().deleteUser(guest.id.toString());
+
+      expect(await stub.memberRole(u.id.toString())).toBe(1);
+      expect(await system().getAccountsByIds([accountId.toString()])).toHaveLength(1);
+    });
+
+    it('stops the deletion of the user when the account could not be deleted, and a retry finishes both', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { u, accountId, stub } = await personalAccount('Retry');
+      await runInDurableObject(stub, async (instance: AccountDO) => {
+        const realEnv = (instance as any).env;
+        (instance as any).env = {
+          ...realEnv,
+          IMAGE_STORAGE: {
+            ...realEnv.IMAGE_STORAGE,
+            list: async () => {
+              throw new Error('bucket unavailable');
+            },
+          },
+        };
+      });
+
+      await expect(system().deleteUser(u.id.toString())).rejects.toThrow('not deleted');
+      expect(await u.stub.exists()).toBe(true);
+      expect(await system().getAccountsByIds([accountId.toString()])).toHaveLength(1);
+      expect((await stub.getInfo()).name).toBe("Retry's account");
+      // The bucket is back; the admin tries again.
+      await runInDurableObject(stub, async (instance: AccountDO) => {
+        (instance as any).env = { ...(instance as any).env, IMAGE_STORAGE: env.IMAGE_STORAGE };
+      });
+
+      await expect(system().deleteUser(u.id.toString())).resolves.toEqual({ success: true });
+      expect(await u.stub.exists()).toBe(false);
+      expect(await system().getAccountsByIds([accountId.toString()])).toHaveLength(0);
+      expect(await stub.getInfo()).toEqual({});
+    });
+
+    it('a personal account that was already wiped does not block the user, and leaves the admin list', async () => {
+      const { u, accountId, stub } = await personalAccount('Half');
+      await stub.delete();
+      await u.stub.addMembership(accountId.toString(), 1, true);
+      expect(await system().getAccountsByIds([accountId.toString()])).toHaveLength(1);
+
+      await expect(system().deleteUser(u.id.toString())).resolves.toEqual({ success: true });
+      expect(await system().getAccountsByIds([accountId.toString()])).toHaveLength(0);
+    });
+  });
 });
 
 describe('deleting images', () => {

@@ -517,6 +517,49 @@ export class AccountDO extends DurableObject {
     return { success: true };
   }
 
+  /**
+   * A user who is being deleted leaves the account. Their own personal account goes with them, when
+   * nobody else is in it: it holds their name and picture, and nobody could open it again. Every other
+   * account stays, also when it is left with no members, so a system admin can see and delete it.
+   *
+   * Throws when the personal account could not be deleted, so the user's deletion stops and is
+   * tried again; calling this again, also on an account that is already wiped, finishes the job.
+   */
+  async removeDeletedUser(userId: string): Promise<{ success: boolean; account_deleted: boolean }> {
+    // One step with no await: nobody can join between the count and the start of the deletion.
+    let own = this.gone;
+    if (!this.gone) {
+      const info = this.sql.exec('SELECT personal FROM account_info WHERE id = 1').next().value as any;
+      this.sql.exec('DELETE FROM members WHERE user_id = ?', userId);
+      this.revokeInvitationsCreatedBy(userId);
+      const left = (this.sql.exec('SELECT COUNT(*) as count FROM members').next().value as any).count as number;
+      own = info?.personal === 1 && left === 0;
+      if (own) this.deleting = true;
+    }
+
+    if (own) {
+      // The same path as an admin deleting the account: the account wipes itself, then its rows in
+      // the admin list go. Deleting an account that is already wiped succeeds.
+      const systemStub = this.env.SYSTEM.get(this.env.SYSTEM.idFromName('global'));
+      try {
+        await systemStub.deleteAccount(this.ctx.id.toString());
+      } finally {
+        this.deleting = false;
+      }
+    } else {
+      await this.syncMemberCount();
+    }
+
+    try {
+      const userStub = this.env.USER.get(this.env.USER.idFromString(userId));
+      await userStub.deleteMembership(this.ctx.id.toString());
+    } catch (_e) {
+      console.error('Failed to sync membership removal to UserDO', _e);
+    }
+
+    return { success: true, account_deleted: own };
+  }
+
   private async syncMemberCount(): Promise<void> {
     try {
       const result = this.sql.exec('SELECT COUNT(*) as count FROM members');

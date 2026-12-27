@@ -894,7 +894,7 @@ Manage overrides in the admin dashboard (`/users/admin/`): the **Features** sect
 
 ## Teams and invitations
 
-Every user gets a personal account at signup. Whether an account can have more members comes from its plan's `max_members` (default `1`, a single-user account):
+Every user gets a personal account at signup. When a user is deleted, their personal account is deleted with them, unless somebody else is a member of it. Whether an account can have more members comes from its plan's `max_members` (default `1`, a single-user account):
 
 ```ts
 createStartupAPI({

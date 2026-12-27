@@ -649,12 +649,13 @@ export class UserDO extends DurableObject {
       // Leave every account first, the same way an account admin removes a member: the account's member
       // list and count drop the user, and the invitations they made stop working. A leftover member row
       // would keep their role, which an invitation they made could hand back to them under a new login.
+      // Their own personal account, when nobody else is in it, is deleted there too.
       const memberships = Array.from(this.sql.exec('SELECT account_id FROM memberships')) as { account_id: string }[];
       let failed = 0;
       for (const { account_id } of memberships) {
         try {
           const accountStub = this.env.ACCOUNT.get(this.env.ACCOUNT.idFromString(account_id));
-          await accountStub.removeMember(this.ctx.id.toString());
+          await accountStub.removeDeletedUser(this.ctx.id.toString());
         } catch (_e) {
           failed++;
           console.error(`Failed to remove the deleted user from account ${account_id}`, _e);
