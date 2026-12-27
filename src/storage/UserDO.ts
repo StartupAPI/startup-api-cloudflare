@@ -191,7 +191,8 @@ export class UserDO extends DurableObject {
       if (!row) return {};
 
       return UserProfileSchema.parse({
-        name: row.name,
+        // No name stored means no name: the schema coerces to a string, and would turn null into "null".
+        name: row.name ?? undefined,
         email: row.email,
         picture: row.picture,
         provider: row.provider,

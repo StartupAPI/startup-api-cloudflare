@@ -448,7 +448,7 @@ For apps with their own header or top bar, `variant="compact"` turns the power s
 ```
 
 - **One provider, one click.** With a single provider, "Log in" starts that login (a `POST`, like every login); with several it opens the provider dialog. Both log-in and log-out return to the page they were clicked on.
-- **Right on the first paint.** The worker writes `auth-state="signed-in|signed-out"` onto the element from the request's session, and the component remembers the last profile it showed (name and picture only, in `localStorage`), so a returning visitor's control appears in its final shape before `/api/me` answers. Pages that carry `auth-state` are sent with `Cache-Control: private`, since they now differ per visitor.
+- **Right on the first paint.** The worker writes `auth-state="signed-in|signed-out"` onto the element from the request's session, and the component remembers the last profile it showed (name and picture only, in `localStorage`), so a returning visitor's control appears in its final shape before `/api/me` answers. The remembered profile is removed when the visitor logs out or the server says nobody is signed in. Pages that carry `auth-state` are sent with `Cache-Control: private`, since they now differ per visitor.
 - **No request while hidden.** A compact control that is hidden (`display: none`) waits to call `/api/me` until it is shown.
 
 **Theming.** Set the `--ps-*` custom properties on the element; declarations from your page win over the component's own light and dark defaults, so mapping them to your own variables makes it follow your themes:

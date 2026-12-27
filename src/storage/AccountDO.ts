@@ -197,6 +197,27 @@ export class AccountDO extends DurableObject {
     }
   }
 
+  /**
+   * The names of the account's admins, and nothing else about them. This is all a member who is not
+   * an admin is shown about the other members: who to ask when something needs changing.
+   */
+  async getAdminNames(): Promise<string[]> {
+    const admins = Array.from(this.sql.exec('SELECT user_id FROM members WHERE role = ? ORDER BY joined_at', AccountDO.ROLE_ADMIN)) as {
+      user_id: string;
+    }[];
+    const names = await Promise.all(
+      admins.map(async ({ user_id }): Promise<string> => {
+        try {
+          const profile = await this.env.USER.get(this.env.USER.idFromString(user_id)).getProfile();
+          return typeof profile.name === 'string' ? profile.name.trim() : '';
+        } catch (_e) {
+          return '';
+        }
+      }),
+    );
+    return names.filter((name) => name !== '');
+  }
+
   /** The members, each with a picture URL under `usersPath` (the caller's USERS_PATH) when they have an avatar. */
   async getMembers(usersPath: string = DEFAULT_USERS_PATH): Promise<Member[]> {
     const result = Array.from(this.sql.exec('SELECT user_id, role, joined_at FROM members'));

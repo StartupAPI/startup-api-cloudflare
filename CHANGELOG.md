@@ -12,6 +12,13 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 - A login from a browser that already holds a session ends that session. Before, logging in again, linking another login method, or logging in during impersonation replaced the cookie and left the old session alive on the server, where a copy of the old cookie kept working until it expired.
 - Logout reports a session it could not end. When deleting the session on the server failed, logout cleared the cookie and redirected as if it had worked. It now tries twice, and if the session is still there it answers with status `500` and a page that says so. The cookies are cleared either way.
 - An access policy with a Patreon entitlement requirement (`active_patron`, `benefit` or `tier`) now needs `providers.patreon.campaignId`. Without a campaign id, memberships of every campaign were read, so an active pledge to any creator on Patreon satisfied an `active_patron` rule. `createStartupAPI` now throws when such a requirement is configured without one.
+- The accounts page no longer sends the member list to a member who is not an admin of the account. The page hid the list from them, but the response still carried every member's name, user id, role and picture. Such a member now gets a notice that only the account's admins can see the list, with the admins' names as people to ask, and nothing else about the other members. Account admins and system admins see the list as before.
+- A member's role in a request body must be exactly `0` (member) or `1` (admin), and the body may hold nothing else. The role-change and add-member routes, for account admins and system admins, accepted any number and ignored extra keys.
+- The power strip forgets the remembered name and picture as soon as the visitor is logged out. They stayed in `localStorage` after a logout from the full strip, after a logout through the server's own page, and after a session ended while the full strip was shown, so the next person at that browser was shown the previous person's name and picture until the server answered.
+
+### Fixed
+
+- A user without a name no longer has the name `null` in member lists.
 
 ### Upgrade notes
 
