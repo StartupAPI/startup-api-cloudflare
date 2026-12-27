@@ -50,7 +50,7 @@ describe('required configuration', () => {
         expect(body).toContain('This site is not fully configured');
         // That row and no other: a mark on the wrong row would send the developer to the wrong setting.
         expect(missing(body), path).toEqual([name]);
-        expect(rows(body)).toHaveLength(8);
+        expect(rows(body)).toHaveLength(9);
       }
       // The page templates and the static files are no longer served in this state.
       expect(assets.fetch).not.toHaveBeenCalled();
@@ -115,7 +115,7 @@ describe('required configuration', () => {
     };
     const body = await (await fetchWith('/', testEnv)).text();
     expect(missing(body)).toEqual(['IMAGE_STORAGE']);
-    expect(rows(body).filter((row) => row.state === 'ok')).toHaveLength(7);
+    expect(rows(body).filter((row) => row.state === 'ok')).toHaveLength(8);
     for (const value of [secret, 'secret-origin.example.net', 'origin-secret-value', 'admin-user-id', 'google-client-id-value']) {
       expect(body).not.toContain(value);
     }
