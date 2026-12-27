@@ -31,6 +31,12 @@ async function userWithTwoLogins(name: string): Promise<string> {
   expect((await logIn(name)).status).toBe(302);
   const userId = String((await credentials().get(name)).user_id);
   await env.USER.get(env.USER.idFromString(userId)).addCredential('other', `${name}-other`);
+  // With its record: a row without one is not a login method, and is dropped before a removal counts them.
+  await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('other')).put({
+    subject_id: `${name}-other`,
+    user_id: userId,
+    provider: 'other',
+  } as any);
   return userId;
 }
 

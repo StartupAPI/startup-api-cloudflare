@@ -130,6 +130,36 @@ describe('removing login methods at the same time', () => {
     expect((await stub.listCredentials()).map((x: any) => x.provider)).toEqual(['patreon']);
   });
 
+  /** Run `fn` in the user's object with `delete` on every CredentialDO replaced; everything else is real. */
+  async function withDelete(
+    stub: DurableObjectStub<UserDO>,
+    replacement: (real: any, subject: string) => Promise<unknown>,
+    fn: (instance: UserDO) => Promise<void>,
+  ) {
+    await runInDurableObject(stub, async (instance: UserDO) => {
+      const realEnv = (instance as any).env;
+      (instance as any).env = {
+        ...realEnv,
+        CREDENTIAL: {
+          idFromName: (name: string) => realEnv.CREDENTIAL.idFromName(name),
+          get: (id: DurableObjectId) => {
+            const real = realEnv.CREDENTIAL.get(id);
+            return {
+              list: (userId: string) => real.list(userId),
+              get: (subject: string) => real.get(subject),
+              delete: (subject: string) => replacement(real, subject),
+            };
+          },
+        },
+      };
+      try {
+        await fn(instance);
+      } finally {
+        (instance as any).env = realEnv;
+      }
+    });
+  }
+
   it('keeps the login method listed when its removal fails part-way', async () => {
     const a = unique('a');
     const b = unique('b');
@@ -139,29 +169,153 @@ describe('removing login methods at the same time', () => {
     ]);
     const { sessionId } = await stub.createSession({ provider: 'google', subject_id: a });
 
+    await withDelete(
+      stub,
+      async () => {
+        throw new Error('storage unavailable');
+      },
+      async (instance) => {
+        await expect(instance.deleteCredential('google', a)).rejects.toThrow('storage unavailable');
+      },
+    );
+
+    // Still linked (it still works at login), still listed, and its session was not ended.
+    expect((await stub.listCredentials()).map((x: any) => x.provider).sort()).toEqual(['google', 'twitch']);
+    expect((await credentialDO('google').get(a))?.user_id).toBeDefined();
+    expect((await stub.validateSession(sessionId)).valid).toBe(true);
+  });
+});
+
+describe('the list of login methods is a copy; the CredentialDO is the authority', () => {
+  const copyRows = (stub: DurableObjectStub<UserDO>) =>
+    runInDurableObject(stub, async (_i, state) =>
+      Array.from(state.storage.sql.exec('SELECT provider, subject_id FROM user_credentials ORDER BY provider')).map(
+        (r: any) => `${r.provider}:${r.subject_id}`,
+      ),
+    );
+
+  it('a removal that worked but whose reply was lost is finished, not undone', async () => {
+    const a = unique('a');
+    const b = unique('b');
+    const { id, stub } = await userWithLogins([
+      ['google', a],
+      ['twitch', b],
+    ]);
+    const removed = await stub.createSession({ provider: 'google', subject_id: a });
+    const kept = await stub.createSession({ provider: 'twitch', subject_id: b });
+
     await runInDurableObject(stub, async (instance: UserDO) => {
       const realEnv = (instance as any).env;
       (instance as any).env = {
         ...realEnv,
         CREDENTIAL: {
           idFromName: (name: string) => realEnv.CREDENTIAL.idFromName(name),
-          get: () => ({
-            delete: async () => {
-              throw new Error('storage unavailable');
-            },
-          }),
+          get: (doId: DurableObjectId) => {
+            const real = realEnv.CREDENTIAL.get(doId);
+            return {
+              list: (userId: string) => real.list(userId),
+              get: (subject: string) => real.get(subject),
+              // The delete is done, and then the connection drops before the reply.
+              delete: async (subject: string) => {
+                await real.delete(subject);
+                throw new Error('Network connection lost.');
+              },
+            };
+          },
         },
       };
       try {
-        await expect(instance.deleteCredential('google', a)).rejects.toThrow('storage unavailable');
+        expect(await instance.deleteCredential('google', a)).toEqual({ success: true });
       } finally {
         (instance as any).env = realEnv;
       }
     });
 
-    // Still linked (it still works at login), still listed, and its session was not ended.
-    expect((await stub.listCredentials()).map((x: any) => x.provider).sort()).toEqual(['google', 'twitch']);
-    expect((await credentialDO('google').get(a))?.user_id).toBeDefined();
-    expect((await stub.validateSession(sessionId)).valid).toBe(true);
+    expect(await copyRows(stub)).toEqual([`twitch:${b}`]);
+    expect(await credentialDO('google').get(a)).toBeNull();
+    // The removed login's session is over; the other one is untouched.
+    expect((await stub.validateSession(removed.sessionId)).valid).toBe(false);
+    expect((await stub.validateSession(kept.sessionId)).valid).toBe(true);
+    // And the one method left cannot be removed.
+    await expect(stub.deleteCredential('twitch', b)).rejects.toThrow('Cannot delete the last credential');
+    expect((await credentialDO('twitch').get(b))?.user_id).toBe(id.toString());
+  });
+
+  it('a row with no record behind it is not counted: the real last method stays', async () => {
+    const dead = unique('dead');
+    const real = unique('real');
+    const { id, stub } = await userWithLogins([
+      ['google', dead],
+      ['twitch', real],
+    ]);
+    const deadSession = await stub.createSession({ provider: 'google', subject_id: dead });
+    // What an earlier lost reply left: the record is gone, the row here is not.
+    await credentialDO('google').delete(dead);
+    expect(await copyRows(stub)).toHaveLength(2);
+
+    await expect(stub.deleteCredential('twitch', real)).rejects.toThrow('Cannot delete the last credential');
+
+    expect((await credentialDO('twitch').get(real))?.user_id).toBe(id.toString());
+    expect(await copyRows(stub)).toEqual([`twitch:${real}`]);
+    expect((await stub.validateSession(deadSession.sessionId)).valid).toBe(false);
+  });
+
+  it('a row whose record now belongs to someone else is not counted either', async () => {
+    const taken = unique('taken');
+    const real = unique('real');
+    const { stub } = await userWithLogins([
+      ['google', taken],
+      ['twitch', real],
+    ]);
+    const other = env.USER.newUniqueId().toString();
+    await credentialDO('google').put({ subject_id: taken, user_id: other, provider: 'google' } as any);
+
+    await expect(stub.deleteCredential('twitch', real)).rejects.toThrow('Cannot delete the last credential');
+    // The other user's login method is untouched.
+    expect((await credentialDO('google').get(taken))?.user_id).toBe(other);
+  });
+
+  it('when the authority cannot be asked, nothing is dropped', async () => {
+    const a = unique('a');
+    const b = unique('b');
+    const c = unique('c');
+    const { stub } = await userWithLogins([
+      ['google', a],
+      ['twitch', b],
+      ['patreon', c],
+    ]);
+    const session = await stub.createSession({ provider: 'google', subject_id: a });
+    await runInDurableObject(stub, async (instance: UserDO) => {
+      const realEnv = (instance as any).env;
+      (instance as any).env = {
+        ...realEnv,
+        CREDENTIAL: {
+          idFromName: (name: string) => realEnv.CREDENTIAL.idFromName(name),
+          get: (doId: DurableObjectId) => {
+            const real = realEnv.CREDENTIAL.get(doId);
+            return {
+              list: async () => {
+                throw new Error('storage unavailable');
+              },
+              get: async () => {
+                throw new Error('storage unavailable');
+              },
+              delete: async () => {
+                throw new Error('storage unavailable');
+              },
+              real,
+            };
+          },
+        },
+      };
+      try {
+        await expect(instance.deleteCredential('twitch', b)).rejects.toThrow('storage unavailable');
+      } finally {
+        (instance as any).env = realEnv;
+      }
+    });
+    expect(await copyRows(stub)).toHaveLength(3);
+    expect((await stub.validateSession(session.sessionId)).valid).toBe(true);
+    expect((await credentialDO('twitch').get(b))?.user_id).toBeDefined();
   });
 });
