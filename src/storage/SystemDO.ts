@@ -226,17 +226,14 @@ export class SystemDO extends DurableObject {
   }
 
   async deleteAccount(accountId: string): Promise<{ success: boolean }> {
-    // Delete from index
+    // The AccountDO first: if it can't tell every member or wipe its data it throws, and the account
+    // stays listed so the admin can try again. Removing the index rows first would hide an account
+    // whose data and memberships are still there.
+    const stub = this.env.ACCOUNT.get(this.env.ACCOUNT.idFromString(accountId));
+    await stub.delete();
+
     this.sql.exec('DELETE FROM accounts WHERE id = ?', accountId);
     this.sql.exec('DELETE FROM account_features WHERE account_id = ?', accountId);
-
-    // Call AccountDO to delete its data
-    try {
-      const stub = this.env.ACCOUNT.get(this.env.ACCOUNT.idFromString(accountId));
-      await stub.delete();
-    } catch (e) {
-      console.error('Failed to clear AccountDO data', e);
-    }
 
     return { success: true };
   }
@@ -271,13 +268,11 @@ export class SystemDO extends DurableObject {
   async updateAccount(accountId: string, data: Partial<SystemAccount>): Promise<{ success: boolean }> {
     const validatedData = SystemAccountSchema.partial().parse(data);
 
-    // Update AccountDO
-    try {
-      const stub = this.env.ACCOUNT.get(this.env.ACCOUNT.idFromString(accountId));
-      await stub.updateInfo(validatedData);
-    } catch (e) {
-      console.error('Failed to update AccountDO', e);
-    }
+    // The AccountDO holds the plan that features and member limits are decided on. The index is only
+    // a copy for the admin list, so it changes after the account did: a failure here must reach the
+    // admin instead of showing a plan the account does not have.
+    const stub = this.env.ACCOUNT.get(this.env.ACCOUNT.idFromString(accountId));
+    await stub.updateInfo(validatedData);
 
     // Keep the index update shared with billing-driven plan changes.
     this.updateAccountIndexRows(accountId, validatedData);

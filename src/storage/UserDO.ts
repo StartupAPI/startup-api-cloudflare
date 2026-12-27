@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import { deleteR2Prefix, isMarkedDeleted, markDeleted } from './deleted';
 import { sha256Hex } from '../crypto/keys';
 import { StartupAPIEnv } from '../StartupAPIEnv';
 import { UserProfileSchema } from '../schemas/user';
@@ -27,8 +28,23 @@ export class UserDO extends DurableObject {
   constructor(state: DurableObjectState, env: StartupAPIEnv) {
     super(state, env);
     this.sql = state.storage.sql;
+    this.gone = isMarkedDeleted(this.sql);
+    this.initSchema();
 
-    // Initialize database schema
+    this.endLegacySessions();
+  }
+
+  /** True once this user's data was deleted (see `src/storage/deleted.ts`). */
+  private gone: boolean;
+  /** True while `delete()` runs: nothing may be written into what is being taken apart. */
+  private deleting = false;
+
+  /** Refuse to write into a user that was deleted or is being deleted. */
+  private assertLive(): void {
+    if (this.gone || this.deleting) throw new Error('This user was deleted');
+  }
+
+  private initSchema(): void {
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS profile (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -72,10 +88,22 @@ export class UserDO extends DurableObject {
       );
     `);
 
-    // Ensure the single row exists
-    this.sql.exec('INSERT OR IGNORE INTO profile (id) VALUES (1)');
+    // Ensure the single row exists (a deleted user has no profile).
+    if (!this.gone) this.sql.exec('INSERT OR IGNORE INTO profile (id) VALUES (1)');
+  }
 
-    this.endLegacySessions();
+  /**
+   * Whether this id is a user: not deleted, and holding something only a real user has (a login
+   * method, a membership or profile data). An id that was never used, or one whose data was wiped
+   * before deletions left a marker, has none of these: the constructor gives it empty tables and an
+   * empty profile row, which says nothing.
+   */
+  async exists(): Promise<boolean> {
+    if (this.gone || this.deleting) return false;
+    if (this.sql.exec('SELECT 1 FROM user_credentials LIMIT 1').toArray().length > 0) return true;
+    if (this.sql.exec('SELECT 1 FROM memberships LIMIT 1').toArray().length > 0) return true;
+    const profile = this.sql.exec('SELECT name, email, picture, provider FROM profile WHERE id = 1').toArray()[0];
+    return !!profile && Object.values(profile).some((value) => value !== null);
   }
 
   /**
@@ -211,6 +239,7 @@ export class UserDO extends DurableObject {
    * @returns A Promise resolving to a success or error response.
    */
   async updateProfile(data: Record<string, any>): Promise<{ success: boolean; error?: string }> {
+    this.assertLive();
     try {
       const validatedData = UserProfileSchema.partial().parse(data);
       const updates: string[] = [];
@@ -249,6 +278,7 @@ export class UserDO extends DurableObject {
   }
 
   async addCredential(provider: string, subject_id: string): Promise<{ success: boolean }> {
+    this.assertLive();
     this.sql.exec('INSERT OR REPLACE INTO user_credentials (provider, subject_id) VALUES (?, ?)', provider, subject_id);
     return { success: true };
   }
@@ -269,21 +299,33 @@ export class UserDO extends DurableObject {
     return { data: row.data ? JSON.parse(row.data) : null, checked_at: row.checked_at };
   }
 
-  /** Write-through update of the entitlements cache after a refresh (login / TTL / cron / webhook). */
+  /**
+   * Write-through update of the entitlements cache after a refresh (login / TTL / cron / webhook).
+   * `checked_at` is when the provider was asked. Only the newest answer is kept: a refresh that asked
+   * before a pledge changed, and finishes after the webhook for that change, must not put the old
+   * answer back. `written` is false when a newer answer was already stored.
+   */
   async setEntitlements(
     provider: string,
     subject_id: string,
     data: Record<string, any>,
     checked_at: number,
-  ): Promise<{ success: boolean }> {
-    this.sql.exec(
-      'INSERT OR REPLACE INTO entitlements_cache (provider, subject_id, data, checked_at) VALUES (?, ?, ?, ?)',
+  ): Promise<{ success: boolean; written: boolean }> {
+    // Only for a login method this user has: a refresh that was in flight while the user (or the
+    // login method) was removed must not leave entitlements behind.
+    const linked =
+      this.sql.exec('SELECT 1 FROM user_credentials WHERE provider = ? AND subject_id = ?', provider, subject_id).toArray().length > 0;
+    if (this.gone || this.deleting || !linked) return { success: false, written: false };
+    const result = this.sql.exec(
+      `INSERT INTO entitlements_cache (provider, subject_id, data, checked_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (provider, subject_id) DO UPDATE SET data = excluded.data, checked_at = excluded.checked_at
+         WHERE entitlements_cache.checked_at IS NULL OR excluded.checked_at >= entitlements_cache.checked_at`,
       provider,
       subject_id,
       JSON.stringify(data),
       checked_at,
     );
-    return { success: true };
+    return { success: true, written: result.rowsWritten > 0 };
   }
 
   async listCredentials(): Promise<any[]> {
@@ -306,12 +348,53 @@ export class UserDO extends DurableObject {
   }
 
   /**
+   * Bring this user's list of login methods in line with the CredentialDOs, which are the authority on
+   * who a provider identity belongs to. The list here is a copy, written after the authority's record,
+   * and a row can outlive its record (a removal whose reply was lost). Such a row is dropped, and the
+   * sessions its login created end with it. Called before the list is used to decide anything.
+   *
+   * A provider that can't be asked is left as it is: not knowing is no reason to drop a login method.
+   */
+  private async reconcileCredentials(): Promise<void> {
+    const rows = Array.from(this.sql.exec('SELECT provider, subject_id FROM user_credentials')) as any[];
+    const userId = this.ctx.id.toString();
+    for (const provider of new Set(rows.map((r) => r.provider as string))) {
+      let live: Set<string>;
+      try {
+        const stub = this.env.CREDENTIAL.get(this.env.CREDENTIAL.idFromName(provider));
+        live = new Set((await stub.list(userId)).map((c: any) => String(c.subject_id)));
+      } catch (e) {
+        console.error('[credentials] could not check login methods against their provider record', e instanceof Error ? e.message : e);
+        continue;
+      }
+      for (const row of rows) {
+        if (row.provider !== provider || live.has(String(row.subject_id))) continue;
+        this.sql.exec('DELETE FROM user_credentials WHERE provider = ? AND subject_id = ?', row.provider, row.subject_id);
+        this.endSessionsOfLogin(row.provider, String(row.subject_id));
+      }
+    }
+  }
+
+  /** End the sessions one login method created (and, from before sessions recorded it, its provider's). */
+  private endSessionsOfLogin(provider: string, subjectId: string): void {
+    this.sql.exec(
+      `DELETE FROM sessions WHERE json_extract(meta, '$.provider') = ?
+         AND (CAST(json_extract(meta, '$.subject_id') AS TEXT) = ? OR json_extract(meta, '$.subject_id') IS NULL)`,
+      provider,
+      subjectId,
+    );
+  }
+
+  /**
    * Remove one login method: the one with this provider and subject id, never another of the same
    * provider. The sessions that login created end with it, so whoever logged in with it (a compromised
    * provider account, say) loses access. Sessions from before sessions recorded their login's subject
    * end if they came from the same provider.
    */
   async deleteCredential(provider: string, subjectId: string): Promise<{ success: boolean }> {
+    // The count below must be of login methods that exist. This list is a copy; ask the authority first.
+    await this.reconcileCredentials();
+
     const result = this.sql.exec('SELECT provider, subject_id FROM user_credentials');
     const all = Array.from(result) as any[];
 
@@ -321,15 +404,33 @@ export class UserDO extends DurableObject {
 
     const cred = all.find((c) => c.provider === provider && String(c.subject_id) === subjectId);
     if (cred) {
-      const stub = this.env.CREDENTIAL.get(this.env.CREDENTIAL.idFromName(cred.provider));
-      await stub.delete(cred.subject_id);
+      // The count check and this delete run with no await between them, so two removals at the same
+      // time can't both pass the check: the second one already sees one login method fewer. (Awaiting
+      // the CredentialDO first let both pass and remove the last two, locking the user out.)
       this.sql.exec('DELETE FROM user_credentials WHERE provider = ? AND subject_id = ?', cred.provider, cred.subject_id);
-      this.sql.exec(
-        `DELETE FROM sessions WHERE json_extract(meta, '$.provider') = ?
-           AND (CAST(json_extract(meta, '$.subject_id') AS TEXT) = ? OR json_extract(meta, '$.subject_id') IS NULL)`,
-        cred.provider,
-        String(cred.subject_id),
-      );
+      const stub = this.env.CREDENTIAL.get(this.env.CREDENTIAL.idFromName(cred.provider));
+      try {
+        await stub.deleteIfOwner(cred.subject_id, this.ctx.id.toString());
+      } catch (e) {
+        // A call that failed may still have done its work (the reply was lost). Ask the authority what
+        // is true now. Only a method that is still this user's there goes back on the list; when it
+        // is gone, the removal happened and is finished below. When even that can't be learned, it
+        // goes back: the next removal reconciles the list.
+        let removed: boolean;
+        try {
+          const stored = await stub.get(cred.subject_id);
+          removed = !stored || String(stored.user_id) !== this.ctx.id.toString();
+        } catch {
+          removed = false;
+        }
+        if (!removed) {
+          this.sql.exec('INSERT OR REPLACE INTO user_credentials (provider, subject_id) VALUES (?, ?)', cred.provider, cred.subject_id);
+          throw e;
+        }
+      }
+      // Sessions end after the credential is gone, never before: a login in flight checks the
+      // credential after creating its session (finishLogin), and this order leaves it no gap.
+      this.endSessionsOfLogin(cred.provider, String(cred.subject_id));
     }
 
     return { success: true };
@@ -347,6 +448,7 @@ export class UserDO extends DurableObject {
     meta?: Record<string, any>,
     ttlMs: number = DEFAULT_SESSION_TTL_MS,
   ): Promise<{ sessionId: string; expiresAt: number }> {
+    this.assertLive();
     // Basic session creation
     const sessionId = crypto.randomUUID();
     const now = Date.now();
@@ -411,6 +513,7 @@ export class UserDO extends DurableObject {
   }
 
   async addMembership(account_id: string, role: number, is_current?: boolean): Promise<{ success: boolean }> {
+    this.assertLive();
     if (is_current) {
       this.sql.exec('UPDATE memberships SET is_current = 0');
     }
@@ -480,6 +583,7 @@ export class UserDO extends DurableObject {
   }
 
   async setFeatureOverride(featureId: string, enabled: boolean): Promise<{ success: boolean }> {
+    this.assertLive();
     if (enabled) {
       this.sql.exec('INSERT OR IGNORE INTO user_features (feature_id, enabled_at) VALUES (?, ?)', featureId, Date.now());
     } else {
@@ -508,10 +612,17 @@ export class UserDO extends DurableObject {
   }
 
   async storeImage(key: string, value: ArrayBuffer, mime_type: string): Promise<{ success: boolean }> {
+    // An upload that was in flight while the user was deleted must not put a public image back.
+    this.assertLive();
     const r2Key = `user/${this.ctx.id.toString()}/${key}`;
     await this.env.IMAGE_STORAGE.put(r2Key, value, {
       httpMetadata: { contentType: mime_type },
     });
+    // The deletion may have started while the upload was being written, after it listed the images.
+    if (this.gone || this.deleting) {
+      await this.env.IMAGE_STORAGE.delete(r2Key);
+      throw new Error('This user was deleted');
+    }
     return { success: true };
   }
 
@@ -526,48 +637,67 @@ export class UserDO extends DurableObject {
     return { success: true };
   }
 
+  /**
+   * Delete the user. Every step must succeed, in order, before the next: leave every account, remove
+   * every login method, delete the images, wipe storage, leave the deleted marker. A step that fails
+   * stops the deletion with an error and wipes nothing, so the user is still there and deleting again
+   * retries what is left. While it runs, and for good once it is done, nothing can be written into
+   * this user (`assertLive`).
+   */
   async delete(): Promise<{ success: boolean }> {
-    // Leave every account first, the same way an account admin removes a member: the account's member
-    // list and count drop the user, and the invitations they made stop working. A leftover member row
-    // would keep their role, which an invitation they made could hand back to them under a new login.
-    // If any account can't be reached, stop before anything is wiped: the user stays, and deleting
-    // again retries the accounts that are left (the ones done are already out of `memberships`).
-    const memberships = Array.from(this.sql.exec('SELECT account_id FROM memberships')) as { account_id: string }[];
-    let failed = 0;
-    for (const { account_id } of memberships) {
-      try {
-        const accountStub = this.env.ACCOUNT.get(this.env.ACCOUNT.idFromString(account_id));
-        await accountStub.removeMember(this.ctx.id.toString());
-      } catch (_e) {
-        failed++;
-        console.error(`Failed to remove the deleted user from account ${account_id}`, _e);
+    this.deleting = true;
+    try {
+      // Leave every account first, the same way an account admin removes a member: the account's member
+      // list and count drop the user, and the invitations they made stop working. A leftover member row
+      // would keep their role, which an invitation they made could hand back to them under a new login.
+      // Their own personal account, when nobody else is in it, is deleted there too.
+      const memberships = Array.from(this.sql.exec('SELECT account_id FROM memberships')) as { account_id: string }[];
+      let failed = 0;
+      for (const { account_id } of memberships) {
+        try {
+          const accountStub = this.env.ACCOUNT.get(this.env.ACCOUNT.idFromString(account_id));
+          await accountStub.removeDeletedUser(this.ctx.id.toString());
+        } catch (_e) {
+          failed++;
+          console.error(`Failed to remove the deleted user from account ${account_id}`, _e);
+        }
       }
-    }
-    if (failed > 0) {
-      throw new Error(`Could not remove the user from ${failed} account(s). The user was not deleted; try again.`);
-    }
-
-    // Delete all credentials from provider-specific CredentialDOs
-    const credentialsMapping = this.sql.exec('SELECT provider, subject_id FROM user_credentials');
-    for (const row of credentialsMapping) {
-      try {
-        const stub = this.env.CREDENTIAL.get(this.env.CREDENTIAL.idFromName(row.provider as string));
-        await stub.delete(row.subject_id as string);
-      } catch (_e) {
-        console.error(`Failed to delete credential mapping for provider ${row.provider}`, _e);
+      if (failed > 0) {
+        throw new Error(`Could not remove the user from ${failed} account(s). The user was not deleted; try again.`);
       }
-    }
 
-    // Delete all user images from R2
-    const prefix = `user/${this.ctx.id.toString()}/`;
-    const listed = await this.env.IMAGE_STORAGE.list({ prefix });
-    const keys = listed.objects.map((o) => o.key);
-    if (keys.length > 0) {
-      await this.env.IMAGE_STORAGE.delete(keys);
-    }
+      // Remove every login method. One that stays would map a provider identity to this id, and its
+      // next login would come back as the deleted user. Each row goes only after its CredentialDO
+      // record is gone, so a retry picks up exactly the ones that are left.
+      const credentials = Array.from(this.sql.exec('SELECT provider, subject_id FROM user_credentials')) as {
+        provider: string;
+        subject_id: string;
+      }[];
+      for (const { provider, subject_id } of credentials) {
+        try {
+          const stub = this.env.CREDENTIAL.get(this.env.CREDENTIAL.idFromName(provider));
+          await stub.deleteIfOwner(subject_id, this.ctx.id.toString());
+          this.sql.exec('DELETE FROM user_credentials WHERE provider = ? AND subject_id = ?', provider, subject_id);
+        } catch (_e) {
+          failed++;
+          console.error(`Failed to delete a ${provider} login method of the deleted user`, _e);
+        }
+      }
+      if (failed > 0) {
+        throw new Error(`Could not remove ${failed} login method(s). The user was not deleted; try again.`);
+      }
 
-    // Wipe all Durable Object storage
-    await this.ctx.storage.deleteAll();
+      await deleteR2Prefix(this.env.IMAGE_STORAGE, `user/${this.ctx.id.toString()}/`);
+
+      await this.ctx.storage.deleteAll();
+      this.gone = true;
+      // The wipe took the tables too. Put empty ones back, so reads answer "nothing" instead of
+      // failing, and leave the marker that survives a restart.
+      this.initSchema();
+      markDeleted(this.sql);
+    } finally {
+      this.deleting = false;
+    }
 
     return { success: true };
   }
