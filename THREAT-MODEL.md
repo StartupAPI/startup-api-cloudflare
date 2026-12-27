@@ -90,6 +90,7 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
   - I10 Every state-changing request under `USERS_PATH` passes the cross-origin check, and no response there can be framed. Enforced: `src/handlers/csrf.ts` `rejectCrossOrigin`, `withFrameProtection`.
   - I11 Markup is built only with `safeHtml`. Enforced: `src/safeHtml.ts`; lint rules in `eslint.config.mjs`.
   - I12 Request bodies are validated with strict schemas for that caller, and read with a size cap. Enforced: `src/schemas/**`, `src/limitedBody.ts`.
+  - I28 An avatar's declared size is read from its header and capped before the file is stored, resized or served, with or without the Images binding; a file stored unchanged must have a readable size within the smaller limit. Enforced: `readImageDimensions` (`src/images/dimensions.ts`), `processAvatar`; `test/avatar_dimensions.spec.ts`.
 - sinks: AccountDO and UserDO writes, R2 image writes
 
 ### S4 Admin dashboard

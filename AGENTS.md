@@ -114,7 +114,7 @@ This package handles login, sessions, accounts and billing for every app built o
 ### Server-side requests
 
 - Every request to a server we don't control goes through `fetchExternal` (`src/externalFetch.ts`): it refuses anything but `https:` and aborts after a timeout. Requests to the origin go through `fetchOrigin` in the same file. Keep the `global_fetch_strictly_public` compatibility flag, so requests can't reach internal services.
-- Read every request and response body with `readJsonLimited` / `readTextLimited` / `readTextPreview` (`src/limitedBody.ts`), with a cap that fits what the body holds; never `.json()`, `.text()`, `.formData()` or `.blob()`. Cap decoded image dimensions too.
+- Read every request and response body with `readJsonLimited` / `readTextLimited` / `readTextPreview` (`src/limitedBody.ts`), with a cap that fits what the body holds; never `.json()`, `.text()`, `.formData()` or `.blob()`. Cap decoded image dimensions too: read them from the file's header with `readImageDimensions` (`src/images/dimensions.ts`) before the file is stored, decoded or served, and bound every loop over a file's structure by a constant, not by a length the file declares.
 - `npm run lint` makes a bare `fetch()` and an unbounded body read an error in `src/` (outside those two files). Don't disable the rule; use the helpers.
 
 ### Stored data

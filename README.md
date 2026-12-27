@@ -376,14 +376,16 @@ Resizing is optional and uses [Cloudflare Images](https://developers.cloudflare.
 "images": { "binding": "IMAGES" }
 ```
 
-|                  | With the `IMAGES` binding              | Without it                 |
-| ---------------- | -------------------------------------- | -------------------------- |
-| Stored avatar    | Cropped to 256×256, converted to AVIF  | The file as uploaded       |
-| Accepted formats | JPEG, PNG, GIF, WebP, AVIF, HEIC, TIFF | JPEG, PNG, GIF, WebP, AVIF |
-| Largest upload   | 10 MB, 50 megapixels                   | 1 MB                       |
-| Cost             | Billed by Cloudflare per image         | None                       |
+|                  | With the `IMAGES` binding              | Without it                            |
+| ---------------- | -------------------------------------- | ------------------------------------- |
+| Stored avatar    | Cropped to 256×256, converted to AVIF  | The file as uploaded                  |
+| Accepted formats | JPEG, PNG, GIF, WebP, AVIF, HEIC, TIFF | JPEG, PNG, GIF, WebP, AVIF            |
+| Largest upload   | 10 MB, 50 megapixels                   | 1 MB, 16 megapixels, 8192 px per side |
+| Cost             | Billed by Cloudflare per image         | None                                  |
 
 If you upgrade an existing deployment and do not add the binding, avatars keep working but are stored unresized, with the 1 MB limit.
+
+The pixel limits are checked against the width and height the file's own header declares, before the file is stored or handed to the binding. A small file can declare a huge canvas (a decompression bomb); without the binding nothing resizes it, so every browser that shows the avatar would have to decode it. An image whose size can't be read from its header is refused when it would be stored unchanged.
 
 ## How It Works
 
