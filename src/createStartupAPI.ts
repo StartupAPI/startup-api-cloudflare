@@ -645,6 +645,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
               ttlEnabled: fr.ttl.enabled,
               ttlMs: fr.ttl.ms,
               graceMs: fr.graceMs,
+              waitUntil: (promise) => ctx.waitUntil(promise),
             });
           }
         }

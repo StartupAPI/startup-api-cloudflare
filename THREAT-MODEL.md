@@ -118,6 +118,7 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 - input: URLs discovered from user input, provider and webhook bodies
 - invariants:
   - I15 Every request to a server we don't control is `https:` with a timeout, and every body is read with a cap. Enforced: `fetchExternal`, `readJsonLimited` / `readTextLimited`; lint `BOUNDED_IO`.
+  - I30 A refresh that fails is not repeated per request: each user has a stored retry schedule (a minute, doubling to an hour) taken in one step in the UserDO, and a provider failing for several users is paused in memory. Neither grants access: the cached value is honored only until the paid period plus grace is over. Enforced: `UserDO.claimEntitlementRefresh`, `loadEntitlements`, `src/entitlements/backoff.ts`; `test/entitlement_backoff.spec.ts`.
   - I16 The Patreon webhook is authenticated by its signature before it acts. Enforced: `src/webhooks/patreon.ts`.
   - I22 Stored entitlements are the answer to the latest question asked of the provider: a write older than the stored one is dropped. Enforced: `UserDO.setEntitlements`, `CredentialDO.putEntitlements`, `refreshEntitlements` (`askedAt`).
 - sinks: entitlement writes

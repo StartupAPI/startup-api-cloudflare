@@ -22,8 +22,9 @@ export interface Entitlements {
    */
   paid_through?: number | null;
   /**
-   * Set on the cached value written when entitlements could not be refreshed and the old ones ran out:
-   * the user has none, and the next refresh waits for the TTL (or the grace period with the TTL off).
+   * Written by earlier versions when entitlements could not be refreshed and the old ones ran out. It
+   * is still read (such a value grants nothing) but no longer written: the retry schedule stored
+   * beside the cached value says when to ask again.
    */
   lapsed?: true;
   /** Patreon-specific entitlement details (present only for the Patreon provider). */
