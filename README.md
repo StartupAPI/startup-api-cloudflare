@@ -649,7 +649,32 @@ Entitlements are fetched at login and then kept fresh per-provider via three mec
 
 When a refresh fails (the user revoked the app at the provider, the provider refused the token, or it is down), the last known entitlements are honored for a limited time only: until the end of the period the user has paid for, plus a grace period (`entitlementGrace`, a Duration, default 3 days). For Patreon the paid period ends at the earliest next charge date among the paid memberships that grant something; free memberships have no paid period and don't count. Without one (entitlements cached by an older version, only free memberships, or a paid membership with no date), the grace period counts from the last successful check. After that the user has no entitlements until a refresh succeeds or they log in again; a failed refresh is then retried after the TTL, not on every request. With `entitlementTtl: false` (webhook-only), the cache is trusted until it would lapse, then re-checked the same way, and retried once per grace period.
 
-Set `providers.patreon.campaignId` to count only memberships of your campaign. Without it, an active pledge to any creator counts. With it, a membership of another campaign, or one whose campaign Patreon doesn't name, is ignored.
+#### Finding your Patreon campaign id
+
+`providers.patreon.campaignId` says which campaign's members count. Only memberships of that campaign are read; a membership of another campaign, or one whose campaign Patreon doesn't name, is ignored.
+
+**It is required as soon as the access policy has a Patreon `entitlement` requirement** (`active_patron`, `benefit` or `tier`, in a rule or as the default). Without it the worker could not tell campaigns apart, and an active pledge to any creator on Patreon would open the rule. `createStartupAPI` throws in that case, so the deploy fails with a message naming the rule.
+
+To find the id:
+
+1. Open [your clients on Patreon](https://www.patreon.com/portal/registration/register-clients), as the creator who owns the campaign, and copy the **Creator's Access Token** of your client.
+2. Ask Patreon for your campaigns:
+
+   ```sh
+   curl -H "Authorization: Bearer <CREATOR_ACCESS_TOKEN>" https://www.patreon.com/api/oauth2/v2/campaigns
+   ```
+
+3. The id is `data[0].id` in the answer (a number in a string, such as `"1234560"`):
+
+   ```json
+   { "data": [{ "attributes": {}, "id": "1234560", "type": "campaign" }] }
+   ```
+
+4. Pass it to the factory: `providers: { patreon: { campaignId: '1234560' } }`.
+
+The Creator's Access Token is a secret: use it for this one request and don't put it in your code or configuration. The campaign id is not a secret.
+
+Without an entitlement requirement in the policy, `campaignId` stays optional, but the `X-StartupAPI-Patreon-*` headers your origin receives then describe a pledge to any creator. Set it whenever your origin reads those headers.
 
 ### Login session lifetime
 

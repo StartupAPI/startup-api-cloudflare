@@ -33,7 +33,7 @@ function gatePolicy(gate: Gate, on_unauthorized: 'gate' | 'upgrade' | 'login' = 
 }
 
 function fetchWith(policy: any, path: string, cookie?: string, assetsMock?: (req: Request) => Promise<Response>) {
-  const api = createStartupAPI({ accessPolicy: policy });
+  const api = createStartupAPI({ accessPolicy: policy, providers: { patreon: { campaignId: 'test-campaign' } } });
   const ctx = createExecutionContext();
   const headers: Record<string, string> = cookie ? { Cookie: `__Host-session_id=${cookie}` } : {};
   // Override ASSETS only when a mock is provided (asset-sourced gate pages).
@@ -113,7 +113,7 @@ describe('gate action — serves an explainer page in place', () => {
     const gate: Gate = { anonymous: { origin: '/early-access' } };
     const fetchSpy = spyOrigin();
     try {
-      const api = createStartupAPI({ accessPolicy: gatePolicy(gate) });
+      const api = createStartupAPI({ accessPolicy: gatePolicy(gate), providers: { patreon: { campaignId: 'test-campaign' } } });
       const ctx = createExecutionContext();
       const req = new Request('http://example.com/gated', { headers: { 'X-StartupAPI-User-Id': 'forged-user' } });
       const res = await api.fetch(req, env, ctx);

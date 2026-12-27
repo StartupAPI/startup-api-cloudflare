@@ -219,6 +219,26 @@ function resolveAccessPolicy(configPolicy: AccessPolicyConfig | undefined): Acce
 }
 
 /**
+ * A Patreon entitlement rule means "a member of MY campaign". Without `providers.patreon.campaignId`
+ * the worker can't tell campaigns apart, and an active pledge to any creator on Patreon would open the
+ * rule. So a policy with such a rule and no campaign id is refused when the worker is created, where
+ * the deploy fails, instead of quietly gating on the wrong thing.
+ */
+function requirePatreonCampaign(policy: AccessPolicyConfig | undefined, providerConfigs: Record<string, ProviderOptions>): void {
+  if (!policy || providerConfigs.patreon?.campaignId?.trim()) return;
+  const requirements = [...(policy.rules ?? []).map((rule) => ({ where: `rule '${rule.pattern}'`, requirement: rule.requirement }))];
+  if (policy.default) requirements.push({ where: 'the default', requirement: policy.default });
+  const gated = requirements.find(({ requirement }) => requirement.mode === 'entitlement' && requirement.provider === 'patreon');
+  if (gated) {
+    throw new Error(
+      `The access policy requires a Patreon entitlement (${gated.where}), but providers.patreon.campaignId is not set. ` +
+        'Without it a pledge to any Patreon creator would satisfy the rule. Set campaignId to your campaign id: ' +
+        'see "Finding your Patreon campaign id" in the README.',
+    );
+  }
+}
+
+/**
  * Serve a gate page body in place (no redirect), sourced from either the ASSETS binding (a local file)
  * or a path proxied from the origin. The configured status is re-stamped onto the response so e.g. a
  * 200 asset can be served as a 403 gate.
@@ -348,6 +368,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
     const problem = unmatchablePattern(pattern, ambiguousPaths);
     if (problem) throw new Error(`csrf.exempt_paths pattern '${pattern}' can never match: it ${problem}`);
   }
+  requirePatreonCampaign(parsed.accessPolicy, providerConfigs);
   const cronProviders = Object.entries(providerConfigs)
     .filter(([, options]) => isCronEnabled(options))
     .map(([name]) => name);

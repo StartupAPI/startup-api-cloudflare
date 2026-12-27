@@ -63,6 +63,7 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
   - I2 A path that some server reads differently is refused before any rule is matched. Enforced: `src/policy/accessPolicy.ts` `readPath`, `unmatchablePattern`.
   - I3 A request satisfies the rule for its spelling and the rule for its alias. Enforced: `AccessPolicy.evaluateAll`; `src/createStartupAPI.ts` (every rule must allow).
   - I4 `X-StartupAPI-Account-Id` and account features come from a membership the account confirms. Enforced: `src/accounts/membership.ts` `verifiedCurrentAccount`.
+  - I20 A Patreon entitlement requirement counts only memberships of the app's own campaign: a policy that has one cannot be created without `providers.patreon.campaignId`. Enforced: `requirePatreonCampaign` in `src/createStartupAPI.ts`; `test/patreon_campaign.spec.ts`.
 - sinks: `originFetch`, the identity headers
 
 ### S2 Login, sessions and login methods
