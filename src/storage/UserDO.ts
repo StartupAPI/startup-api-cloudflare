@@ -380,7 +380,7 @@ export class UserDO extends DurableObject {
         // is true now. Only a method that is still this user's there goes back on the list; when it
         // is gone, the removal happened and is finished below. When even that can't be learned, it
         // goes back: the next removal reconciles the list.
-        let removed = false;
+        let removed: boolean;
         try {
           const stored = await stub.get(cred.subject_id);
           removed = !stored || String(stored.user_id) !== this.ctx.id.toString();
