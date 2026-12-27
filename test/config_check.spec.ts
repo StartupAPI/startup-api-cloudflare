@@ -2,7 +2,9 @@ import { env, createExecutionContext, waitOnExecutionContext } from 'cloudflare:
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import { createStartupAPI } from '../src/createStartupAPI';
 import { AccessPolicy } from '../src/policy/accessPolicy';
-import { checkRequiredConfiguration } from '../src/configCheck';
+import { checkRequiredConfiguration, DOCS_URL } from '../src/configCheck';
+// The documentation the page links into, as text.
+import README from '../README.md?raw';
 
 beforeEach(() => AccessPolicy.reset());
 afterAll(() => AccessPolicy.reset());
@@ -167,5 +169,52 @@ describe('required configuration', () => {
     } finally {
       error.mockRestore();
     }
+  });
+
+  /** A heading's anchor as GitHub makes it: lower case, punctuation dropped, spaces to hyphens. */
+  const anchors = new Set(
+    [...(README as string).matchAll(/^#{1,6} +(.+)$/gm)].map((m) =>
+      m[1]
+        .trim()
+        .toLowerCase()
+        .replace(/[^\w\- ]/g, '')
+        .replace(/ /g, '-'),
+    ),
+  );
+
+  it('links every item to the part of the documentation that says how to set it', async () => {
+    const body = await (await fetchWith('/', without('SESSION_SECRET'))).text();
+    const links = rows(body).map((row) => /<a href="([^"]+)"/.exec(row.text)?.[1]);
+    expect(links).toHaveLength(8);
+    for (const item of checkRequiredConfiguration(env as any, false)) {
+      expect(links, item.label).toContain(DOCS_URL + item.docs);
+      // The README has that heading: a link must not outlive the section it points to.
+      expect(anchors.has(item.docs), `README heading for #${item.docs}`).toBe(true);
+    }
+    // A missing item says how to set it; one that is set only offers to read about it.
+    expect(rows(body).find((row) => row.state === 'missing')!.text).toContain('>How to set it</a>');
+    expect(rows(body).find((row) => row.state === 'ok')!.text).toContain('>About</a>');
+  });
+
+  it('every link on the page goes to the documentation, to a heading that exists', async () => {
+    const body = await (await fetchWith('/', without('SESSION_SECRET'))).text();
+    const hrefs = [...body.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+    expect(hrefs.length).toBeGreaterThan(8);
+    for (const href of hrefs) {
+      expect(href.startsWith(DOCS_URL), href).toBe(true);
+      const anchor = href.slice(DOCS_URL.length);
+      // `readme` is GitHub's own anchor for the README on a repository page.
+      expect(anchor === 'readme' || anchors.has(anchor), `README heading for #${anchor}`).toBe(true);
+    }
+    // Nothing else is loaded or linked: no image, script, form or other address.
+    expect(body).not.toMatch(/<(img|script|form|iframe|link)\b/);
+    expect(body).not.toMatch(/src=|url\(/);
+  });
+
+  it('says what Startup API is and how far the setup has come', async () => {
+    const body = await (await fetchWith('/', { ...without('SESSION_SECRET'), IMAGE_STORAGE: undefined })).text();
+    expect(body).toContain('<h1>Welcome to Startup API</h1>');
+    expect(body).toContain('6 of 8 required settings are in place.');
+    expect(body).toContain('What you get when it is set up');
   });
 });

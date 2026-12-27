@@ -13,37 +13,108 @@ export interface RequiredItem {
   label: string;
   /** What to set, as it is spelled in the Wrangler configuration. */
   setting: string;
+  /** What it does for the app, in a sentence. */
+  purpose: string;
+  /**
+   * The heading in the README's "Required settings" that says how to set it, as its anchor.
+   * `test/config_check.spec.ts` fails when the README has no such heading: move or rename the
+   * documentation and this together.
+   */
+  docs: string;
   ok: boolean;
 }
 
+/** Where the documentation lives. Every link on the page is this plus an anchor. */
+export const DOCS_URL = 'https://github.com/StartupAPI/startup-api-cloudflare#';
+
 export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver: boolean): RequiredItem[] {
   const e = env as Partial<StartupAPIEnv>;
+  const storage = { purpose: 'A Durable Object binding the worker keeps its data in.', docs: 'storage-bindings' };
   return [
     {
       label: 'Origin',
       setting: 'ORIGIN_URL, an ORIGIN service binding, or the origin option',
+      purpose: 'Your application: the site this worker sits in front of.',
+      docs: 'origin',
       ok: hasOriginResolver || !!e.ORIGIN || !!e.ORIGIN_URL,
     },
-    { label: 'Session secret', setting: 'SESSION_SECRET', ok: !!e.SESSION_SECRET },
-    { label: 'User storage', setting: 'USER (Durable Object binding)', ok: !!e.USER },
-    { label: 'Account storage', setting: 'ACCOUNT (Durable Object binding)', ok: !!e.ACCOUNT },
-    { label: 'System storage', setting: 'SYSTEM (Durable Object binding)', ok: !!e.SYSTEM },
-    { label: 'Login method storage', setting: 'CREDENTIAL (Durable Object binding)', ok: !!e.CREDENTIAL },
-    { label: 'Pages', setting: 'ASSETS (assets binding)', ok: !!e.ASSETS },
-    { label: 'Image storage', setting: 'IMAGE_STORAGE (R2 bucket binding)', ok: !!e.IMAGE_STORAGE },
+    {
+      label: 'Session secret',
+      setting: 'SESSION_SECRET',
+      purpose: 'The key that login cookies are encrypted with.',
+      docs: 'session-secret',
+      ok: !!e.SESSION_SECRET,
+    },
+    { label: 'User storage', setting: 'USER (Durable Object binding)', ...storage, ok: !!e.USER },
+    { label: 'Account storage', setting: 'ACCOUNT (Durable Object binding)', ...storage, ok: !!e.ACCOUNT },
+    { label: 'System storage', setting: 'SYSTEM (Durable Object binding)', ...storage, ok: !!e.SYSTEM },
+    { label: 'Login method storage', setting: 'CREDENTIAL (Durable Object binding)', ...storage, ok: !!e.CREDENTIAL },
+    {
+      label: 'Pages',
+      setting: 'ASSETS (assets binding)',
+      purpose: 'The login, profile, account and admin pages.',
+      docs: 'pages-binding',
+      ok: !!e.ASSETS,
+    },
+    {
+      label: 'Image storage',
+      setting: 'IMAGE_STORAGE (R2 bucket binding)',
+      purpose: 'The R2 bucket avatars are stored in.',
+      docs: 'image-storage',
+      ok: !!e.IMAGE_STORAGE,
+    },
   ];
 }
 
 // prettier-ignore
-const PAGE_STYLE = '<style>body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem;color:#222;background:#fff}h1{font-size:1.5rem}ul{list-style:none;padding:0}li{display:flex;gap:.5rem;padding:.4rem 0;border-bottom:1px solid #ddd}.what{flex:1}.mark{width:1rem;font-weight:bold}.ok .mark{color:#1a7f37}.missing .mark{color:#b42318}code{font-size:.9em}.state{color:#555}@media(prefers-color-scheme:dark){body{color:#e6e6e6;background:#1a1a1a}li{border-color:#444}.state{color:#aaa}}</style>';
+const PAGE_STYLE = `<style>
+:root{--accent:#f6821f;--bg:#f8f9fa;--text:#2b2b2b;--muted:#636363;--card:#fff;--line:#e6e6e6;--code:#f1f1f1;--link:#b85a00;--ok:#1a7f37;--missing:#b42318;--missing-bg:#fff4f2}
+@media(prefers-color-scheme:dark){:root{--bg:#1a1a1a;--text:#e6e6e6;--muted:#a8a8a8;--card:#2a2a2a;--line:#444;--code:#383838;--link:#ffab5c;--ok:#4cc26b;--missing:#ff8a7a;--missing-bg:#3a2522}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);background:var(--bg)}
+a{color:var(--link);text-decoration:underline;text-underline-offset:2px}
+a:hover{text-decoration-thickness:2px}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+code{font:.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code);padding:.1em .35em;border-radius:4px}
+header{background:linear-gradient(135deg,#2c2c2c,#4a4a4a);color:#fff;padding:2.5rem 1rem;border-bottom:4px solid var(--accent)}
+header div,main{max-width:46rem;margin:0 auto}
+header h1{margin:0 0 .4rem;font-size:2rem}
+header p{margin:0;font-size:1.1rem;color:#e3e3e3}
+main{padding:1.5rem 1rem 3rem}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1.25rem 1.5rem;margin-top:1.25rem}
+h2{margin:0 0 .5rem;font-size:1.25rem}
+.progress{color:var(--muted);margin:0 0 .75rem}
+ul{margin:0;padding:0;list-style:none}
+.items li{display:flex;gap:.75rem;align-items:flex-start;padding:.7rem .6rem;border-top:1px solid var(--line)}
+.items li.missing{background:var(--missing-bg);border-radius:6px}
+.mark{flex:none;width:1.5rem;font-weight:700;font-size:1.1rem;text-align:center}
+.ok .mark{color:var(--ok)}.missing .mark{color:var(--missing)}
+.what{flex:1;min-width:0}
+.what b{display:block}
+.what span{display:block;color:var(--muted);font-size:.93rem}
+.state{flex:none;text-align:right;font-size:.93rem;color:var(--muted)}
+.missing .state b{display:block;color:var(--missing)}
+.features li{padding:.25rem 0 .25rem 1.4rem;position:relative}
+.features li::before{content:"";position:absolute;left:.2rem;top:.85rem;width:.45rem;height:.45rem;border-radius:50%;background:var(--accent)}
+.links{display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;margin:1rem 0 0}
+footer{color:var(--muted);font-size:.9rem;margin-top:1.5rem;text-align:center}
+@media(max-width:30rem){.items li{flex-wrap:wrap}.state{flex-basis:100%;text-align:left;padding-left:2.25rem}}
+</style>`;
 
-const CONFIGURATION_DOCS = 'https://github.com/StartupAPI/startup-api-cloudflare#configuration-details';
-
-/** The page shown on every path while a required item is missing. It reads nothing from the request. */
+/**
+ * The page shown on every path while a required item is missing. It reads nothing from the request.
+ *
+ * It is the first thing a developer sees of a new deployment, so it says what Startup API is and
+ * what is left to do, with a link from each item to the part of the documentation that covers it.
+ * Every link is {@link DOCS_URL} plus a constant anchor.
+ */
 export function notConfiguredResponse(items: RequiredItem[]): Response {
+  const done = items.filter((item) => item.ok).length;
   const rows = items.map(
     (item) =>
-      safeHtml`<li class="${item.ok ? 'ok' : 'missing'}"><span class="mark" aria-hidden="true">${item.ok ? '✓' : '✗'}</span><span class="what">${item.label}: <code>${item.setting}</code></span><span class="state">${item.ok ? 'set' : 'missing'}</span></li>`,
+      safeHtml`<li class="${item.ok ? 'ok' : 'missing'}"><span class="mark" aria-hidden="true">${item.ok ? '✓' : '✗'}</span><span class="what"><b>${item.label}</b><code>${item.setting}</code><span>${item.purpose}</span></span><span class="state">${
+        item.ok ? 'set' : safeHtml`<b>missing</b>`
+      } <a href="${DOCS_URL + item.docs}" rel="noopener noreferrer" aria-label="How to set ${item.label}">${item.ok ? 'About' : 'How to set it'}</a></span></li>`,
   );
   const page = safeHtml`<!doctype html>
 <html lang="en">
@@ -55,10 +126,30 @@ export function notConfiguredResponse(items: RequiredItem[]): Response {
 ${rawHtml(PAGE_STYLE)}
 </head>
 <body>
-<h1>This site is not fully configured</h1>
-<p>Startup API needs every item below before it can serve this site. Set the missing ones in the Wrangler configuration (secrets with <code>wrangler secret put</code>) and deploy again.</p>
-<ul>${rows}</ul>
-<p><a href="${CONFIGURATION_DOCS}" rel="noopener noreferrer">Configuration details</a></p>
+<header><div>
+<h1>Welcome to Startup API</h1>
+<p>Login, accounts and teams for your app, running on Cloudflare. A few settings to go.</p>
+</div></header>
+<main>
+<section>
+<h2>This site is not fully configured</h2>
+<p class="progress">${done} of ${items.length} required settings are in place. Startup API serves this page, on every address, until the rest are set.</p>
+<ul class="items">${rows}</ul>
+<p>Set the missing ones in your Wrangler configuration (secrets with <code>wrangler secret put</code>), deploy again, and this page gives way to your site. <a href="${DOCS_URL}required-settings" rel="noopener noreferrer">All required settings</a></p>
+</section>
+<section>
+<h2>What you get when it is set up</h2>
+<ul class="features">
+<li>Login with Google, Twitch, Patreon and Bluesky (AT Protocol), with sessions kept for you.</li>
+<li>Accounts and teams: members, roles and invitations.</li>
+<li>Access rules by path, plans and feature flags, checked before a request reaches your app.</li>
+<li>An account menu on your pages, and an admin dashboard for your users and accounts.</li>
+<li>Your app stays as it is: the worker sits in front of it and tells it who is asking.</li>
+</ul>
+<p class="links"><a href="${DOCS_URL}installation" rel="noopener noreferrer">Getting started</a><a href="${DOCS_URL}configuration-details" rel="noopener noreferrer">Configuration</a><a href="${DOCS_URL}setting-up-oauth" rel="noopener noreferrer">Setting up login providers</a><a href="${DOCS_URL}readme" rel="noopener noreferrer">Documentation</a></p>
+</section>
+<footer>Startup API for Cloudflare</footer>
+</main>
 </body>
 </html>`;
   return new Response(String(page), {

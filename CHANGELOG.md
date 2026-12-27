@@ -15,7 +15,7 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 
 ### Changed
 
-- The worker checks that everything it requires is configured: an origin, `SESSION_SECRET`, the Durable Object bindings, `ASSETS` and `IMAGE_STORAGE`. When something is missing, every path answers with status `500` and a checklist page that marks each required item as set or missing, and the missing ones are logged. Before, a worker without an origin or `SESSION_SECRET` answered `200` with its static files, which included the unrendered page templates, and a missing binding (easy to miss in a Worker Preview, which does not inherit bindings) only failed later inside a request. The page shows names only, never a value.
+- The worker checks that everything it requires is configured: an origin, `SESSION_SECRET`, the Durable Object bindings, `ASSETS` and `IMAGE_STORAGE`. When something is missing, every path answers with status `500` and a welcome page with a checklist: each required item is marked as set or missing and linked to the part of the README's new "Required settings" section that says how to set it. The missing ones are also logged. Before, a worker without an origin or `SESSION_SECRET` answered `200` with its static files, which included the unrendered page templates, and a missing binding (easy to miss in a Worker Preview, which does not inherit bindings) only failed later inside a request. The page shows names only, never a value.
 - The documentation page that an unconfigured worker served at `/` (`public/index.html`) is removed. The README covers the same ground.
 
 ### Upgrade notes
