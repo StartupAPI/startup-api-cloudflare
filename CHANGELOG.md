@@ -26,6 +26,8 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 
 - An account created in the admin dashboard (or with `POST /users/admin/api/accounts`) with a plan now has that plan. Before, the plan was written only to the admin index, and the account stayed on `free`.
 - The admin API answers `404` for a user or account id that names nothing, where some ids gave `400`.
+- A user who changes their own name is listed and found under the new name in the admin dashboard. Before, the admin list and its search kept the name from their first login.
+- The admin API refuses a plan that is not configured (`400 Unknown plan`) when an account is created or changed. Before, any text was stored as the account's plan.
 
 ### Upgrade notes
 

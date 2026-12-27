@@ -1,5 +1,7 @@
 import { env, SELF } from 'cloudflare:test';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { Plan } from '../src/billing/Plan';
+import { initPlans } from '../src/billing/plansConfig';
 import { CookieManager } from '../src/CookieManager';
 import { IMPERSONATION_TTL_MS } from '../src/handlers/utils';
 import { sha256Hex } from '../src/crypto/keys';
@@ -161,18 +163,84 @@ describe('admin pages are rendered on the server', () => {
     for (const path of paths) expect(path).toMatch(/^[a-z0-9/]+$/);
   });
 
-  // The default configuration has no plan called "pro", so the badge shows the slug.
-  it('an account created with a plan has that plan', async () => {
-    const cookie = await adminCookie();
-    const res = await SELF.fetch(`${ORIGIN}/users/admin/api/accounts`, {
-      method: 'POST',
-      headers: { Cookie: cookie, Origin: ORIGIN, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Paid From Day One', plan: 'pro', ownerId: '' }),
+  describe('plans', () => {
+    const postJson = (path: string, cookie: string, method: string, body: unknown) =>
+      SELF.fetch(`${ORIGIN}/users/admin/api/${path}`, {
+        method,
+        headers: { Cookie: cookie, Origin: ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const planOf = async (id: string) => (await env.ACCOUNT.get(env.ACCOUNT.idFromString(id)).getInfo()).plan;
+
+    beforeEach(() => {
+      Plan.init([
+        { slug: 'free', name: 'Free', schedules: [{ charge_amount: 0, charge_period: 30, is_default: true }] },
+        { slug: 'pro', name: 'Pro', schedules: [{ charge_amount: 2900, charge_period: 30, is_default: true }] },
+      ]);
     });
-    const { id } = (await res.json()) as { id: string };
-    expect((await env.ACCOUNT.get(env.ACCOUNT.idFromString(id)).getInfo()).plan).toBe('pro');
-    const html = await (await get(`/users/admin/accounts/${id}`, cookie)).text();
-    expect(html).toMatch(/id="account-plan"><b>Current plan:<\/b> <span class="label label-plan">pro<\/span>/);
+    afterEach(() => initPlans());
+
+    it('an account created with a plan has that plan', async () => {
+      const cookie = await adminCookie();
+      const res = await postJson('accounts', cookie, 'POST', { name: 'Paid From Day One', plan: 'pro', ownerId: '' });
+      const { id } = (await res.json()) as { id: string };
+      expect(await planOf(id)).toBe('pro');
+      const html = await (await get(`/users/admin/accounts/${id}`, cookie)).text();
+      expect(html).toMatch(/id="account-plan"><b>Current plan:<\/b> <span class="label label-plan">Pro<\/span>/);
+    });
+
+    it.each(['enterprise-typo', 'Pro', ' pro', '', '<b>'])('refuses to create an account on the unknown plan %j', async (plan) => {
+      const cookie = await adminCookie();
+      const before = (await systemStub().listAccounts('Never Made')).length;
+      const res = await postJson('accounts', cookie, 'POST', { name: 'Never Made', plan });
+      expect(res.status).toBe(400);
+      expect(await res.text()).toBe('Unknown plan');
+      expect((await systemStub().listAccounts('Never Made')).length).toBe(before);
+    });
+
+    it('refuses to move an account to an unknown plan, and leaves it where it was', async () => {
+      const cookie = await adminCookie();
+      const { id } = (await (await postJson('accounts', cookie, 'POST', { name: 'Stays Pro', plan: 'pro' })).json()) as { id: string };
+      const res = await postJson(`accounts/${id}`, cookie, 'PUT', { plan: 'gold' });
+      expect(res.status).toBe(400);
+      expect(await planOf(id)).toBe('pro');
+      expect((await systemStub().getAccountsByIds([id]))[0].plan).toBe('pro');
+      // A known plan, and a change that names no plan, still work.
+      expect((await postJson(`accounts/${id}`, cookie, 'PUT', { plan: 'free' })).status).toBe(200);
+      expect((await postJson(`accounts/${id}`, cookie, 'PUT', { name: 'Renamed' })).status).toBe(200);
+      expect(await planOf(id)).toBe('free');
+    });
+  });
+
+  it('a user who renames themself is listed and found under the new name', async () => {
+    const cookie = await adminCookie();
+    const userId = await makeUser('Before Rename', 'rename@example.com');
+    const own = await sessionCookie(env.USER.idFromString(userId));
+    const res = await SELF.fetch(`${ORIGIN}/users/api/me/profile`, {
+      method: 'POST',
+      headers: { Cookie: own.cookie, Origin: ORIGIN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: `After ${XSS}` }),
+    });
+    expect(res.status).toBe(200);
+    const found = await (await get('/users/admin/?user_q=After', cookie)).text();
+    expect(found).toContain(`<a href="/users/admin/users/${userId}">After &lt;img src=x onerror=alert(1)&gt;</a>`);
+    expect(found).not.toContain('<img src=x');
+    expect(await (await get('/users/admin/?user_q=Before%20Rename', cookie)).text()).not.toContain(userId);
+    // Only their own row changes, and nothing but the name.
+    const [row] = await systemStub().getUsersByIds([userId]);
+    expect(row.email).toBe('rename@example.com');
+    expect(row.provider).toBe('test');
+  });
+
+  it('a rename by someone who is not in the index adds no row', async () => {
+    const id = env.USER.newUniqueId();
+    const own = await sessionCookie(id);
+    await SELF.fetch(`${ORIGIN}/users/api/me/profile`, {
+      method: 'POST',
+      headers: { Cookie: own.cookie, Origin: ORIGIN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Ghost' }),
+    });
+    expect(await systemStub().getUsersByIds([id.toString()])).toEqual([]);
   });
 
   it('the admin cannot impersonate themself from their own page', async () => {

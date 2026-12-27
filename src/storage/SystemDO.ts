@@ -141,26 +141,34 @@ export class SystemDO extends DurableObject {
       console.error('Failed to update UserDO', e);
     }
 
-    // Update Index
-    if (validatedData.name || validatedData.email) {
-      const updates: string[] = [];
-      const args: any[] = [];
-      if (validatedData.name !== undefined) {
-        updates.push('name = ?');
-        args.push(validatedData.name);
-      }
-      if (validatedData.email !== undefined) {
-        updates.push('email = ?');
-        args.push(validatedData.email);
-      }
-
-      if (updates.length > 0) {
-        args.push(userId);
-        this.sql.exec(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`, ...args);
-      }
-    }
+    this.updateUserIndexRows(userId, validatedData);
 
     return { success: true };
+  }
+
+  /**
+   * Keep the index row in step with a profile the user changed themself, so the admin list and its
+   * search show the current name. Only the index: the profile is already written.
+   */
+  async updateUserIndex(userId: string, data: Pick<Partial<SystemUser>, 'name' | 'email'>): Promise<void> {
+    this.updateUserIndexRows(userId, SystemUserSchema.pick({ name: true, email: true }).partial().parse(data));
+  }
+
+  private updateUserIndexRows(userId: string, data: Pick<Partial<SystemUser>, 'name' | 'email'>): void {
+    const updates: string[] = [];
+    const args: any[] = [];
+    if (data.name) {
+      updates.push('name = ?');
+      args.push(data.name);
+    }
+    if (data.email) {
+      updates.push('email = ?');
+      args.push(data.email);
+    }
+    if (updates.length > 0) {
+      args.push(userId);
+      this.sql.exec(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`, ...args);
+    }
   }
 
   async listAccounts(query?: string): Promise<any[]> {

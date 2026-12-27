@@ -114,6 +114,11 @@ async function handleEntityFeatures(
   return null;
 }
 
+/** Refuse a plan that is not configured: an account on one has no limits, features or price to read. */
+function requireKnownPlan(plan: string | undefined): void {
+  if (plan !== undefined && !Plan.get(plan)) throw new Error('Unknown plan');
+}
+
 /** The user and account pages: /users/<id> and /accounts/<id>. */
 const ADMIN_PAGE_PATH = /^\/(users|accounts)\/([^/]+)\/?$/;
 
@@ -324,6 +329,7 @@ export async function handleAdmin(
           if (request.method === 'POST') {
             const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
             const validatedData = SystemAccountSchema.pick({ name: true, plan: true, ownerId: true }).strict().parse(data);
+            requireKnownPlan(validatedData.plan);
             return Response.json(await systemStub.registerAccount(validatedData));
           }
         }
@@ -336,6 +342,7 @@ export async function handleAdmin(
           if (request.method === 'PUT') {
             const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
             const validatedData = SystemAccountSchema.pick({ name: true, plan: true }).partial().strict().parse(data);
+            requireKnownPlan(validatedData.plan);
             return Response.json(await systemStub.updateAccount(accountId, validatedData));
           }
           if (request.method === 'DELETE') return Response.json(await systemStub.deleteAccount(accountId));
