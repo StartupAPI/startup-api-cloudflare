@@ -87,7 +87,10 @@ async function patron(opts: { checkedAgo: number; paidThrough?: number | null; t
 }
 
 async function special(cookie: string, patreonOptions: Record<string, unknown> = {}) {
-  const api = createStartupAPI({ accessPolicy: POLICY, providers: { patreon: patreonOptions } } as StartupAPIConfig);
+  const api = createStartupAPI({
+    accessPolicy: POLICY,
+    providers: { patreon: { campaignId: 'test-campaign', ...patreonOptions } },
+  } as StartupAPIConfig);
   const ctx = createExecutionContext();
   const res = await api.fetch(new Request('http://example.com/special', { headers: { Cookie: `__Host-session_id=${cookie}` } }), env, ctx);
   await waitOnExecutionContext(ctx);

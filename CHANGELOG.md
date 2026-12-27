@@ -11,10 +11,12 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 - The origin no longer receives the worker's own cookies. The session cookie, the impersonation backup cookie and the login flow cookies were forwarded with every proxied request, so an origin (or its logs) held values that work as the visitor against the worker. They are now removed from the `Cookie` header on every request to the origin, including `bypass` paths and origin-sourced gate pages. Every other cookie is forwarded unchanged.
 - A login from a browser that already holds a session ends that session. Before, logging in again, linking another login method, or logging in during impersonation replaced the cookie and left the old session alive on the server, where a copy of the old cookie kept working until it expired.
 - Logout reports a session it could not end. When deleting the session on the server failed, logout cleared the cookie and redirected as if it had worked. It now tries twice, and if the session is still there it answers with status `500` and a page that says so. The cookies are cleared either way.
+- An access policy with a Patreon entitlement requirement (`active_patron`, `benefit` or `tier`) now needs `providers.patreon.campaignId`. Without a campaign id, memberships of every campaign were read, so an active pledge to any creator on Patreon satisfied an `active_patron` rule. `createStartupAPI` now throws when such a requirement is configured without one.
 
 ### Upgrade notes
 
 - An origin that read `__Host-session_id` (or the older `session_id`) from the `Cookie` header no longer receives it. Use the `X-StartupAPI-User-Id` and related headers, which are the supported way to identify the visitor. Nobody is logged out.
+- **Breaking:** if your access policy has a Patreon `entitlement` requirement and you have not set `providers.patreon.campaignId`, the worker throws at start and the deploy fails. Set it before upgrading; the README section "Finding your Patreon campaign id" shows where to get it. Nobody is logged out. Members of other creators' campaigns, who passed an `active_patron` rule before, lose that access the next time their entitlements are refreshed.
 
 ## 0.14.0
 

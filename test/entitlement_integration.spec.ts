@@ -29,7 +29,7 @@ beforeEach(() => AccessPolicy.reset());
 afterAll(() => AccessPolicy.reset());
 
 function fetchWith(path: string, cookie?: string) {
-  const api = createStartupAPI({ accessPolicy: POLICY });
+  const api = createStartupAPI({ accessPolicy: POLICY, providers: { patreon: { campaignId: 'test-campaign' } } });
   const ctx = createExecutionContext();
   const headers: Record<string, string> = cookie ? { Cookie: `__Host-session_id=${cookie}` } : {};
   return api.fetch(new Request('http://example.com' + path, { headers }), env, ctx).then(async (res) => {
@@ -140,7 +140,7 @@ describe('Entitlement headers + access policy', () => {
   it('defaults Patreon entitlement TTL to 1 day, on by default (a ~1h-old cache is not re-fetched)', async () => {
     // No freshness config at all — entitlementTtl is ON by default at 1 day for Patreon. A cache checked
     // 1h ago is still fresh, so the request path must NOT hit www.patreon.com to refresh.
-    const api = createStartupAPI({ accessPolicy: POLICY });
+    const api = createStartupAPI({ accessPolicy: POLICY, providers: { patreon: { campaignId: 'test-campaign' } } });
 
     const userId = env.USER.newUniqueId();
     const userStub = env.USER.get(userId);
@@ -213,7 +213,7 @@ describe('Entitlement headers + access policy', () => {
   it('bypass path strips client-supplied X-StartupAPI headers', async () => {
     const fetchSpy = spyOrigin();
     try {
-      const api = createStartupAPI({ accessPolicy: POLICY });
+      const api = createStartupAPI({ accessPolicy: POLICY, providers: { patreon: { campaignId: 'test-campaign' } } });
       const ctx = createExecutionContext();
       const req = new Request('http://example.com/raw', {
         headers: { 'X-StartupAPI-User-Id': 'forged-user', 'X-StartupAPI-Authenticated': 'true' },
