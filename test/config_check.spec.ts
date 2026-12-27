@@ -185,7 +185,7 @@ describe('required configuration', () => {
   it('links every item to the part of the documentation that says how to set it', async () => {
     const body = await (await fetchWith('/', without('SESSION_SECRET'))).text();
     const links = rows(body).map((row) => /<a href="([^"]+)"/.exec(row.text)?.[1]);
-    expect(links).toHaveLength(8);
+    expect(links).toHaveLength(9);
     for (const item of checkRequiredConfiguration(env as any, false)) {
       expect(links, item.label).toContain(DOCS_URL + item.docs);
       // The README has that heading: a link must not outlive the section it points to.
@@ -212,7 +212,7 @@ describe('required configuration', () => {
   it('every link on the page goes to the documentation, to a heading that exists', async () => {
     const body = await (await fetchWith('/', without('SESSION_SECRET'))).text();
     const hrefs = [...body.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
-    expect(hrefs.length).toBeGreaterThan(8);
+    expect(hrefs.length).toBeGreaterThan(9);
     // The footer links to the project itself; everything else to a part of its documentation.
     // The footer's logo is drawn in the page itself: nothing is loaded for it.
     expect(body).toMatch(
@@ -232,7 +232,7 @@ describe('required configuration', () => {
   it('says what Startup API is and how far the setup has come', async () => {
     const body = await (await fetchWith('/', { ...without('SESSION_SECRET'), IMAGE_STORAGE: undefined })).text();
     expect(body).toMatch(/<h1><svg class="bolt"[^>]*>.*?<\/svg>Welcome to Startup API<\/h1>/);
-    expect(body).toContain('6 of 8 required settings are done.');
+    expect(body).toContain('7 of 9 required settings are done.');
     expect(body).toContain('<h2>What you get</h2>');
   });
 });

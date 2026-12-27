@@ -84,7 +84,7 @@ The worker needs these five things before it serves anything. A project made wit
 
 Where your application lives. One of:
 
-- `ORIGIN_URL`: its base URL, `https://your-app-origin.com`. Set it as a variable (see [How to set environment variables](#how-to-set-environment-variables)).
+- `ORIGIN_URL`: its base URL, `https://your-app-origin.com`. Set it as a variable (see [How to set environment variables](#how-to-set-environment-variables)). It must be `https://` (see [Origin security](#origin-security-what-each-option-protects)); `http://` is accepted only to localhost.
 - An `ORIGIN` [service binding](#reaching-the-origin-through-a-service-binding), when the origin is another Worker.
 - The [`origin` option](#choosing-the-origin-per-request), to choose the origin for each request in code.
 
