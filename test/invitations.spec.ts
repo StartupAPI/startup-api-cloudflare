@@ -35,6 +35,7 @@ async function send(path: string, init: RequestInit & { cookie?: string } = {}):
 
 async function user(name: string, id = env.USER.newUniqueId()) {
   await env.USER.get(id).updateProfile({ name });
+  await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: id.toString(), name, provider: 'test' } as any);
   const { sessionId } = await env.USER.get(id).createSession();
   return { id: id.toString(), cookie: `__Host-session_id=${await cm.encrypt(`${sessionId}:${id.toString()}`)}` };
 }

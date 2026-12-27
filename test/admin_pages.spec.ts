@@ -225,7 +225,10 @@ describe('admin pages are rendered on the server', () => {
     const found = await (await get('/users/admin/?user_q=After', cookie)).text();
     expect(found).toContain(`<a href="/users/admin/users/${userId}">After &lt;img src=x onerror=alert(1)&gt;</a>`);
     expect(found).not.toContain('<img src=x');
-    expect(await (await get('/users/admin/?user_q=Before%20Rename', cookie)).text()).not.toContain(userId);
+    // Not in the list any more (the owner picker, which is not searched, still offers them).
+    expect(await (await get('/users/admin/?user_q=Before%20Rename', cookie)).text()).not.toContain(
+      `<a href="/users/admin/users/${userId}">`,
+    );
     // Only their own row changes, and nothing but the name.
     const [row] = await systemStub().getUsersByIds([userId]);
     expect(row.email).toBe('rename@example.com');
@@ -340,5 +343,280 @@ describe('admin pages stay admin-only', () => {
       expect(res.status, method).toBe(405);
     }
     expect((await get(`/users/admin/users/${userId}`, cookie)).status).toBe(200);
+  });
+});
+
+const api = (path: string, cookie: string, method = 'GET', body?: unknown) =>
+  SELF.fetch(`${ORIGIN}/users/admin/api/${path}`, {
+    method,
+    headers: { Cookie: cookie, Origin: ORIGIN, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+  });
+
+describe('the admin API checks every id before using it', () => {
+  const HEX = 'a'.repeat(64);
+  const MALFORMED = ['not-an-id', HEX.slice(1), HEX + 'a', HEX.toUpperCase(), `${HEX.slice(2)}zz`, '%3Cimg%20src%3Dx%3E'];
+
+  it.each(MALFORMED)('answers 400, not 500, for the malformed id %j', async (id) => {
+    const cookie = await adminCookie();
+    const requests: [string, string, unknown?][] = [
+      [`users/${id}`, 'GET'],
+      [`users/${id}`, 'PATCH', { name: 'X' }],
+      [`users/${id}`, 'DELETE'],
+      [`users/${id}/memberships`, 'GET'],
+      [`users/${id}/features`, 'GET'],
+      [`accounts/${id}`, 'GET'],
+      [`accounts/${id}`, 'PUT', { name: 'X' }],
+      [`accounts/${id}`, 'DELETE'],
+      [`accounts/${id}/members`, 'GET'],
+      [`accounts/${id}/members`, 'POST', { user_id: HEX, role: 0 }],
+      [`accounts/${id}/features`, 'GET'],
+    ];
+    for (const [path, method, body] of requests) {
+      const res = await api(path, cookie, method, body);
+      expect(res.status, `${method} ${path}`).toBe(400);
+      expect(await res.text()).toBe(path.startsWith('users') ? 'Invalid user id' : 'Invalid account id');
+    }
+  });
+
+  it('answers 404 for an id nobody has, and creates nothing for it', async () => {
+    const cookie = await adminCookie();
+    const accountId = env.ACCOUNT.newUniqueId();
+    const userId = env.USER.newUniqueId();
+    const listed = await makeUser('Real Member', 'real@example.com');
+    const id = accountId.toString();
+    for (const [path, method, body] of [
+      [`accounts/${id}`, 'PUT', { name: 'Conjured' }],
+      [`accounts/${id}`, 'DELETE'],
+      [`accounts/${id}/members`, 'POST', { user_id: listed, role: 1 }],
+      [`accounts/${id}/members/${listed}`, 'DELETE'],
+      [`accounts/${id}/features`, 'GET'],
+      [`users/${userId.toString()}`, 'PATCH', { name: 'Conjured' }],
+      [`users/${userId.toString()}`, 'DELETE'],
+      [`users/${userId.toString()}/features`, 'GET'],
+      // An account's id names no user, and a user's id no account.
+      [`accounts/${listed}`, 'GET'],
+    ] as [string, string, unknown?][]) {
+      const res = await api(path, cookie, method, body);
+      expect(res.status, `${method} ${path}`).toBe(404);
+    }
+    expect((await env.ACCOUNT.get(accountId).getInfo()).name).not.toBe('Conjured');
+    expect(await env.ACCOUNT.get(accountId).memberRole(listed)).toBeNull();
+    expect((await env.USER.get(userId).getProfile()).name).not.toBe('Conjured');
+    expect(await env.USER.get(env.USER.idFromString(listed)).getMemberships()).toEqual([]);
+  });
+
+  it('refuses a user id in a body that is malformed or names nobody', async () => {
+    const cookie = await adminCookie();
+    const accountId = await makeAccount('Body Ids');
+    const ghost = env.USER.newUniqueId().toString();
+    const stub = env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId));
+
+    for (const user_id of ['nope', ghost, accountId]) {
+      const res = await api(`accounts/${accountId}/members`, cookie, 'POST', { user_id, role: 1 });
+      expect(res.status, user_id).toBe(400);
+      expect(await stub.memberRole(user_id)).toBeNull();
+    }
+    const before = (await systemStub().listAccounts('Ghost Owned')).length;
+    for (const ownerId of ['nope', ghost]) {
+      expect((await api('accounts', cookie, 'POST', { name: 'Ghost Owned', ownerId })).status).toBe(400);
+    }
+    expect((await systemStub().listAccounts('Ghost Owned')).length).toBe(before);
+
+    for (const user_id of ['nope', ghost]) {
+      const res = await api('impersonate', cookie, 'POST', { user_id });
+      expect(res.status).toBe(400);
+      expect(res.headers.get('Set-Cookie')).toBeNull();
+    }
+  });
+
+  it('checks the member id in the path too', async () => {
+    const cookie = await adminCookie();
+    const member = await makeUser('Path Member', 'path@example.com');
+    const accountId = await makeAccount('Member Paths', member, 0);
+    expect((await api(`accounts/${accountId}/members/nope`, cookie, 'DELETE')).status).toBe(400);
+    expect((await api(`accounts/${accountId}/members/nope`, cookie, 'PATCH', { role: 1 })).status).toBe(400);
+    // A user who is not a member has no role to change.
+    const outsider = await makeUser('Outsider', 'out@example.com');
+    expect((await api(`accounts/${accountId}/members/${outsider}`, cookie, 'PATCH', { role: 1 })).status).toBe(404);
+    expect(await env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId)).memberRole(outsider)).toBeNull();
+    // The real one still works.
+    expect((await api(`accounts/${accountId}/members/${member}`, cookie, 'PATCH', { role: 1 })).status).toBe(200);
+    expect((await api(`accounts/${accountId}/members/${member}`, cookie, 'DELETE')).status).toBe(200);
+  });
+
+  it('a body that is not JSON, or not what the route takes, is a 400', async () => {
+    const cookie = await adminCookie();
+    const accountId = await makeAccount('Bad Bodies');
+    expect((await api(`accounts/${accountId}`, cookie, 'PUT', '{not json')).status).toBe(400);
+    expect((await api(`accounts/${accountId}`, cookie, 'PUT', { name: 'X', member_count: 5 })).status).toBe(400);
+    expect((await api(`accounts/${accountId}/members`, cookie, 'POST', { role: 1 })).status).toBe(400);
+  });
+});
+
+describe('an account whose plan is not configured', () => {
+  const planOf = async (id: string) => (await env.ACCOUNT.get(env.ACCOUNT.idFromString(id)).getInfo()).plan;
+  const plans = (slugs: string[]) =>
+    Plan.init(
+      slugs.map((slug) => ({ slug, name: slug.toUpperCase(), schedules: [{ charge_amount: 0, charge_period: 30, is_default: true }] })),
+    );
+  afterEach(() => initPlans());
+
+  async function legacyAccount(name: string): Promise<string> {
+    const id = await makeAccount(name);
+    await env.ACCOUNT.get(env.ACCOUNT.idFromString(id)).updateInfo({ plan: `legacy${XSS_ATTR}` });
+    await systemStub().updateAccountIndex(id, { plan: `legacy${XSS_ATTR}` });
+    return id;
+  }
+
+  const picker = (html: string) => /<select id="edit-account-plan"[^>]*>([\s\S]*?)<\/select>/.exec(html);
+
+  it.each([[['free', 'pro']], [['free']]])('makes the admin pick a plan: none of %j is chosen for them', async (slugs) => {
+    plans(slugs);
+    const cookie = await adminCookie();
+    const id = await legacyAccount('On A Removed Plan');
+    const html = await (await get(`/users/admin/accounts/${id}`, cookie)).text();
+    const select = picker(html);
+    expect(select, 'a picker, never a hidden field').not.toBeNull();
+    expect(select![0]).toMatch(/<select id="edit-account-plan" name="plan" required>/);
+    // The only selected option is the empty, disabled one; every configured plan is offered.
+    const selected = select![1].match(/<option[^>]*\sselected[^>]*>/g) ?? [];
+    expect(selected).toHaveLength(1);
+    expect(selected[0]).toMatch(/value="" selected disabled/);
+    for (const slug of slugs) expect(select![1]).toContain(`<option value="${slug}" >`);
+    expect(html).not.toContain('<input type="hidden" id="edit-account-plan"');
+    expect(html).not.toContain('"><script>alert(1)</script>');
+    expectNoInlineScript(html);
+  });
+
+  it('the API refuses the empty choice, and a rename alone leaves the plan as it is', async () => {
+    plans(['free', 'pro']);
+    const cookie = await adminCookie();
+    const id = await legacyAccount('Keeps Its Plan');
+    const legacy = await planOf(id);
+    const refused = await api(`accounts/${id}`, cookie, 'PUT', { name: 'Renamed Anyway', plan: '' });
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toBe('Unknown plan');
+    expect(await planOf(id)).toBe(legacy);
+    expect((await api(`accounts/${id}`, cookie, 'PUT', { name: 'Renamed Only' })).status).toBe(200);
+    expect(await planOf(id)).toBe(legacy);
+    // Picking a plan that exists moves it.
+    expect((await api(`accounts/${id}`, cookie, 'PUT', { name: 'Renamed Only', plan: 'pro' })).status).toBe(200);
+    expect(await planOf(id)).toBe('pro');
+  });
+
+  it('an account on a configured plan has its plan selected, with nothing to pick', async () => {
+    plans(['free', 'pro']);
+    const cookie = await adminCookie();
+    const id = await makeAccount('On Free');
+    const select = picker(await (await get(`/users/admin/accounts/${id}`, cookie)).text());
+    expect(select![1]).toContain('<option value="free" selected>');
+    expect(select![1]).not.toContain('disabled');
+  });
+});
+
+describe('lists longer than a page', () => {
+  /** `count` users whose names start with `prefix`, straight into the index. */
+  async function manyUsers(prefix: string, count: number): Promise<string[]> {
+    const ids: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const id = env.USER.newUniqueId().toString();
+      ids.push(id);
+      await systemStub().registerUser({ id, name: `${prefix} ${i}`, email: `${prefix.toLowerCase()}${i}@example.com`, provider: 'test' });
+    }
+    return ids;
+  }
+
+  it('the API gives a list in parts, and says when more follow', async () => {
+    const cookie = await adminCookie();
+    const ids = await manyUsers('Pageduser', 55);
+    const first = await api('users?q=Pageduser', cookie);
+    expect(first.headers.get('X-Has-More')).toBe('true');
+    const firstRows = (await first.json()) as { id: string }[];
+    expect(firstRows).toHaveLength(50);
+    const second = await api('users?q=Pageduser&offset=50', cookie);
+    expect(second.headers.get('X-Has-More')).toBe('false');
+    const secondRows = (await second.json()) as { id: string }[];
+    expect(secondRows).toHaveLength(5);
+    // Every user once: nothing skipped and nothing twice between the parts.
+    expect(new Set([...firstRows, ...secondRows].map((u) => u.id))).toEqual(new Set(ids));
+
+    expect(((await (await api('users?q=Pageduser&limit=10', cookie)).json()) as unknown[]).length).toBe(10);
+    // No call returns more than a page, whatever it asks for.
+    expect(((await (await api('users?q=Pageduser&limit=100000', cookie)).json()) as unknown[]).length).toBe(50);
+    for (const bad of ['offset=-1', 'offset=abc', 'limit=1e3', 'offset=1;DROP', 'limit=']) {
+      expect((await api(`users?q=Pageduser&${bad}`, cookie)).status, bad).toBe(400);
+    }
+    expect(((await (await api('users?q=Pageduser&offset=999999', cookie)).json()) as unknown[]).length).toBe(0);
+  });
+
+  it('the dashboard shows a page of users with links to the others', async () => {
+    const cookie = await adminCookie();
+    await manyUsers('Listuser', 55);
+    const rows = (html: string) => (/<tbody id="users-table">([\s\S]*?)<\/tbody>/.exec(html)![1].match(/<tr>/g) ?? []).length;
+
+    const one = await (await get('/users/admin/?user_q=Listuser', cookie)).text();
+    expect(rows(one)).toBe(50);
+    expect(one).toContain('<a rel="next" href="/users/admin/?user_q=Listuser&amp;user_page=2#users-section">');
+    expect(one).not.toContain('rel="prev"');
+
+    const two = await (await get('/users/admin/?user_q=Listuser&user_page=2', cookie)).text();
+    expect(rows(two)).toBe(5);
+    expect(two).toContain('<a rel="prev" href="/users/admin/?user_q=Listuser#users-section">');
+    expect(two).not.toContain('rel="next" href="/users/admin/?user_q=Listuser');
+
+    // A page number that is not one is the first page; a page past the end is empty, with a way back.
+    for (const bad of ['0', '-1', 'abc', '2;x', '1e9']) {
+      expect(rows(await (await get(`/users/admin/?user_q=Listuser&user_page=${bad}`, cookie)).text()), bad).toBe(50);
+    }
+    const past = await (await get('/users/admin/?user_q=Listuser&user_page=40', cookie)).text();
+    expect(past).toContain('No users found');
+    expect(past).toContain('rel="prev"');
+  });
+
+  it('a search term in a page link is escaped', async () => {
+    const cookie = await adminCookie();
+    await manyUsers('Escuser', 51);
+    const html = await (await get(`/users/admin/?user_q=Escuser&account_q=${encodeURIComponent(XSS_ATTR)}`, cookie)).text();
+    expect(html).toContain('rel="next"');
+    expect(html).not.toContain('"><script>alert(1)</script>');
+    expectNoInlineScript(html);
+  });
+
+  it('accounts are paged the same way', async () => {
+    const cookie = await adminCookie();
+    for (let i = 0; i < 51; i++) {
+      await systemStub().registerAccount({
+        id: env.ACCOUNT.newUniqueId().toString(),
+        name: `Pagedaccount ${i}`,
+        status: 'active',
+        plan: 'free',
+      } as any);
+    }
+    const first = await api('accounts?q=Pagedaccount', cookie);
+    expect(first.headers.get('X-Has-More')).toBe('true');
+    expect(((await first.json()) as unknown[]).length).toBe(50);
+    const html = await (await get('/users/admin/?account_q=Pagedaccount', cookie)).text();
+    expect(html).toContain('<a rel="next" href="/users/admin/?account_q=Pagedaccount&amp;account_page=2#accounts-section">');
+    const two = await (await get('/users/admin/?account_q=Pagedaccount&account_page=2', cookie)).text();
+    expect((/<tbody id="accounts-table">([\s\S]*?)<\/tbody>/.exec(two)![1].match(/<tr>/g) ?? []).length).toBe(1);
+  });
+
+  it('the user pickers say when there are more users than they list, and offer a search', async () => {
+    const cookie = await adminCookie();
+    await manyUsers('Pickuser', 51);
+    const accountId = await makeAccount('Has A Picker');
+    for (const path of ['/users/admin/', `/users/admin/accounts/${accountId}`]) {
+      const html = await (await get(path, cookie)).text();
+      const picker = /<div class="form-group user-picker" data-user-picker>([\s\S]*?)<\/div>/.exec(html)![1];
+      expect(picker).toContain('data-picker-search');
+      expect((picker.match(/<option /g) ?? []).length).toBe(51); // the empty choice and one page
+      expect(picker).toMatch(/data-picker-status>The 50 newest users\. Search to find others\.</);
+      expect(picker).toContain('data-picker-more hidden');
+    }
+    // The dashboard's picker is not narrowed by a search of the list above it.
+    const searched = await (await get('/users/admin/?user_q=NoSuchUserAnywhere', cookie)).text();
+    expect(searched).toContain('No users found');
+    expect((/data-user-picker>([\s\S]*?)<\/div>/.exec(searched)![1].match(/<option /g) ?? []).length).toBe(51);
   });
 });

@@ -73,8 +73,17 @@ export interface AccountRow {
 }
 
 export interface DashboardView {
+  /** One page of each list, newest first. */
   users: UserRow[];
   accounts: AccountRow[];
+  /** Which page each list shows (from 1), and whether another follows. */
+  userPage: number;
+  accountPage: number;
+  moreUsers: boolean;
+  moreAccounts: boolean;
+  /** Users the owner picker starts with, and whether there are more to search for. */
+  candidates: UserRow[];
+  moreCandidates: boolean;
   userQuery: string;
   accountQuery: string;
   plans: PlanView[];
@@ -105,8 +114,9 @@ export interface UserPageView {
 export interface AccountPageView {
   account: AccountRow;
   members: { user_id: string; role: number; joined_at?: number | null; picture?: string | null; user: UserRow | null }[];
-  /** Users offered in "Add a user". */
+  /** Users "Add a user" starts with, and whether there are more to search for. */
   candidates: UserRow[];
+  moreCandidates: boolean;
   plans: PlanView[];
   nameMaxLength: number;
   features: EntityFeatureView[];
@@ -148,22 +158,72 @@ function roleBadge(role: number): SafeMarkup {
   return role === 1 ? safeHtml`<span class="label label-admin">admin</span>` : safeHtml`<span class="label">user</span>`;
 }
 
-/** The plan picker. With a single plan there is nothing to pick, so it is sent as a hidden field. */
+/**
+ * The plan picker. With a single plan there is nothing to pick, so it is sent as a hidden field.
+ *
+ * When `selected` is not a configured plan (the account's plan was removed from the configuration),
+ * nothing is chosen for the admin: the picker starts empty and is required, so saving the form can
+ * never move the account to whichever plan happens to be first in the list.
+ */
 function planField(plans: PlanView[], id: string, label: string, selected: string): SafeMarkup {
-  if (plans.length <= 1) {
-    return plans.length === 1 ? safeHtml`<input type="hidden" id="${id}" name="plan" value="${plans[0].slug}" />` : safeHtml``;
-  }
+  if (plans.length === 0) return safeHtml``;
+  const known = plans.some((p) => p.slug === selected);
+  if (known && plans.length === 1) return safeHtml`<input type="hidden" id="${id}" name="plan" value="${plans[0].slug}" />`;
   return safeHtml`
           <div class="form-group">
             <label for="${id}">${label}</label>
-            <select id="${id}" name="plan">
+            <select id="${id}" name="plan" required>
+              ${known ? '' : safeHtml`<option value="" selected disabled>Pick a plan ("${selected}" is not configured)</option>`}
               ${plans.map((p) => safeHtml`<option value="${p.slug}" ${p.slug === selected ? safeHtml`selected` : ''}>${p.name}</option>`)}
             </select>
           </div>`;
 }
 
-function userOptions(users: UserRow[]): SafeMarkup[] {
-  return users.map((u) => safeHtml`<option value="${u.id}">${u.name || u.id} (${u.email || 'no email'})</option>`);
+/**
+ * A user picker: a list that starts with the newest users, and a search box. The list is rendered
+ * here; when there are more users than it holds, `admin.js` asks the admin API for the ones that
+ * match what is typed, and for the next part of a long result. Without script the list still works.
+ */
+function userPicker(
+  options: { id: string; name: string; label: string; empty: string; required: boolean },
+  users: UserRow[],
+  more: boolean,
+) {
+  return safeHtml`
+          <div class="form-group user-picker" data-user-picker>
+            <label for="${options.id}">${options.label}</label>
+            <input type="search" id="${options.id}-search" placeholder="Search users by name or email..." aria-label="Search users" autocomplete="off" data-picker-search />
+            <select id="${options.id}" name="${options.name}" ${options.required ? safeHtml`required` : ''}>
+              <option value="">${options.empty}</option>
+              ${users.map((u) => safeHtml`<option value="${u.id}">${u.name || u.id} (${u.email || 'no email'})</option>`)}
+            </select>
+            <p class="picker-status muted" data-picker-status>${more ? `The ${users.length} newest users. Search to find others.` : ''}</p>
+            <button type="button" class="secondary-btn" data-picker-more hidden>Load more</button>
+          </div>`;
+}
+
+/** "Newer" and "Older" links under a list that is shown a page at a time. */
+function pager(base: string, view: DashboardView, list: 'user' | 'account'): SafeMarkup {
+  const page = list === 'user' ? view.userPage : view.accountPage;
+  const more = list === 'user' ? view.moreUsers : view.moreAccounts;
+  if (page === 1 && !more) return safeHtml``;
+  const link = (to: number) => {
+    const query = new URLSearchParams();
+    if (view.userQuery) query.set('user_q', view.userQuery);
+    if (view.accountQuery) query.set('account_q', view.accountQuery);
+    const userPage = list === 'user' ? to : view.userPage;
+    const accountPage = list === 'account' ? to : view.accountPage;
+    if (userPage > 1) query.set('user_page', String(userPage));
+    if (accountPage > 1) query.set('account_page', String(accountPage));
+    const search = query.toString();
+    return `${base}${search ? `?${search}` : ''}#${list}s-section`;
+  };
+  return safeHtml`
+        <nav class="pager" id="${list}s-pager" aria-label="${list === 'user' ? 'Users' : 'Accounts'} pages">
+          ${page > 1 ? safeHtml`<a rel="prev" href="${link(page - 1)}">&larr; Newer</a>` : safeHtml`<span class="muted">&larr; Newer</span>`}
+          <span>Page ${page}</span>
+          ${more ? safeHtml`<a rel="next" href="${link(page + 1)}">Older &rarr;</a>` : safeHtml`<span class="muted">Older &rarr;</span>`}
+        </nav>`;
 }
 
 interface ApiFormOptions {
@@ -323,6 +383,7 @@ export function dashboardPage(shell: AdminShell, view: DashboardView): string {
             }
           </tbody>
         </table>
+        ${pager(base, view, 'user')}
       </section>
 
       <section id="accounts-section">
@@ -362,6 +423,7 @@ export function dashboardPage(shell: AdminShell, view: DashboardView): string {
             }
           </tbody>
         </table>
+        ${pager(base, view, 'account')}
       </section>
 ${featuresOverview(view)}
     </div>
@@ -375,13 +437,11 @@ ${featuresOverview(view)}
           <label for="create-account-name">Account Name</label>
           <input type="text" id="create-account-name" name="name" required placeholder="e.g. Acme Corp" maxlength="${view.accountNameMaxLength}" />
         </div>
-        <div class="form-group">
-          <label for="create-account-owner">Initial Owner (Optional)</label>
-          <select id="create-account-owner" name="ownerId">
-            <option value="">-- No Owner --</option>
-            ${userOptions(view.users)}
-          </select>
-        </div>
+        ${userPicker(
+          { id: 'create-account-owner', name: 'ownerId', label: 'Initial Owner (Optional)', empty: '-- No Owner --', required: false },
+          view.candidates,
+          view.moreCandidates,
+        )}
         ${planField(view.plans, 'create-account-plan', 'Initial Plan', defaultPlan)}
         <div class="modal-actions">
           <button type="button" class="secondary-btn" data-closes="create-account-modal">Cancel</button>
@@ -702,13 +762,11 @@ export function accountPage(shell: AdminShell, view: AccountPageView): string {
             className: 'inline-form',
           },
           safeHtml`
-          <div class="form-group">
-            <label for="add-member-user">User</label>
-            <select id="add-member-user" name="user_id" required>
-              <option value="">-- Select User --</option>
-              ${userOptions(view.candidates)}
-            </select>
-          </div>
+          ${userPicker(
+            { id: 'add-member-user', name: 'user_id', label: 'User', empty: '-- Select User --', required: true },
+            view.candidates,
+            view.moreCandidates,
+          )}
           <div class="form-group narrow">
             <label for="add-member-role">Role</label>
             <select id="add-member-role" name="role" data-number>

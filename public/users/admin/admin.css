@@ -344,3 +344,23 @@ button:disabled {
 #toast.shown {
   opacity: 1;
 }
+
+.pager {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  margin-top: 0.75rem;
+}
+
+.user-picker input[type='search'] {
+  margin-bottom: 0.4rem;
+}
+
+.picker-status {
+  margin: 0.3rem 0 0;
+  font-size: 0.85em;
+}
+
+.picker-status:empty {
+  display: none;
+}

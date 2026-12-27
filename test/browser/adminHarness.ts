@@ -50,14 +50,34 @@ export const USERS = [
 ];
 export const ACCOUNTS = [{ id: 'acct-2222', name: 'Acme', plan: 'pro', member_count: 2, created_at: Date.now() - 10 * DAY }];
 
+/** More users than a picker lists: the two above are the newest, then these. */
+export const MORE_USERS = Array.from({ length: 120 }, (_, i) => ({
+  id: `user-more-${i}`,
+  name: i === 77 ? 'Zed <b>Needle</b>' : `Crowd ${i}`,
+  email: `crowd${i}@example.test`,
+  provider: 'google',
+  created_at: Date.now() - (5 + i) * DAY,
+  is_admin: false,
+}));
+
 export interface MountOptions {
   features?: typeof FEATURES;
+  /** Serve a site with more users than the pickers list at once. */
+  manyUsers?: boolean;
+  /** The plan the account is on (default `pro`); one that is not in PLANS is a removed plan. */
+  accountPlan?: string;
   /** The admin path to open, e.g. `users/user-1111`. */
   path?: string;
 }
 
 /** Serve the admin page with a mocked admin API. State (overrides, members) is kept per mount. */
-export async function mountAdmin(page: Page, { features = FEATURES, path = '' }: MountOptions = {}) {
+export async function mountAdmin(page: Page, { features = FEATURES, path = '', manyUsers = false, accountPlan }: MountOptions = {}) {
+  const allUsers = manyUsers ? [...USERS, ...MORE_USERS] : USERS;
+  const PAGE = 50;
+  const candidates = { candidates: allUsers.slice(0, PAGE), moreCandidates: allUsers.length > PAGE };
+  const accounts = accountPlan ? ACCOUNTS.map((a) => ({ ...a, plan: accountPlan })) : ACCOUNTS;
+  /** Requests the page's script made to read from the API. */
+  const reads: string[] = [];
   const overrides = new Set<string>(['acct-2222/beta']);
   const members = new Map<string, { user_id: string; role: number; joined_at: number }>([
     ['user-1111', { user_id: 'user-1111', role: 1, joined_at: Date.now() - 2 * DAY }],
@@ -85,7 +105,12 @@ export async function mountAdmin(page: Page, { features = FEATURES, path = '' }:
     if (!entity) {
       const body = dashboardPage(shell(), {
         users: USERS,
-        accounts: ACCOUNTS,
+        accounts,
+        userPage: 1,
+        accountPage: 1,
+        moreUsers: false,
+        moreAccounts: false,
+        ...candidates,
         userQuery: '',
         accountQuery: '',
         plans: PLANS,
@@ -115,12 +140,12 @@ export async function mountAdmin(page: Page, { features = FEATURES, path = '' }:
       });
       return { status: 200, body };
     }
-    const found = ACCOUNTS.find((a) => a.id === entity[2]);
+    const found = accounts.find((a) => a.id === entity[2]);
     if (!found) return { status: 404, body: notFoundPage(shell(), 'account') };
     const body = accountPage(shell(), {
       account: found,
       members: [...members.values()].map((m) => ({ ...m, user: USERS.find((u) => u.id === m.user_id) ?? null })),
-      candidates: USERS,
+      ...candidates,
       plans: PLANS,
       nameMaxLength: 100,
       features: entityFeatures('account', found.id),
@@ -144,7 +169,19 @@ export async function mountAdmin(page: Page, { features = FEATURES, path = '' }:
 
     if (method !== 'GET') calls.push(`${method} ${apiPath}${route.request().postData() ? ' ' + route.request().postData() : ''}`);
 
-    // Pages are rendered above; the API is only asked to change something.
+    // The one thing a page reads from the API: more users for a picker, a part at a time.
+    if (method === 'GET' && apiPath === 'users') {
+      reads.push(`GET users${url.search}`);
+      const q = (url.searchParams.get('q') ?? '').toLowerCase();
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const limit = Number(url.searchParams.get('limit') ?? PAGE);
+      const matches = allUsers.filter((u) => u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
+      return route.fulfill({
+        json: matches.slice(offset, offset + limit),
+        headers: { 'X-Has-More': String(matches.length > offset + limit) },
+      });
+    }
+    // Pages are rendered above; the API is asked for nothing else.
     if (method === 'GET') return route.fulfill({ status: 500, body: `A page asked the API for its content: ${apiPath}` });
     if (apiPath === 'users') return route.fulfill({ json: USERS });
     if (apiPath === 'accounts') return route.fulfill({ json: method === 'POST' ? { success: true, id: 'acct-2222' } : ACCOUNTS });
@@ -210,5 +247,5 @@ export async function mountAdmin(page: Page, { features = FEATURES, path = '' }:
   });
   page.on('dialog', (dialog) => dialog.accept());
   await page.goto(`${ORIGIN}/users/admin/${path}`);
-  return { calls, violations };
+  return { calls, violations, reads };
 }

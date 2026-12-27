@@ -1,6 +1,7 @@
-// The admin pages are rendered on the server. This script only sends the changes their forms
-// describe to the admin API, then reloads (or moves on), so the server renders the new state.
-// It builds no markup and reads nothing from the page's address.
+// The admin pages are rendered on the server. This script sends the changes their forms describe to
+// the admin API, then reloads (or moves on), so the server renders the new state. The one thing it
+// loads is more users for a picker, when there are more than the page was rendered with.
+// It builds no markup (options are made with textContent) and reads nothing from the page's address.
 (() => {
   const API = document.body.dataset.api;
   const FLASH_KEY = 'startupapi-admin-flash';
@@ -64,6 +65,78 @@
       changes.map((box) => send(box.checked ? 'PUT' : 'DELETE', `${form.dataset.path}/${encodeURIComponent(box.value)}`)),
     );
     leave(results.every((res) => res.ok) ? form.dataset.success : form.dataset.failure);
+  }
+
+  // User pickers: the list the server rendered holds the newest users. Typing searches all of them
+  // through the admin API, and "Load more" fetches the next part of a long result.
+  const PICKER_PAGE = 50;
+  for (const picker of document.querySelectorAll('[data-user-picker]')) {
+    const search = picker.querySelector('[data-picker-search]');
+    const select = picker.querySelector('select');
+    const status = picker.querySelector('[data-picker-status]');
+    const moreButton = picker.querySelector('[data-picker-more]');
+    let latest = 0;
+    // What the server rendered counts: "Load more" continues after it.
+    let loaded = select.options.length - 1;
+    let timer;
+
+    function addOptions(users) {
+      for (const user of users) {
+        if ([...select.options].some((option) => option.value === user.id)) continue;
+        const option = document.createElement('option');
+        option.value = user.id;
+        option.textContent = `${user.name || user.id} (${user.email || 'no email'})`;
+        select.append(option);
+      }
+    }
+
+    async function load(offset) {
+      const request = ++latest;
+      const query = search.value.trim();
+      const params = new URLSearchParams({ offset: String(offset), limit: String(PICKER_PAGE) });
+      if (query) params.set('q', query);
+      let users;
+      let more;
+      try {
+        const res = await fetch(`${API}users?${params}`);
+        if (!res.ok) throw new Error('failed');
+        users = await res.json();
+        more = res.headers.get('X-Has-More') === 'true';
+      } catch {
+        if (request === latest) status.textContent = 'The search failed. Try again.';
+        return;
+      }
+      // A slower, older answer must not replace a newer one.
+      if (request !== latest) return;
+      if (offset === 0) {
+        // Keep the empty choice and whoever is already picked.
+        for (const option of [...select.options]) {
+          if (option.value && !option.selected) option.remove();
+        }
+        loaded = 0;
+      }
+      addOptions(users);
+      loaded += users.length;
+      moreButton.hidden = !more;
+      if (loaded === 0) status.textContent = 'No users match.';
+      else if (more) status.textContent = `The first ${loaded} ${query ? 'matches' : 'users'}. Search further or load more.`;
+      else status.textContent = query ? `${loaded} ${loaded === 1 ? 'match' : 'matches'}.` : '';
+    }
+
+    search.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => load(0), 250);
+    });
+    // Enter in the search box searches; it must not send the form around it.
+    search.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      clearTimeout(timer);
+      load(0);
+    });
+    moreButton.addEventListener('click', () => load(loaded));
+    // The server says whether its list was everything; if not, offer the rest.
+    if (status.textContent) moreButton.hidden = false;
   }
 
   let busy = false;

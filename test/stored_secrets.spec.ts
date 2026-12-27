@@ -279,6 +279,7 @@ describe('revoking tokens', () => {
 
   it('revokes at the provider when an admin deletes the user', async () => {
     const { id } = await userWithTwoLogins();
+    await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: id.toString(), name: 'Listed user', provider: 'test' } as any);
     const admin = env.USER.idFromName('admin');
     const { sessionId } = await env.USER.get(admin).createSession();
     const adminCookie = `__Host-session_id=${await new CookieManager(SECRET).encrypt(`${sessionId}:${admin.toString()}`)}`;
@@ -391,6 +392,7 @@ describe('session ids at rest', () => {
     const target = env.USER.newUniqueId();
     await env.USER.get(admin).updateProfile({ name: 'Admin' });
     await env.USER.get(target).updateProfile({ name: 'Target' });
+    await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: target.toString(), name: 'Target', provider: 'test' } as any);
     const { sessionId: adminSession } = await env.USER.get(admin).createSession();
     const cm = new CookieManager(SECRET);
     const adminCookie = `__Host-session_id=${await cm.encrypt(`${adminSession}:${admin.toString()}`)}`;

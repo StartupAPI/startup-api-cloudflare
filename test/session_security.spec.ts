@@ -28,6 +28,10 @@ async function isValid(id: DurableObjectId, sessionId: string) {
 const adminId = () => env.USER.idFromName('admin');
 
 async function impersonate(adminCookie: string, target: string): Promise<Response> {
+  // Only a listed user can be impersonated.
+  if (/^[0-9a-f]{64}$/.test(target) && !(await env.SYSTEM.get(env.SYSTEM.idFromName('global')).getUsersByIds([target])).length) {
+    await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: target, name: 'Target', provider: 'test' } as any);
+  }
   return SELF.fetch('http://example.com/users/admin/api/impersonate', {
     method: 'POST',
     headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },

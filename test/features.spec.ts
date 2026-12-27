@@ -48,11 +48,18 @@ afterAll(() => {
 async function newAccount(plan?: string): Promise<string> {
   const id = env.ACCOUNT.newUniqueId();
   if (plan) await env.ACCOUNT.get(id).updateInfo({ plan });
+  await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerAccount({
+    id: id.toString(),
+    name: 'Listed account',
+    status: 'active',
+    plan: plan ?? 'free',
+  } as any);
   return id.toString();
 }
 
 async function newUserInAccount(accountId?: string): Promise<string> {
   const id = env.USER.newUniqueId();
+  await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: id.toString(), name: 'Listed user', provider: 'test' } as any);
   if (accountId) {
     await env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId)).addMember(id.toString(), 1);
     await env.USER.get(id).addMembership(accountId, 1, true);

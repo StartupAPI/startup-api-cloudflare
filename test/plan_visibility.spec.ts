@@ -66,7 +66,7 @@ describe('Plan Visibility', () => {
     const html = await res.text();
 
     // The server renders the picker with one option per plan.
-    const picker = html.match(/<select id="create-account-plan" name="plan">([\s\S]*?)<\/select>/);
+    const picker = html.match(/<select id="create-account-plan" name="plan" required>([\s\S]*?)<\/select>/);
     expect(picker).not.toBeNull();
     expect(picker![1].match(/<option /g)).toHaveLength(2);
     expect(picker![1]).toContain('<option value="free" selected>Free</option>');

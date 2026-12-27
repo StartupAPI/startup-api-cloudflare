@@ -99,7 +99,7 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 - input: admin page addresses (the id segment, the search text), admin API requests
 - invariants:
   - I13 Every admin route goes through `handleAdmin` and `isAdmin`. Enforced: `src/handlers/admin.ts`.
-  - I33 An admin page shows and acts on exactly the user or account its address names. The server checks the id, renders the page from it, and writes each change's API path into the page; no script reads the address. The pages run no inline script (`script-src 'self'`). Enforced: `renderAdminPage`, `ENTITY_ID` in `src/handlers/admin.ts`, `ADMIN_PAGE_CSP` in `src/handlers/adminPages.ts`; `test/admin_pages.spec.ts`, `test/browser/admin-pages.pw.ts`.
+  - I33 The admin API acts only on a user or account that exists: every id, in the path or the body, is checked to be an id and looked up in the index before a Durable Object is touched (`test/admin_pages.spec.ts`). An admin page shows and acts on exactly the user or account its address names. The server checks the id, renders the page from it, and writes each change's API path into the page; no script reads the address. The pages run no inline script (`script-src 'self'`). Enforced: `renderAdminPage`, `ENTITY_ID` in `src/handlers/admin.ts`, `ADMIN_PAGE_CSP` in `src/handlers/adminPages.ts`; `test/admin_pages.spec.ts`, `test/browser/admin-pages.pw.ts`.
 - sinks: SystemDO, AccountDO, UserDO writes; impersonation
 
 ### S5 Storage
