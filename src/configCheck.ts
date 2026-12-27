@@ -34,7 +34,7 @@ export const DOCS_URL = `${PROJECT_URL}#`;
 export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver: boolean): RequiredItem[] {
   const e = env as Partial<StartupAPIEnv>;
   const storage = {
-    purpose: 'A Durable Object binding the worker keeps its data in.',
+    purpose: 'Durable Object where the data lives.',
     docs: 'storage-bindings',
     docsTitle: 'Storage bindings',
   };
@@ -45,7 +45,7 @@ export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver
     {
       label: 'Origin',
       setting: 'ORIGIN_URL, an ORIGIN service binding, or the origin option',
-      purpose: 'Your application: the site this worker sits in front of.',
+      purpose: 'Your app. The worker proxies requests to it.',
       docs: 'origin',
       docsTitle: 'Origin',
       ok: hasOriginResolver || !!e.ORIGIN || !!e.ORIGIN_URL,
@@ -53,7 +53,7 @@ export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver
     {
       label: 'Session secret',
       setting: 'SESSION_SECRET',
-      purpose: 'The key that login cookies are encrypted with.',
+      purpose: 'Encrypts login cookies.',
       docs: 'session-secret',
       docsTitle: 'Session secret',
       ok: !!e.SESSION_SECRET,
@@ -61,7 +61,7 @@ export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver
     {
       label: 'Image storage',
       setting: 'IMAGE_STORAGE (R2 bucket binding)',
-      purpose: 'The R2 bucket avatars are stored in. You create the bucket.',
+      purpose: 'R2 bucket for avatars. You need to create it.',
       docs: 'image-storage',
       docsTitle: 'Image storage',
       ok: !!e.IMAGE_STORAGE,
@@ -69,7 +69,7 @@ export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver
     {
       label: 'Pages',
       setting: 'ASSETS (assets binding)',
-      purpose: 'The login, profile, account and admin pages.',
+      purpose: 'Login, profile, account and admin pages.',
       docs: 'pages-binding',
       docsTitle: 'Pages binding',
       ok: !!e.ASSETS,
@@ -143,25 +143,25 @@ ${rawHtml(PAGE_STYLE)}
 <body>
 <header><div>
 <h1>Welcome to Startup API</h1>
-<p>Login, accounts and teams for your app, running on Cloudflare. A few settings to go.</p>
+<p>Everything your web app needs on day zero: logins, accounts and teams. Runs on Cloudflare in front of your app.</p>
 </div></header>
 <main>
 <section>
 <h2>This site is not fully configured</h2>
-<p class="progress">${done} of ${items.length} required settings are in place. Startup API serves this page, on every address, until the rest are set.</p>
+<p class="progress">${done} of ${items.length} required settings are done. You'll see this page on every URL until the rest are set.</p>
 <ul class="items">${rows}</ul>
-<p>Set the missing ones in your Wrangler configuration (secrets with <code>wrangler secret put</code>), deploy again, and this page gives way to your site. <a href="${DOCS_URL}required-settings" rel="noopener noreferrer">All required settings</a></p>
+<p>Add what's missing to your Wrangler config (use <code>wrangler secret put</code> for secrets) and deploy again. <a href="${DOCS_URL}required-settings" rel="noopener noreferrer">All required settings</a></p>
 </section>
 <section>
-<h2>What you get when it is set up</h2>
+<h2>What you get</h2>
 <ul class="features">
-<li>Login with Google, Twitch, Patreon and Bluesky (AT Protocol), with sessions kept for you.</li>
-<li>Accounts and teams: members, roles and invitations.</li>
-<li>Access rules by path, plans and feature flags, checked before a request reaches your app.</li>
-<li>An account menu on your pages, and an admin dashboard for your users and accounts.</li>
-<li>Your app stays as it is: the worker sits in front of it and tells it who is asking.</li>
+<li>Logins with Google, Twitch, Patreon and Bluesky (AT Protocol). Sessions are handled for you.</li>
+<li>Accounts and teams with roles and invitations.</li>
+<li>Access rules per path, plans and feature flags.</li>
+<li>Account menu for your pages and an admin dashboard.</li>
+<li>No changes to your app: it's a transparent proxy that tells your app who the user is.</li>
 </ul>
-<p class="links"><a href="${DOCS_URL}installation" rel="noopener noreferrer">Getting started</a><a href="${DOCS_URL}configuration-details" rel="noopener noreferrer">Configuration</a><a href="${DOCS_URL}setting-up-oauth" rel="noopener noreferrer">Setting up login providers</a><a href="${DOCS_URL}readme" rel="noopener noreferrer">Documentation</a></p>
+<p class="links"><a href="${DOCS_URL}installation" rel="noopener noreferrer">Getting started</a><a href="${DOCS_URL}configuration-details" rel="noopener noreferrer">Configuration</a><a href="${DOCS_URL}setting-up-oauth" rel="noopener noreferrer">Login providers</a><a href="${DOCS_URL}readme" rel="noopener noreferrer">Docs</a></p>
 </section>
 <footer><a href="${PROJECT_URL}" rel="noopener noreferrer">Startup API</a></footer>
 </main>

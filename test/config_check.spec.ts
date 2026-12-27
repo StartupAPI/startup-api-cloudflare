@@ -229,7 +229,7 @@ describe('required configuration', () => {
   it('says what Startup API is and how far the setup has come', async () => {
     const body = await (await fetchWith('/', { ...without('SESSION_SECRET'), IMAGE_STORAGE: undefined })).text();
     expect(body).toContain('<h1>Welcome to Startup API</h1>');
-    expect(body).toContain('6 of 8 required settings are in place.');
-    expect(body).toContain('What you get when it is set up');
+    expect(body).toContain('6 of 8 required settings are done.');
+    expect(body).toContain('<h2>What you get</h2>');
   });
 });
