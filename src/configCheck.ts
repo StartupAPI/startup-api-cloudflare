@@ -93,7 +93,8 @@ a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius
 code{font:.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code);padding:.1em .35em;border-radius:4px}
 header{background:linear-gradient(135deg,#2c2c2c,#4a4a4a);color:#fff;padding:2.5rem 1rem;border-bottom:4px solid var(--accent)}
 header div,main{max-width:46rem;margin:0 auto}
-header h1{margin:0 0 .4rem;font-size:2rem}
+header h1{margin:0 0 .4rem;font-size:2rem;display:flex;align-items:center;gap:.5rem}
+.bolt{flex:none;width:1.15em;height:1.15em;fill:#fc0;filter:drop-shadow(1px 1px 1px rgba(0,0,0,.5))}
 header p{margin:0;font-size:1.1rem;color:#e3e3e3}
 main{padding:1.5rem 1rem 3rem}
 section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1.25rem 1.5rem;margin-top:1.25rem}
@@ -113,14 +114,13 @@ ul{margin:0;padding:0;list-style:none}
 .features li::before{content:"";position:absolute;left:.2rem;top:.85rem;width:.45rem;height:.45rem;border-radius:50%;background:var(--accent)}
 .links{display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;margin:1rem 0 0}
 footer{color:var(--muted);font-size:.9rem;margin-top:1.5rem;text-align:center}
-footer a{display:inline-flex;align-items:center;gap:.45rem}
-.logo{border-radius:4px}
+footer a{display:inline-flex;align-items:center;gap:.3rem}
 @media(max-width:30rem){.items li{flex-wrap:wrap}.state{flex-basis:100%;text-align:left;padding-left:2.25rem}}
 </style>`;
 
-// The Startup API mark (a bolt on a rounded square), inline so the page loads nothing.
+// The yellow bolt the power strip shows, inline so the page loads nothing.
 // prettier-ignore
-const LOGO_SVG = '<svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="20" height="20" aria-hidden="true" focusable="false"><path fill="#898989" d="M1000 861.93c0 76.253-61.814 138.07-138.07 138.07H138.61C62.391 1000 .578 938.183.578 861.93v-723.3C.578 62.391 62.391.578 138.61.578h723.32c76.256 0 138.07 61.813 138.07 138.052V861.93z"/><path fill="#fff" d="M765.724 600.39l-236.831-15.265L760.039 1000 248.295 410.748l236.791 15.318L249.398.578 765.724 600.39z"/></svg>';
+const BOLT_SVG = '<svg class="bolt" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 2v11h3v9l7-12h-4l4-8z"/></svg>';
 
 /**
  * The page shown on every path while a required item is missing. It reads nothing from the request.
@@ -148,7 +148,7 @@ ${rawHtml(PAGE_STYLE)}
 </head>
 <body>
 <header><div>
-<h1>Welcome to Startup API</h1>
+<h1>${rawHtml(BOLT_SVG)}Welcome to Startup API</h1>
 <p>Everything your web app needs on day zero: logins, accounts and teams. Runs on Cloudflare in front of your app.</p>
 </div></header>
 <main>
@@ -169,7 +169,7 @@ ${rawHtml(PAGE_STYLE)}
 </ul>
 <p class="links"><a href="${DOCS_URL}installation" rel="noopener noreferrer">Getting started</a><a href="${DOCS_URL}configuration-details" rel="noopener noreferrer">Configuration</a><a href="${DOCS_URL}setting-up-oauth" rel="noopener noreferrer">Login providers</a><a href="${DOCS_URL}readme" rel="noopener noreferrer">Docs</a></p>
 </section>
-<footer><a href="${PROJECT_URL}" rel="noopener noreferrer">${rawHtml(LOGO_SVG)}Startup API</a></footer>
+<footer><a href="${PROJECT_URL}" rel="noopener noreferrer">${rawHtml(BOLT_SVG)}Startup API</a></footer>
 </main>
 </body>
 </html>`;

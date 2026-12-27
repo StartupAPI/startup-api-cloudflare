@@ -216,7 +216,7 @@ describe('required configuration', () => {
     // The footer links to the project itself; everything else to a part of its documentation.
     // The footer's logo is drawn in the page itself: nothing is loaded for it.
     expect(body).toMatch(
-      new RegExp(`<footer><a href="${PROJECT_URL}" rel="noopener noreferrer"><svg class="logo"[^>]*>.*?</svg>Startup API</a></footer>`),
+      new RegExp(`<footer><a href="${PROJECT_URL}" rel="noopener noreferrer"><svg class="bolt"[^>]*>.*?</svg>Startup API</a></footer>`),
     );
     for (const href of hrefs.filter((h) => h !== PROJECT_URL)) {
       expect(href.startsWith(DOCS_URL), href).toBe(true);
@@ -231,7 +231,7 @@ describe('required configuration', () => {
 
   it('says what Startup API is and how far the setup has come', async () => {
     const body = await (await fetchWith('/', { ...without('SESSION_SECRET'), IMAGE_STORAGE: undefined })).text();
-    expect(body).toContain('<h1>Welcome to Startup API</h1>');
+    expect(body).toMatch(/<h1><svg class="bolt"[^>]*>.*?<\/svg>Welcome to Startup API<\/h1>/);
     expect(body).toContain('6 of 8 required settings are done.');
     expect(body).toContain('<h2>What you get</h2>');
   });
