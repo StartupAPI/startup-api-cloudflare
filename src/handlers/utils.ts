@@ -105,6 +105,52 @@ async function derivedSessionHolds(
   }
 }
 
+/**
+ * The sessions this browser holds: the one in the session cookie and, while impersonating, the admin's
+ * own in the backup cookie. Read from the cookies alone, valid or not, for the places that end them
+ * (logout, a login that replaces them).
+ */
+export async function sessionsInCookies(request: Request, cookieManager: CookieManager): Promise<{ sessionId: string; userId: string }[]> {
+  const cookies = parseCookies(request.headers.get('Cookie') || '');
+  const sessions: { sessionId: string; userId: string }[] = [];
+  for (const name of [SESSION_COOKIE, BACKUP_SESSION_COOKIE]) {
+    const encrypted = cookies[name];
+    if (!encrypted) continue;
+    const value = await cookieManager.decrypt(encrypted);
+    if (!value || !value.includes(':')) continue;
+    const [sessionId, userId] = value.split(':');
+    sessions.push({ sessionId, userId });
+  }
+  return sessions;
+}
+
+/**
+ * End the given sessions on the server. Returns false when any could not be ended: each is tried
+ * twice, and an id that names no user counts as ended (there is nothing to end).
+ */
+export async function endSessions(env: StartupAPIEnv, sessions: { sessionId: string; userId: string }[]): Promise<boolean> {
+  let allEnded = true;
+  for (const { sessionId, userId } of sessions) {
+    let id: DurableObjectId;
+    try {
+      id = env.USER.idFromString(userId);
+    } catch (_e) {
+      continue;
+    }
+    let ended = false;
+    for (let attempt = 0; attempt < 2 && !ended; attempt++) {
+      try {
+        await env.USER.get(id).deleteSession(sessionId);
+        ended = true;
+      } catch (e) {
+        console.error('[session] Ending a session failed', e instanceof Error ? e.message : 'unknown error');
+      }
+    }
+    if (!ended) allEnded = false;
+  }
+  return allEnded;
+}
+
 export async function getUserFromSession(request: Request, env: StartupAPIEnv, cookieManager: CookieManager, ttlMs?: number): Promise<any> {
   const cookieHeader = request.headers.get('Cookie');
   if (!cookieHeader) return null;

@@ -75,6 +75,8 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
   - I6 A credential is written only if it still belongs to the user read at the start, and the new session is ended if it was removed meanwhile. Enforced: `CredentialDO.putIfOwner`, `finishLogin`.
   - I7 Session cookies use the `__Host-` prefix, and a cookie name sent twice counts as absent. Enforced: `src/handlers/utils.ts` `SESSION_COOKIE`, `src/cookies.ts` `parseCookies`.
   - I8 An impersonation session holds only while the admin's own session is live and the admin is in `ADMIN_IDS`, and never grants admin. Enforced: `derivedSessionHolds`, `isAdmin`.
+  - I18 The worker's own cookies (session, impersonation backup, login flow) never reach the origin. Enforced: `withoutOwnCookies` in `src/cookies.ts`, called from `stripStartupAPIHeaders`; `test/session_hygiene.spec.ts`.
+  - I19 A login ends the sessions the browser's cookies held before it, and a logout that could not end a session on the server says so instead of redirecting. Enforced: `endSessions` in `src/handlers/utils.ts`, `finishLogin`, `handleLogout`.
 - sinks: `UserDO.createSession`, `CredentialDO` writes
 
 ### S3 User and account API, invitations and pages

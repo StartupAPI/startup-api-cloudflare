@@ -387,8 +387,10 @@ export class UserDO extends DurableObject {
   async deleteSession(sessionId: string): Promise<{ success: boolean }> {
     try {
       this.sql.exec('DELETE FROM sessions WHERE id = ?', await sha256Hex(sessionId));
-    } catch (_e) {
-      // Ignore
+    } catch (e) {
+      // A deleted user has no tables left, so the session is gone already. Anything else is a delete
+      // that did not happen: the caller (logout) must hear about it, not report success.
+      if (!(e instanceof Error && e.message.includes('no such table'))) throw e;
     }
     return { success: true };
   }
