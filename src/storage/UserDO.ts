@@ -76,6 +76,18 @@ export class UserDO extends DurableObject {
     this.sql.exec('INSERT OR IGNORE INTO profile (id) VALUES (1)');
 
     this.endLegacySessions();
+    this.forgetStoredPictureUrl();
+  }
+
+  /**
+   * The profile used to keep a picture URL: the login provider's own (when the first-login copy of
+   * the image failed) or `<USERS_PATH>me/avatar`. The first makes other people's browsers call a
+   * server the user chose; the second means "the viewer's avatar", so an admin saw their own picture
+   * on someone else's page. Neither is kept any more. The image itself, in the image store, is not
+   * touched: a user who has an avatar still has it.
+   */
+  forgetStoredPictureUrl(): void {
+    this.sql.exec('UPDATE profile SET picture = NULL WHERE id = 1 AND picture IS NOT NULL');
   }
 
   /**
@@ -193,7 +205,8 @@ export class UserDO extends DurableObject {
       return UserProfileSchema.parse({
         name: row.name,
         email: row.email,
-        picture: row.picture,
+        // Never a stored URL (see forgetStoredPictureUrl): callers build the avatar URL themselves.
+        picture: null,
         provider: row.provider,
         verified_email: row.verified_email === 1,
       });
@@ -223,10 +236,7 @@ export class UserDO extends DurableObject {
         updates.push('email = ?');
         values.push(validatedData.email);
       }
-      if ('picture' in validatedData) {
-        updates.push('picture = ?');
-        values.push(validatedData.picture);
-      }
+      // `picture` is accepted and ignored: no URL is stored (see forgetStoredPictureUrl).
       if ('provider' in validatedData) {
         updates.push('provider = ?');
         values.push(validatedData.provider);
@@ -506,6 +516,11 @@ export class UserDO extends DurableObject {
     };
   }
 
+  /** Whether an image is stored under `key`, without reading it. */
+  async hasImage(key: string): Promise<boolean> {
+    return (await this.env.IMAGE_STORAGE.head(`user/${this.ctx.id.toString()}/${key}`)) !== null;
+  }
+
   async storeImage(key: string, value: ArrayBuffer, mime_type: string): Promise<{ success: boolean }> {
     const r2Key = `user/${this.ctx.id.toString()}/${key}`;
     await this.env.IMAGE_STORAGE.put(r2Key, value, {
@@ -517,10 +532,6 @@ export class UserDO extends DurableObject {
   async deleteImage(key: string): Promise<{ success: boolean }> {
     const r2Key = `user/${this.ctx.id.toString()}/${key}`;
     await this.env.IMAGE_STORAGE.delete(r2Key);
-
-    if (key === 'avatar') {
-      this.sql.exec('UPDATE profile SET picture = NULL WHERE id = 1');
-    }
 
     return { success: true };
   }

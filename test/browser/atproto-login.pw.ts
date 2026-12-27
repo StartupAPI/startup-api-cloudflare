@@ -16,7 +16,7 @@ const STYLES = readFileSync(resolve(__dirname, '../../public/users/style.css'), 
 const AVATAR = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
 const ACTORS = [
-  { did: 'did:plc:alice', handle: 'alice.test', displayName: 'Alice <b>Bold</b>', avatar: 'https://cdn.test/alice.png' },
+  { did: 'did:plc:alice', handle: 'alice.test', displayName: 'Alice <b>Bold</b>', avatar: 'https://cdn.bsky.app/alice.png' },
   { did: 'did:plc:alicia', handle: 'alicia.test' },
 ];
 
@@ -51,10 +51,14 @@ async function mount(page: Page, options: MountOptions = {}) {
   const formHeaders = Object.fromEntries(form.headers);
   const queries: string[] = [];
   const submitted: string[] = [];
+  const imageRequests: string[] = [];
 
   await page.route('https://**/*', async (route: Route) => {
     const url = new URL(route.request().url());
-    if (url.origin === 'https://cdn.test') return route.fulfill({ contentType: 'image/png', body: AVATAR });
+    if (url.origin === 'https://cdn.bsky.app' || url.origin === 'https://tracker.test') {
+      imageRequests.push(url.origin);
+      return route.fulfill({ contentType: 'image/png', body: AVATAR });
+    }
     switch (url.pathname) {
       case '/users/auth/atproto':
         // The form starts the login with a POST. The server answers with a 303 to the account's
@@ -90,7 +94,7 @@ async function mount(page: Page, options: MountOptions = {}) {
       }),
     );
   }
-  return { queries, submitted };
+  return { queries, submitted, imageRequests };
 }
 
 const input = (page: Page) => page.getByRole('textbox', { name: 'Your handle or DID' });
@@ -353,7 +357,7 @@ test.describe('picking a suggestion', () => {
     await expect(selected(page)).toContainText('Logging in as');
     await expect(selected(page)).toContainText('Alice <b>Bold</b>');
     await expect(selected(page)).toContainText('@alice.test');
-    await expect(selected(page).locator('img')).toHaveAttribute('src', 'https://cdn.test/alice.png');
+    await expect(selected(page).locator('img')).toHaveAttribute('src', 'https://cdn.bsky.app/alice.png');
     await expect(button(page)).toHaveText('Logging in…');
     await expect(button(page)).toBeDisabled();
   });
@@ -385,5 +389,37 @@ test.describe('picking a suggestion', () => {
     await expect(input(page)).toHaveValue('alice.test');
     await expect(button(page)).toHaveText('Continue');
     await expect(button(page)).toBeEnabled();
+  });
+});
+
+test.describe('avatar hosts', () => {
+  // The worker's proxy drops an avatar on a host that is not the aggregator's. Should one reach the
+  // page anyway, the form's Content-Security-Policy keeps the browser from requesting it.
+  const loaded = (page: Page, index: number) =>
+    choices(page)
+      .nth(index)
+      .locator('img')
+      .evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0);
+
+  test('an avatar on the aggregator’s image host loads; one on another host is never requested', async ({ page }) => {
+    const actors = [
+      { did: 'did:plc:alice', handle: 'alice.test', avatar: 'https://cdn.bsky.app/alice.png' },
+      { did: 'did:plc:alicia', handle: 'alicia.test', avatar: 'https://tracker.test/pixel.png?visitor=1' },
+    ];
+    const { imageRequests } = await mount(page, { actors });
+    await input(page).pressSequentially('ali');
+    await expect(choices(page)).toHaveCount(2);
+    await expect.poll(() => loaded(page, 0)).toBe(true);
+    await page.waitForTimeout(300);
+    expect(imageRequests).toEqual(['https://cdn.bsky.app']);
+  });
+
+  test('with no avatar hosts configured, no image is requested at all', async ({ page }) => {
+    const actors = [{ did: 'did:plc:alice', handle: 'alice.test', avatar: 'https://cdn.bsky.app/alice.png' }];
+    const { imageRequests } = await mount(page, { actors, provider: { typeahead: ['https://search.mine.test'] } });
+    await input(page).pressSequentially('ali');
+    await expect(choices(page)).toHaveCount(1);
+    await page.waitForTimeout(300);
+    expect(imageRequests).toEqual([]);
   });
 });

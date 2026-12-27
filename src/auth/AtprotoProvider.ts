@@ -24,7 +24,14 @@ import { isEnvFlagTruthy, LOOPBACK_HOSTNAMES } from '../envFlag';
 import { clearFlowCookie, flowExpired, readCookie, setFlowCookie } from './flowCookie';
 import { dpopFetch, generateDpopKey, generatePkce, randomToken } from './atproto/crypto';
 import { fetchProfile, fetchSession, resolveIdentity, type ResolverOptions } from './atproto/identity';
-import { DEFAULT_TYPEAHEAD_HOSTS, normalizeTypeaheadQuery, searchActorsTypeahead } from './atproto/typeahead';
+import {
+  DEFAULT_TYPEAHEAD_HOSTS,
+  normalizeTypeaheadQuery,
+  resolveTypeaheadHosts,
+  searchActorsTypeahead,
+  typeaheadAvatarHosts,
+  type TypeaheadHost,
+} from './atproto/typeahead';
 
 const FLOW_COOKIE = '__Host-atproto_flow';
 
@@ -105,7 +112,7 @@ export class AtprotoProvider extends OAuthProvider {
   /** Loopback client mode only: the `127.0.0.1` origin the whole login flow must run on. */
   private loopbackOrigin: string | null = null;
   /** Handle-autocomplete aggregators, in failover order; empty when suggestions are off. */
-  private typeaheadHosts: string[] = DEFAULT_TYPEAHEAD_HOSTS;
+  private typeaheadHosts: TypeaheadHost[] = DEFAULT_TYPEAHEAD_HOSTS;
 
   static create(env: StartupAPIEnv, redirectBase: string, options?: ProviderOptions): AtprotoProvider | null {
     if (!isAtprotoEnabled(options, env)) return null;
@@ -127,7 +134,7 @@ export class AtprotoProvider extends OAuthProvider {
       plcUrl: options?.plcUrl?.trim() || undefined,
       dohUrl: options?.dohUrl?.trim() || undefined,
     };
-    if (options?.typeahead !== undefined) provider.typeaheadHosts = options.typeahead || [];
+    if (options?.typeahead !== undefined) provider.typeaheadHosts = options.typeahead ? resolveTypeaheadHosts(options.typeahead) : [];
     return provider;
   }
 
@@ -471,6 +478,11 @@ export class AtprotoProvider extends OAuthProvider {
     // valid identifier, shows progress once submitted, and (with typeahead on) suggests accounts.
     // Without it the form works unchanged.
     const typeahead = this.typeaheadHosts.length > 0;
+    // Host names from the configuration, checked there to be plain DNS names.
+    const imgSrc =
+      typeaheadAvatarHosts(this.typeaheadHosts)
+        .map((host) => `https://${host}`)
+        .join(' ') || "'none'";
     const typeaheadAttr = typeahead ? safeHtml` data-typeahead="${`${ctx.authPath}/atproto/typeahead`}"` : '';
     const loginScript = safeHtml`<script src="${ctx.usersPath}atproto-login.js" defer></script>`;
     const page = safeHtml`<!doctype html>
@@ -536,13 +548,13 @@ export class AtprotoProvider extends OAuthProvider {
         'Content-Type': 'text/html; charset=utf-8',
         // Hardening: same-origin styles and scripts only, never framed, never cached (the form reflects
         // the user-supplied handle). With typeahead on, the script calls only our own proxy, and
-        // suggestion avatars come from whichever aggregator answered, so images may load from any https
-        // host. NOTE: deliberately NO `form-action` directive — submitting this form
+        // suggestion avatars load only from the avatar hosts of the configured aggregators (the proxy
+        // drops any other, and this is the browser's own check of the same list). NOTE: deliberately NO `form-action` directive — submitting this form
         // hits our endpoint, which 302-redirects to the user's *own* authorization server (any PDS).
         // `form-action` is enforced across the whole redirect chain, so `'self'` (or any fixed list)
         // would block that cross-origin redirect and the login would silently fail.
         'Content-Security-Policy': typeahead
-          ? "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src https:; base-uri 'none'; frame-ancestors 'none'"
+          ? `default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src ${imgSrc}; base-uri 'none'; frame-ancestors 'none'`
           : "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'",
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',

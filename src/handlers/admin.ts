@@ -190,15 +190,18 @@ export async function handleAdmin(
           if (request.method === 'GET') {
             // The index row (provider, created_at, is_admin), the profile, and the credentials.
             const userStub = env.USER.get(env.USER.idFromString(userId));
-            const [[row], profile, credentials] = await Promise.all([
+            const [[row], profile, credentials, hasAvatar] = await Promise.all([
               systemStub.getUsersByIds([userId]),
               systemStub.getUser(userId),
               userStub.listCredentials(),
+              userStub.hasImage('avatar'),
             ]);
             if (!row) return new Response('Not Found', { status: 404 });
             // The profile is the fresher source, but only for the fields it actually has.
             const setFields = Object.fromEntries(Object.entries(profile ?? {}).filter(([, v]) => v !== null && v !== undefined));
-            return Response.json({ ...row, ...setFields, id: userId, credentials });
+            // This user's avatar, by their id: never a stored URL, and never "the viewer's own".
+            const picture = hasAvatar ? `${usersPath}api/users/${userId}/avatar` : null;
+            return Response.json({ ...row, ...setFields, id: userId, credentials, picture });
           }
           if (request.method === 'DELETE') {
             const origin = env.AUTH_ORIGIN ? new URL(env.AUTH_ORIGIN).origin : new URL(request.url).origin;

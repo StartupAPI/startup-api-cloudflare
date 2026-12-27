@@ -117,6 +117,8 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 - input: URLs discovered from user input, provider and webhook bodies
 - invariants:
   - I15 Every request to a server we don't control is `https:` with a timeout, and every body is read with a cap. Enforced: `fetchExternal`, `readJsonLimited` / `readTextLimited`; lint `BOUNDED_IO`.
+  - I31 A redirect from a server we don't control is followed only to `https:`, at most 5 times, and without the request's credentials when it leaves the origin. Enforced: `fetchExternal` follows redirects itself (`src/externalFetch.ts`); `test/outbound_and_pictures.spec.ts`.
+  - I32 No page loads an image from a server the app owner did not name. Stored pictures are copies in `IMAGE_STORAGE`, and no remote picture URL is stored or returned; handle suggestions show an avatar only from the hosts listed for the aggregator that answered, and the form's `img-src` lists those hosts only. Enforced: `finishLogin`, `UserDO.getProfile` / `forgetStoredPictureUrl`, `CredentialDO.hydrate`, `allowedAvatar` in `src/auth/atproto/typeahead.ts`; `test/outbound_and_pictures.spec.ts`.
   - I16 The Patreon webhook is authenticated by its signature before it acts. Enforced: `src/webhooks/patreon.ts`.
 - sinks: entitlement writes
 

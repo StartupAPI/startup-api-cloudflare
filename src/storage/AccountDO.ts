@@ -205,14 +205,8 @@ export class AccountDO extends DurableObject {
         try {
           const userStub = this.env.USER.get(this.env.USER.idFromString(m.user_id));
           const profile = await userStub.getProfile();
-          const image = await userStub.getImage('avatar');
-
-          let picture = profile.picture || null;
-          if (image) {
-            picture = `${usersPath}api/users/${m.user_id}/avatar`;
-          } else {
-            picture = null;
-          }
+          // Built from the member's id when they have an avatar; never a stored URL.
+          const picture = (await userStub.hasImage('avatar')) ? `${usersPath}api/users/${m.user_id}/avatar` : null;
 
           return MemberSchema.parse({
             ...m,

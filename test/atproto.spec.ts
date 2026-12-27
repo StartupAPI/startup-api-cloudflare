@@ -844,7 +844,12 @@ describe('atproto provider', () => {
   describe('handle typeahead', () => {
     const BSKY = 'https://public.api.bsky.app/xrpc/app.bsky.actor.searchActorsTypeahead';
     const WAOW = 'https://typeahead.waow.tech/xrpc/app.bsky.actor.searchActorsTypeahead';
-    const alice = { did: 'did:plc:alicedid', handle: 'alice.test', displayName: 'Alice', avatar: 'https://cdn.test/alice.jpg' };
+    const alice = {
+      did: 'did:plc:alicedid',
+      handle: 'alice.test',
+      displayName: 'Alice',
+      avatar: 'https://cdn.bsky.app/img/avatar/plain/alice.jpg',
+    };
 
     /** Answer each typeahead host with `answers[host]`, a Response or a thrown error; record URLs hit. */
     function mockHosts(answers: Record<string, () => Response>): string[] {
@@ -901,7 +906,11 @@ describe('atproto provider', () => {
         'https://two.test/xrpc/app.bsky.actor.searchActorsTypeahead': () => Response.json({ unexpected: true }),
         'https://three.test/xrpc/app.bsky.actor.searchActorsTypeahead': () => Response.json({ actors: [alice] }),
       });
-      const config = { providers: { atproto: { typeahead: ['https://one.test', 'https://two.test', 'https://three.test'] } } };
+      const config = {
+        providers: {
+          atproto: { typeahead: ['https://one.test', 'https://two.test', { host: 'https://three.test', avatarHosts: ['cdn.bsky.app'] }] },
+        },
+      };
       const res = await get(config, 'http://example.com/users/auth/atproto/typeahead?q=ali');
 
       expect(await res.json()).toEqual({ actors: [alice] });
