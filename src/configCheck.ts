@@ -21,6 +21,8 @@ export interface RequiredItem {
    * documentation and this together.
    */
   docs: string;
+  /** That heading's title, shown in the link so it says where it leads. */
+  docsTitle: string;
   ok: boolean;
 }
 
@@ -29,13 +31,21 @@ export const DOCS_URL = 'https://github.com/StartupAPI/startup-api-cloudflare#';
 
 export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver: boolean): RequiredItem[] {
   const e = env as Partial<StartupAPIEnv>;
-  const storage = { purpose: 'A Durable Object binding the worker keeps its data in.', docs: 'storage-bindings' };
+  const storage = {
+    purpose: 'A Durable Object binding the worker keeps its data in.',
+    docs: 'storage-bindings',
+    docsTitle: 'Storage bindings',
+  };
+  // What the developer has to provide comes first: a value to choose, a secret to make, a bucket to
+  // create. The bindings a generated wrangler.jsonc already has come last; they can still be missing
+  // (in a Worker Preview, or a hand-written configuration).
   return [
     {
       label: 'Origin',
       setting: 'ORIGIN_URL, an ORIGIN service binding, or the origin option',
       purpose: 'Your application: the site this worker sits in front of.',
       docs: 'origin',
+      docsTitle: 'Origin',
       ok: hasOriginResolver || !!e.ORIGIN || !!e.ORIGIN_URL,
     },
     {
@@ -43,26 +53,29 @@ export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver
       setting: 'SESSION_SECRET',
       purpose: 'The key that login cookies are encrypted with.',
       docs: 'session-secret',
+      docsTitle: 'Session secret',
       ok: !!e.SESSION_SECRET,
     },
-    { label: 'User storage', setting: 'USER (Durable Object binding)', ...storage, ok: !!e.USER },
-    { label: 'Account storage', setting: 'ACCOUNT (Durable Object binding)', ...storage, ok: !!e.ACCOUNT },
-    { label: 'System storage', setting: 'SYSTEM (Durable Object binding)', ...storage, ok: !!e.SYSTEM },
-    { label: 'Login method storage', setting: 'CREDENTIAL (Durable Object binding)', ...storage, ok: !!e.CREDENTIAL },
+    {
+      label: 'Image storage',
+      setting: 'IMAGE_STORAGE (R2 bucket binding)',
+      purpose: 'The R2 bucket avatars are stored in. You create the bucket.',
+      docs: 'image-storage',
+      docsTitle: 'Image storage',
+      ok: !!e.IMAGE_STORAGE,
+    },
     {
       label: 'Pages',
       setting: 'ASSETS (assets binding)',
       purpose: 'The login, profile, account and admin pages.',
       docs: 'pages-binding',
+      docsTitle: 'Pages binding',
       ok: !!e.ASSETS,
     },
-    {
-      label: 'Image storage',
-      setting: 'IMAGE_STORAGE (R2 bucket binding)',
-      purpose: 'The R2 bucket avatars are stored in.',
-      docs: 'image-storage',
-      ok: !!e.IMAGE_STORAGE,
-    },
+    { label: 'User storage', setting: 'USER (Durable Object binding)', ...storage, ok: !!e.USER },
+    { label: 'Account storage', setting: 'ACCOUNT (Durable Object binding)', ...storage, ok: !!e.ACCOUNT },
+    { label: 'System storage', setting: 'SYSTEM (Durable Object binding)', ...storage, ok: !!e.SYSTEM },
+    { label: 'Login method storage', setting: 'CREDENTIAL (Durable Object binding)', ...storage, ok: !!e.CREDENTIAL },
   ];
 }
 
@@ -114,7 +127,7 @@ export function notConfiguredResponse(items: RequiredItem[]): Response {
     (item) =>
       safeHtml`<li class="${item.ok ? 'ok' : 'missing'}"><span class="mark" aria-hidden="true">${item.ok ? '✓' : '✗'}</span><span class="what"><b>${item.label}</b><code>${item.setting}</code><span>${item.purpose}</span></span><span class="state">${
         item.ok ? 'set' : safeHtml`<b>missing</b>`
-      } <a href="${DOCS_URL + item.docs}" rel="noopener noreferrer" aria-label="How to set ${item.label}">${item.ok ? 'About' : 'How to set it'}</a></span></li>`,
+      } <a href="${DOCS_URL + item.docs}" rel="noopener noreferrer">${item.ok ? 'Docs' : 'How to set it'}: ${item.docsTitle}</a></span></li>`,
   );
   const page = safeHtml`<!doctype html>
 <html lang="en">

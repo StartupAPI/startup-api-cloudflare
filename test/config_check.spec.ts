@@ -192,8 +192,21 @@ describe('required configuration', () => {
       expect(anchors.has(item.docs), `README heading for #${item.docs}`).toBe(true);
     }
     // A missing item says how to set it; one that is set only offers to read about it.
-    expect(rows(body).find((row) => row.state === 'missing')!.text).toContain('>How to set it</a>');
-    expect(rows(body).find((row) => row.state === 'ok')!.text).toContain('>About</a>');
+    // The link says where it leads: a missing item's says how to set it, one that is set names its docs.
+    expect(rows(body).find((row) => row.state === 'missing')!.text).toContain('>How to set it: Session secret</a>');
+    expect(rows(body).find((row) => row.state === 'ok')!.text).toContain('>Docs: Origin</a>');
+    expect(rows(body).filter((row) => row.text.includes('>Docs: Storage bindings</a>'))).toHaveLength(4);
+    // What the developer has to provide comes before the bindings a generated configuration has.
+    expect(rows(body).map((row) => /<code>(\w+)/.exec(row.text)![1])).toEqual([
+      'ORIGIN_URL',
+      'SESSION_SECRET',
+      'IMAGE_STORAGE',
+      'ASSETS',
+      'USER',
+      'ACCOUNT',
+      'SYSTEM',
+      'CREDENTIAL',
+    ]);
   });
 
   it('every link on the page goes to the documentation, to a heading that exists', async () => {

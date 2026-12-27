@@ -99,6 +99,28 @@ npx wrangler secret put SESSION_SECRET
 
 For local development put it in `.dev.vars`. Changing it logs everyone out.
 
+#### Image storage
+
+Avatars are stored in an R2 bucket bound as `IMAGE_STORAGE`. Create a bucket and bind it:
+
+```bash
+npx wrangler r2 bucket create my-app-images
+```
+
+```jsonc
+"r2_buckets": [{ "binding": "IMAGE_STORAGE", "bucket_name": "my-app-images" }],
+```
+
+See [Avatars and Cloudflare Images](#avatars-and-cloudflare-images) for what is stored there and how it is served.
+
+#### Pages binding
+
+The login, profile, account and admin pages are static assets served through a binding named `ASSETS`, with the worker running first:
+
+```jsonc
+"assets": { "directory": "./public", "run_worker_first": true, "binding": "ASSETS" },
+```
+
 #### Storage bindings
 
 Users, accounts, the admin index and login methods are each kept in a Durable Object. All four bindings and their migrations are required:
@@ -116,28 +138,6 @@ Users, accounts, the admin index and login methods are each kept in a Durable Ob
 ```
 
 Your worker's entry file must export the four classes, as the generated `src/index.ts` does.
-
-#### Pages binding
-
-The login, profile, account and admin pages are static assets served through a binding named `ASSETS`, with the worker running first:
-
-```jsonc
-"assets": { "directory": "./public", "run_worker_first": true, "binding": "ASSETS" },
-```
-
-#### Image storage
-
-Avatars are stored in an R2 bucket bound as `IMAGE_STORAGE`. Create a bucket and bind it:
-
-```bash
-npx wrangler r2 bucket create my-app-images
-```
-
-```jsonc
-"r2_buckets": [{ "binding": "IMAGE_STORAGE", "bucket_name": "my-app-images" }],
-```
-
-See [Avatars and Cloudflare Images](#avatars-and-cloudflare-images) for what is stored there and how it is served.
 
 ### When something required is missing
 
