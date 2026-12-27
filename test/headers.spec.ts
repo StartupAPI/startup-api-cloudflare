@@ -162,7 +162,7 @@ describe('Custom Headers Tests', () => {
           const res = await SELF.fetch('http://example.com/public-page', { headers: { [spelling]: '/premium/report' } });
           expect(res.status).toBe(200);
           const outbound = fetchSpy.mock.calls.at(-1)![0] as Request;
-          expect(outbound.url).toBe('http://example.com/public-page');
+          expect(outbound.url).toBe('https://example.com/public-page');
           expect(outbound.headers.has(spelling), spelling).toBe(false);
         }
       }
