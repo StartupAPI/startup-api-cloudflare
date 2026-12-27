@@ -18,6 +18,7 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 - P6 System admin: a user listed in `ADMIN_IDS`. Trusted for: everything in the admin dashboard, including impersonation.
 - P7 Origin: the app's own server. Trusted for: its own pages. Not trusted for: framework routes.
 - P8 Repository collaborator: can push branches and open pull requests. Trusted for: changes that pass review on `main`.
+- P9 Party between the worker and the origin: someone on the network path, or a server that answers for the origin's hostname. Controls: what it can read or change in transit. Trusted for: nothing.
 
 ## Assets
 
@@ -56,13 +57,14 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 ### S1 Proxy and access policy
 
 - paths: `src/createStartupAPI.ts`, `src/policy/**`, `src/features/**`, `src/PowerStrip.ts`
-- reached by: P1, P3, P4
+- reached by: P1, P3, P4, P9
 - input: the request path, headers and cookies of every request that isn't a framework route
 - invariants:
   - I1 Every client header an origin could read as `X-StartupAPI-*`, or as a path, method or host override, is removed before forwarding. Enforced: `src/createStartupAPI.ts` `stripStartupAPIHeaders`, `isStartupAPIHeaderName`, `isRequestOverrideHeaderName`.
   - I2 A path that some server reads differently is refused before any rule is matched. Enforced: `src/policy/accessPolicy.ts` `readPath`, `unmatchablePattern`.
   - I3 A request satisfies the rule for its spelling and the rule for its alias. Enforced: `AccessPolicy.evaluateAll`; `src/createStartupAPI.ts` (every rule must allow).
   - I4 `X-StartupAPI-Account-Id` and account features come from a membership the account confirms. Enforced: `src/accounts/membership.ts` `verifiedCurrentAccount`.
+  - I23 Requests travel to the origin over `https:` only (plain `http:` to this machine alone, or through a service binding). Enforced: `isAllowedOriginUrl` and `fetchOrigin` in `src/externalFetch.ts`, `src/configCheck.ts`; `test/origin_https.spec.ts`. Not covered, by decision: all origins behind one worker share `ORIGIN_SECRET` (#223), and `https:` proves the hostname, not who owns it (#225).
   - I20 A Patreon entitlement requirement counts only memberships of the app's own campaign: a policy that has one cannot be created without `providers.patreon.campaignId`. Enforced: `requirePatreonCampaign` in `src/createStartupAPI.ts`; `test/patreon_campaign.spec.ts`.
 - sinks: `originFetch`, the identity headers
 

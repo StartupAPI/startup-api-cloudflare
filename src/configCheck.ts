@@ -1,5 +1,6 @@
 import type { StartupAPIEnv } from './StartupAPIEnv';
 import { rawHtml, safeHtml } from './safeHtml';
+import { isAllowedOriginUrl } from './externalFetch';
 
 /**
  * The settings and bindings the worker cannot run without. When one is missing, every request gets
@@ -31,6 +32,24 @@ export interface RequiredItem {
 export const PROJECT_URL = 'https://github.com/StartupAPI/startup-api-cloudflare';
 export const DOCS_URL = `${PROJECT_URL}#`;
 
+const ORIGIN_HTTPS_SETTING = 'an https:// origin URL (http:// only to localhost)';
+
+/**
+ * ORIGIN_URL must be `https:` when requests travel to it over the network. With an ORIGIN service
+ * binding they don't (the URL only addresses the request). With the `origin` option ORIGIN_URL is not
+ * used at all: the option is the app's own code and decides the origin, so nothing about it is
+ * reported on this page (a URL it returns that is not `https:` is refused per request, with a 502).
+ * No ORIGIN_URL at all is the "Origin" item's business, not this one's.
+ */
+function originUrlAllowed(env: Partial<StartupAPIEnv>, hasOriginResolver: boolean): boolean {
+  if (hasOriginResolver || env.ORIGIN || !env.ORIGIN_URL) return true;
+  try {
+    return isAllowedOriginUrl(new URL(env.ORIGIN_URL));
+  } catch (_e) {
+    return false;
+  }
+}
+
 export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver: boolean): RequiredItem[] {
   const e = env as Partial<StartupAPIEnv>;
   const storage = {
@@ -49,6 +68,14 @@ export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver
       docs: 'origin',
       docsTitle: 'Origin',
       ok: hasOriginResolver || !!e.ORIGIN || !!e.ORIGIN_URL,
+    },
+    {
+      label: 'Origin over https',
+      setting: ORIGIN_HTTPS_SETTING,
+      purpose: 'Requests to your app must be encrypted.',
+      docs: 'origin-security-what-each-option-protects',
+      docsTitle: 'Origin security',
+      ok: originUrlAllowed(e, hasOriginResolver),
     },
     {
       label: 'Session secret',
