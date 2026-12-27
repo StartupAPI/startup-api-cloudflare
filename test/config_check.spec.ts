@@ -2,7 +2,7 @@ import { env, createExecutionContext, waitOnExecutionContext } from 'cloudflare:
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import { createStartupAPI } from '../src/createStartupAPI';
 import { AccessPolicy } from '../src/policy/accessPolicy';
-import { checkRequiredConfiguration, DOCS_URL } from '../src/configCheck';
+import { checkRequiredConfiguration, DOCS_URL, PROJECT_URL } from '../src/configCheck';
 // The documentation the page links into, as text.
 import README from '../README.md?raw';
 
@@ -213,7 +213,9 @@ describe('required configuration', () => {
     const body = await (await fetchWith('/', without('SESSION_SECRET'))).text();
     const hrefs = [...body.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
     expect(hrefs.length).toBeGreaterThan(8);
-    for (const href of hrefs) {
+    // The footer links to the project itself; everything else to a part of its documentation.
+    expect(body).toContain(`<footer><a href="${PROJECT_URL}" rel="noopener noreferrer">Startup API</a></footer>`);
+    for (const href of hrefs.filter((h) => h !== PROJECT_URL)) {
       expect(href.startsWith(DOCS_URL), href).toBe(true);
       const anchor = href.slice(DOCS_URL.length);
       // `readme` is GitHub's own anchor for the README on a repository page.

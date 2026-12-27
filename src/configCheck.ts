@@ -27,7 +27,9 @@ export interface RequiredItem {
 }
 
 /** Where the documentation lives. Every link on the page is this plus an anchor. */
-export const DOCS_URL = 'https://github.com/StartupAPI/startup-api-cloudflare#';
+/** The project's own page. */
+export const PROJECT_URL = 'https://github.com/StartupAPI/startup-api-cloudflare';
+export const DOCS_URL = `${PROJECT_URL}#`;
 
 export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver: boolean): RequiredItem[] {
   const e = env as Partial<StartupAPIEnv>;
@@ -161,7 +163,7 @@ ${rawHtml(PAGE_STYLE)}
 </ul>
 <p class="links"><a href="${DOCS_URL}installation" rel="noopener noreferrer">Getting started</a><a href="${DOCS_URL}configuration-details" rel="noopener noreferrer">Configuration</a><a href="${DOCS_URL}setting-up-oauth" rel="noopener noreferrer">Setting up login providers</a><a href="${DOCS_URL}readme" rel="noopener noreferrer">Documentation</a></p>
 </section>
-<footer>Startup API for Cloudflare</footer>
+<footer><a href="${PROJECT_URL}" rel="noopener noreferrer">Startup API</a></footer>
 </main>
 </body>
 </html>`;

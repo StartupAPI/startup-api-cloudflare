@@ -38,7 +38,7 @@ Upgrades normally keep users logged in and their data intact. Until v1.0 there i
 
 ## Documentation links
 
-- The "not fully configured" page (`src/configCheck.ts`) links each required setting to the README heading that says how to set it (`docs` on each item, and the links under "What you get"), as `DOCS_URL` plus the heading's anchor. When you rename or move a heading, or move the documentation out of the README, update those anchors and `DOCS_URL` in the same change. `test/config_check.spec.ts` fails when a link points at a heading the README does not have.
+- The "not fully configured" page (`src/configCheck.ts`) links each required setting to the README heading that says how to set it (`docs` on each item, and the links under "What you get"), as `DOCS_URL` plus the heading's anchor. When you rename or move a heading, or move the documentation out of the README, update those anchors, `DOCS_URL` and `PROJECT_URL` (the footer link) in the same change. `test/config_check.spec.ts` fails when a link points at a heading the README does not have.
 - A new required setting gets a heading under "Required settings" in the README and a `docs` anchor that points to it.
 
 ## API
