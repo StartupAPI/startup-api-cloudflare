@@ -398,6 +398,23 @@ describe('a provider that is failing for many users is paused', () => {
     expect(pause).toBe(PAUSE_MAX_MS);
   });
 
+  it('refreshes that were already on their way when the pause began do not lengthen it', () => {
+    const t0 = 1_000_000;
+    for (let i = 0; i < PAUSE_AFTER_USERS; i++) noteProviderFailure('p', `u${i}`, t0);
+    // Eight more were in flight when the provider went down, and fail one after another.
+    for (let i = 0; i < 8; i++) noteProviderFailure('p', `late${i}`, t0 + 100 + i);
+    expect(providerPaused('p', t0 + PAUSE_FIRST_MS - 1)).toBe(true);
+    // Still the first pause: it ends after 30 seconds, and the first to ask is the probe.
+    expect(providerPaused('p', t0 + PAUSE_FIRST_MS)).toBe(false);
+
+    // The probe fails: one doubling, whatever else fails after it.
+    const t1 = t0 + PAUSE_FIRST_MS + 1000;
+    noteProviderFailure('p', 'probe', t1);
+    for (let i = 0; i < 8; i++) noteProviderFailure('p', `later${i}`, t1 + 1 + i);
+    expect(providerPaused('p', t1 + 2 * PAUSE_FIRST_MS - 1)).toBe(true);
+    expect(providerPaused('p', t1 + 2 * PAUSE_FIRST_MS)).toBe(false);
+  });
+
   it('one answer ends the pause and forgets the failures', () => {
     for (let i = 0; i < PAUSE_AFTER_USERS; i++) noteProviderFailure('p', `u${i}`, 0);
     expect(providerPaused('p', 1)).toBe(true);

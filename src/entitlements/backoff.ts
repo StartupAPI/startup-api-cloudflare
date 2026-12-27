@@ -9,7 +9,10 @@
  * - A short pause per provider, kept in memory in this isolate: when refreshes for several different
  *   users fail in a row, the provider is not asked at all for a moment, so an outage is not multiplied
  *   by every user and page load. It is only an optimisation: another isolate learns it on its own, and
- *   a new isolate starts without it. Nothing is granted or withheld because of it.
+ *   a new isolate starts without it. Nothing is granted or withheld because of it. It counts only
+ *   failures of the entitlement call itself: a failing token endpoint is left to each user's own
+ *   schedule. A probe turn can pass without the provider being asked (that user's turn is not due);
+ *   the next one comes after `PROBE_MS`.
  *
  * Only the entitlement refresh on the request path uses this. Login-time calls, token revocation and
  * the origin have no back-off (see THREAT-MODEL.md and issue #221 for why).
@@ -40,6 +43,8 @@ interface ProviderHealth {
   failedUsers: Set<string>;
   pausedUntil: number;
   pauseMs: number;
+  /** A pause ran out and one request was let through to ask the provider; its result is not in yet. */
+  probing: boolean;
 }
 
 const health = new Map<string, ProviderHealth>();
@@ -47,7 +52,7 @@ const health = new Map<string, ProviderHealth>();
 function healthOf(provider: string): ProviderHealth {
   let entry = health.get(provider);
   if (!entry) {
-    entry = { failedUsers: new Set(), pausedUntil: 0, pauseMs: 0 };
+    entry = { failedUsers: new Set(), pausedUntil: 0, pauseMs: 0, probing: false };
     health.set(provider, entry);
   }
   return entry;
@@ -63,6 +68,7 @@ export function providerPaused(provider: string, now: number): boolean {
   if (!entry || entry.pauseMs === 0) return false;
   if (now < entry.pausedUntil) return true;
   entry.pausedUntil = now + PROBE_MS;
+  entry.probing = true;
   return false;
 }
 
@@ -71,8 +77,17 @@ export function noteProviderFailure(provider: string, user: string, now: number)
   const entry = healthOf(provider);
   if (entry.failedUsers.size < PAUSE_AFTER_USERS) entry.failedUsers.add(user);
   if (entry.failedUsers.size < PAUSE_AFTER_USERS) return;
-  // Paused before: this was the probe, and it failed, so wait longer.
-  entry.pauseMs = entry.pauseMs === 0 ? PAUSE_FIRST_MS : Math.min(entry.pauseMs * 2, PAUSE_MAX_MS);
+  if (entry.pauseMs === 0) {
+    entry.pauseMs = PAUSE_FIRST_MS;
+  } else if (entry.probing) {
+    // The probe failed: the provider is still down, so wait longer.
+    entry.pauseMs = Math.min(entry.pauseMs * 2, PAUSE_MAX_MS);
+  } else {
+    // A refresh that was already on its way when the pause began. It says nothing new: a burst of
+    // these must not turn a short outage into the longest pause.
+    return;
+  }
+  entry.probing = false;
   entry.pausedUntil = now + entry.pauseMs;
 }
 
