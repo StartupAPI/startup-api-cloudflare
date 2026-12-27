@@ -71,7 +71,8 @@
   },
   // Worker Previews (`npx wrangler preview`): one isolated preview per branch. Previews do not inherit
   // the top-level bindings, so the ones the worker reads from `env` are repeated here. Each preview
-  // gets its own Durable Object namespaces and storage; the R2 bucket is shared.
+  // gets its own Durable Object namespaces and storage. R2 buckets are named, so previews are given
+  // their own bucket here: all previews share it, and production images stay out of their reach.
   // Deployment-specific values are kept out of this file. Set them once on the preview base config:
   //   npx wrangler preview base-config secret put SESSION_SECRET
   //   npx wrangler preview base-config secret put ORIGIN_URL
@@ -83,7 +84,7 @@
     "r2_buckets": [
       {
         "binding": "IMAGE_STORAGE",
-        "bucket_name": "startup-api-images",
+        "bucket_name": "startup-api-images-preview",
       },
     ],
     "durable_objects": {
