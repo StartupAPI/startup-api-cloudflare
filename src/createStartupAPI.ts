@@ -1,4 +1,4 @@
-import { fetchOrigin } from './externalFetch';
+import { fetchOrigin, isAllowedOriginUrl } from './externalFetch';
 import { withoutOwnCookies } from './cookies';
 import { ASSETS_USERS_DIR, resolveUsersPath } from './usersPath';
 import { handleAuth, handleProviderExtraRoutes } from './auth/index';
@@ -59,7 +59,7 @@ import { resolveUserFeatures, resolveAnonymousFeatures, enabledIds, deltaTokens 
 import { FeatureDeliverySchema } from './schemas/feature';
 import { verifiedCurrentAccount } from './accounts/membership';
 import { withFrameProtection } from './frameProtection';
-import { checkRequiredConfiguration, notConfiguredResponse } from './configCheck';
+import { checkRequiredConfiguration, notConfiguredResponse, originNotAllowedResponse } from './configCheck';
 
 const DEFAULT_CRON_SCHEDULE = '0 */6 * * *';
 const DEFAULT_ENTITLEMENT_TTL_MS = 15 * 60 * 1000;
@@ -381,6 +381,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
   let tokenPoliciesStarted = false;
   let weakSecretWarned = false;
   let notConfiguredLogged = false;
+  let insecureOriginLogged = false;
 
   const handle = async (request: Request, env: StartupAPIEnv, ctx: ExecutionContext): Promise<Response> => {
     // Features first: plans and the access policy are validated against them.
@@ -566,6 +567,15 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
         const resolved = await originResolver({ request, url: new URL(url), env });
         if (!resolved) return new Response('Not Found', { status: 404 });
         originBase = new URL(resolved);
+        // Checked here because the URL is only known now; ORIGIN_URL is checked with the rest of the
+        // required configuration. Through a service binding nothing travels over the network.
+        if (!env.ORIGIN && !isAllowedOriginUrl(originBase)) {
+          if (!insecureOriginLogged) {
+            insecureOriginLogged = true;
+            console.error('[config] The origin option returned a URL that is not https:. Refusing to send requests to it.');
+          }
+          return originNotAllowedResponse(env);
+        }
       }
 
       // Evaluate the access policy BEFORE any identity work, so bypass paths are a raw proxy. A path

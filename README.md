@@ -59,7 +59,7 @@ Either way, set your production secrets (`SESSION_SECRET`, OAuth credentials) on
 
 | Variable                    | Required | Default   | Description                                                                                                |
 | :-------------------------- | :------- | :-------- | :--------------------------------------------------------------------------------------------------------- |
-| `ORIGIN_URL`                | **Yes**¹ | N/A       | The base URL of your origin application (e.g., `https://your-app-origin.com`)                              |
+| `ORIGIN_URL`                | **Yes**¹ | N/A       | The base URL of your origin application (e.g., `https://your-app-origin.com`). Must be `https://`          |
 | `ORIGIN_SECRET`             | No       | N/A       | Secret sent to the origin with every request (see below)                                                   |
 | `USERS_PATH`                | No       | `/users/` | Where the package's pages, API and assets (like `power-strip.js`) live. `/auth` and `/auth/` mean the same |
 | `AUTH_ORIGIN`               | No       | N/A       | Optional base URL for OAuth redirects (overrides request origin)                                           |
@@ -141,7 +141,7 @@ Your worker's entry file must export the four classes, as the generated `src/ind
 
 ### When something required is missing
 
-The worker checks, on every request, that everything it cannot run without is there: an origin (`ORIGIN_URL`, an `ORIGIN` service binding or the `origin` option), `SESSION_SECRET`, the four Durable Object bindings (`USER`, `ACCOUNT`, `SYSTEM`, `CREDENTIAL`), the `ASSETS` binding and the `IMAGE_STORAGE` R2 bucket. When one is missing, every path answers with status `500` and a page titled "This site is not fully configured". Nothing else runs: no page, no API route, no request to the origin.
+The worker checks, on every request, that everything it cannot run without is there: an origin (`ORIGIN_URL`, an `ORIGIN` service binding or the `origin` option), `SESSION_SECRET`, the four Durable Object bindings (`USER`, `ACCOUNT`, `SYSTEM`, `CREDENTIAL`), the `ASSETS` binding and the `IMAGE_STORAGE` R2 bucket. The origin URL must also be `https://` (see [Origin security](#origin-security-what-each-option-protects)). When one is missing, every path answers with status `500` and a page titled "This site is not fully configured". Nothing else runs: no page, no API route, no request to the origin.
 
 The page is a checklist of those required items only, each marked as set or missing and linked to its part of [Required settings](#required-settings), so you can see what is left to do. It is public, so it never shows a value, which of the origin options is in use, or anything about optional settings and login providers. The missing items are also written once to the Worker's logs.
 
@@ -678,6 +678,23 @@ if (!timingSafeEqual(sent, env.ORIGIN_SECRET)) return new Response('Forbidden', 
 ```
 
 Visitors can't forge or read it: like every `X-StartupAPI-*` header, a copy sent by the visitor is removed before the worker sets its own, and the worker never sends it back. It's worth setting even with a service binding, in case the origin's public URL is ever switched back on.
+
+#### Origin security: what each option protects
+
+There are two separate questions between the worker and your origin, and each option answers only some of them.
+
+- **Does the origin know the request came from the worker?** If not, anyone can call the origin directly with made-up `X-StartupAPI-*` identity headers.
+- **Does the worker know it reached your origin?** If not, something between the two receives every visitor's request, the identity headers and `ORIGIN_SECRET`, and can answer in the origin's place.
+
+| Option                                                                        | Origin knows it is the worker                 | Worker knows it is your origin                        |
+| :---------------------------------------------------------------------------- | :-------------------------------------------- | :---------------------------------------------------- |
+| An `https://` origin URL (required)                                           | No                                            | Yes, as far as the hostname's certificate goes        |
+| [`ORIGIN_SECRET`](#protecting-an-origin-with-a-public-url)                    | Yes, while the secret stays secret            | No                                                    |
+| An `ORIGIN` [service binding](#reaching-the-origin-through-a-service-binding) | Yes, when the origin Worker has no public URL | Yes: the binding names one Worker in your own account |
+
+- **The origin URL must be `https://`.** The worker refuses any other URL, from `ORIGIN_URL` or from the [`origin` option](#choosing-the-origin-per-request): every request then gets the ["not fully configured"](#when-something-required-is-missing) page with status `500`, and nothing is sent. Plain `http://` is accepted only to `localhost`, `127.0.0.1` and `[::1]`, for local development, and when requests go through a service binding, where the URL is only an address and nothing travels over the network.
+- **`https://` proves the hostname, not the owner.** The worker checks that the server holds a valid certificate for the hostname you configured. If that hostname stops being yours (a DNS record left pointing at a hosting app you deleted, which someone else then registers), that server receives your visitors' requests. Keep the origin's DNS record under your control, and remove it before you delete what it points to.
+- **All origins behind one worker share `ORIGIN_SECRET`.** With the `origin` option, every origin it can return receives the same secret, so whoever controls one of them can call another directly, with that secret and any identity headers. Only return origins you trust equally (a per-pull-request preview built from a contributor's code is not one), or give the less trusted ones no access to the others' data.
 
 #### Forged cross-origin requests (CSRF)
 

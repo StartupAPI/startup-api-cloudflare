@@ -1,5 +1,6 @@
 import type { StartupAPIEnv } from './StartupAPIEnv';
 import { rawHtml, safeHtml } from './safeHtml';
+import { isAllowedOriginUrl } from './externalFetch';
 
 /**
  * The settings and bindings the worker cannot run without. When one is missing, every request gets
@@ -31,6 +32,31 @@ export interface RequiredItem {
 export const PROJECT_URL = 'https://github.com/StartupAPI/startup-api-cloudflare';
 export const DOCS_URL = `${PROJECT_URL}#`;
 
+const ORIGIN_HTTPS_SETTING = 'an https:// origin URL (http:// only to localhost)';
+
+/**
+ * ORIGIN_URL must be `https:` when requests travel to it over the network. With an ORIGIN service
+ * binding they don't (the URL only addresses the request), and with the `origin` option the URL is
+ * known per request, where `originNotAllowedResponse` covers it. No ORIGIN_URL at all is the "Origin"
+ * item's business, not this one's.
+ */
+function originUrlAllowed(env: Partial<StartupAPIEnv>): boolean {
+  if (env.ORIGIN || !env.ORIGIN_URL) return true;
+  try {
+    return isAllowedOriginUrl(new URL(env.ORIGIN_URL));
+  } catch (_e) {
+    return false;
+  }
+}
+
+/** The page for an origin URL, chosen per request by the `origin` option, that is not `https:`. */
+export function originNotAllowedResponse(env: StartupAPIEnv): Response {
+  const items = checkRequiredConfiguration(env, true).map((item) =>
+    item.setting === ORIGIN_HTTPS_SETTING ? { ...item, ok: false } : item,
+  );
+  return notConfiguredResponse(items);
+}
+
 export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver: boolean): RequiredItem[] {
   const e = env as Partial<StartupAPIEnv>;
   const storage = {
@@ -49,6 +75,13 @@ export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver
       docs: 'origin',
       docsTitle: 'Origin',
       ok: hasOriginResolver || !!e.ORIGIN || !!e.ORIGIN_URL,
+    },
+    {
+      label: 'Origin over https',
+      setting: ORIGIN_HTTPS_SETTING,
+      purpose: 'Requests to your application are encrypted on the way.',
+      docs: 'origin-security-what-each-option-protects',
+      ok: originUrlAllowed(e),
     },
     {
       label: 'Session secret',
