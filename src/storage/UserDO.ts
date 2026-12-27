@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { retryDelayMs } from '../entitlements/backoff';
+import { deleteR2Prefix, isMarkedDeleted, markDeleted } from './deleted';
 import { sha256Hex } from '../crypto/keys';
 import { StartupAPIEnv } from '../StartupAPIEnv';
 import { UserProfileSchema } from '../schemas/user';
@@ -28,8 +29,23 @@ export class UserDO extends DurableObject {
   constructor(state: DurableObjectState, env: StartupAPIEnv) {
     super(state, env);
     this.sql = state.storage.sql;
+    this.gone = isMarkedDeleted(this.sql);
+    this.initSchema();
 
-    // Initialize database schema
+    this.endLegacySessions();
+  }
+
+  /** True once this user's data was deleted (see `src/storage/deleted.ts`). */
+  private gone: boolean;
+  /** True while `delete()` runs: nothing may be written into what is being taken apart. */
+  private deleting = false;
+
+  /** Refuse to write into a user that was deleted or is being deleted. */
+  private assertLive(): void {
+    if (this.gone || this.deleting) throw new Error('This user was deleted');
+  }
+
+  private initSchema(): void {
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS profile (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -79,10 +95,22 @@ export class UserDO extends DurableObject {
       if (!cacheColumns.has(column)) this.sql.exec(`ALTER TABLE entitlements_cache ADD COLUMN ${column} INTEGER`);
     }
 
-    // Ensure the single row exists
-    this.sql.exec('INSERT OR IGNORE INTO profile (id) VALUES (1)');
+    // Ensure the single row exists (a deleted user has no profile).
+    if (!this.gone) this.sql.exec('INSERT OR IGNORE INTO profile (id) VALUES (1)');
+  }
 
-    this.endLegacySessions();
+  /**
+   * Whether this id is a user: not deleted, and holding something only a real user has (a login
+   * method, a membership or profile data). An id that was never used, or one whose data was wiped
+   * before deletions left a marker, has none of these: the constructor gives it empty tables and an
+   * empty profile row, which says nothing.
+   */
+  async exists(): Promise<boolean> {
+    if (this.gone || this.deleting) return false;
+    if (this.sql.exec('SELECT 1 FROM user_credentials LIMIT 1').toArray().length > 0) return true;
+    if (this.sql.exec('SELECT 1 FROM memberships LIMIT 1').toArray().length > 0) return true;
+    const profile = this.sql.exec('SELECT name, email, picture, provider FROM profile WHERE id = 1').toArray()[0];
+    return !!profile && Object.values(profile).some((value) => value !== null);
   }
 
   /**
@@ -217,6 +245,7 @@ export class UserDO extends DurableObject {
    * @returns A Promise resolving to a success or error response.
    */
   async updateProfile(data: Record<string, any>): Promise<{ success: boolean; error?: string }> {
+    this.assertLive();
     try {
       const validatedData = UserProfileSchema.partial().parse(data);
       const updates: string[] = [];
@@ -255,6 +284,7 @@ export class UserDO extends DurableObject {
   }
 
   async addCredential(provider: string, subject_id: string): Promise<{ success: boolean }> {
+    this.assertLive();
     this.sql.exec('INSERT OR REPLACE INTO user_credentials (provider, subject_id) VALUES (?, ?)', provider, subject_id);
     return { success: true };
   }
@@ -294,6 +324,8 @@ export class UserDO extends DurableObject {
    * successful check, is not touched: it alone decides how long the cached value is honored.
    */
   async claimEntitlementRefresh(provider: string, subject_id: string, now: number = Date.now()): Promise<{ claimed: boolean }> {
+    // A user that was deleted, or is being deleted, refreshes nothing and gets no rows.
+    if (this.gone || this.deleting) return { claimed: false };
     // Only for a login method this user has: no rows for anything else.
     const linked = this.sql.exec('SELECT 1 FROM user_credentials WHERE provider = ? AND subject_id = ?', provider, subject_id).next().value;
     if (!linked) return { claimed: false };
@@ -325,6 +357,11 @@ export class UserDO extends DurableObject {
     data: Record<string, any>,
     checked_at: number,
   ): Promise<{ success: boolean; written: boolean }> {
+    // Only for a login method this user has: a refresh that was in flight while the user (or the
+    // login method) was removed must not leave entitlements behind.
+    const linked =
+      this.sql.exec('SELECT 1 FROM user_credentials WHERE provider = ? AND subject_id = ?', provider, subject_id).toArray().length > 0;
+    if (this.gone || this.deleting || !linked) return { success: false, written: false };
     const result = this.sql.exec(
       // An answer was stored, so the retry schedule starts over.
       `INSERT INTO entitlements_cache (provider, subject_id, data, checked_at, retry_at, retry_count) VALUES (?, ?, ?, ?, NULL, 0)
@@ -420,7 +457,7 @@ export class UserDO extends DurableObject {
       this.sql.exec('DELETE FROM user_credentials WHERE provider = ? AND subject_id = ?', cred.provider, cred.subject_id);
       const stub = this.env.CREDENTIAL.get(this.env.CREDENTIAL.idFromName(cred.provider));
       try {
-        await stub.delete(cred.subject_id);
+        await stub.deleteIfOwner(cred.subject_id, this.ctx.id.toString());
       } catch (e) {
         // A call that failed may still have done its work (the reply was lost). Ask the authority what
         // is true now. Only a method that is still this user's there goes back on the list; when it
@@ -458,6 +495,7 @@ export class UserDO extends DurableObject {
     meta?: Record<string, any>,
     ttlMs: number = DEFAULT_SESSION_TTL_MS,
   ): Promise<{ sessionId: string; expiresAt: number }> {
+    this.assertLive();
     // Basic session creation
     const sessionId = crypto.randomUUID();
     const now = Date.now();
@@ -522,6 +560,7 @@ export class UserDO extends DurableObject {
   }
 
   async addMembership(account_id: string, role: number, is_current?: boolean): Promise<{ success: boolean }> {
+    this.assertLive();
     if (is_current) {
       this.sql.exec('UPDATE memberships SET is_current = 0');
     }
@@ -591,6 +630,7 @@ export class UserDO extends DurableObject {
   }
 
   async setFeatureOverride(featureId: string, enabled: boolean): Promise<{ success: boolean }> {
+    this.assertLive();
     if (enabled) {
       this.sql.exec('INSERT OR IGNORE INTO user_features (feature_id, enabled_at) VALUES (?, ?)', featureId, Date.now());
     } else {
@@ -619,10 +659,17 @@ export class UserDO extends DurableObject {
   }
 
   async storeImage(key: string, value: ArrayBuffer, mime_type: string): Promise<{ success: boolean }> {
+    // An upload that was in flight while the user was deleted must not put a public image back.
+    this.assertLive();
     const r2Key = `user/${this.ctx.id.toString()}/${key}`;
     await this.env.IMAGE_STORAGE.put(r2Key, value, {
       httpMetadata: { contentType: mime_type },
     });
+    // The deletion may have started while the upload was being written, after it listed the images.
+    if (this.gone || this.deleting) {
+      await this.env.IMAGE_STORAGE.delete(r2Key);
+      throw new Error('This user was deleted');
+    }
     return { success: true };
   }
 
@@ -637,48 +684,67 @@ export class UserDO extends DurableObject {
     return { success: true };
   }
 
+  /**
+   * Delete the user. Every step must succeed, in order, before the next: leave every account, remove
+   * every login method, delete the images, wipe storage, leave the deleted marker. A step that fails
+   * stops the deletion with an error and wipes nothing, so the user is still there and deleting again
+   * retries what is left. While it runs, and for good once it is done, nothing can be written into
+   * this user (`assertLive`).
+   */
   async delete(): Promise<{ success: boolean }> {
-    // Leave every account first, the same way an account admin removes a member: the account's member
-    // list and count drop the user, and the invitations they made stop working. A leftover member row
-    // would keep their role, which an invitation they made could hand back to them under a new login.
-    // If any account can't be reached, stop before anything is wiped: the user stays, and deleting
-    // again retries the accounts that are left (the ones done are already out of `memberships`).
-    const memberships = Array.from(this.sql.exec('SELECT account_id FROM memberships')) as { account_id: string }[];
-    let failed = 0;
-    for (const { account_id } of memberships) {
-      try {
-        const accountStub = this.env.ACCOUNT.get(this.env.ACCOUNT.idFromString(account_id));
-        await accountStub.removeMember(this.ctx.id.toString());
-      } catch (_e) {
-        failed++;
-        console.error(`Failed to remove the deleted user from account ${account_id}`, _e);
+    this.deleting = true;
+    try {
+      // Leave every account first, the same way an account admin removes a member: the account's member
+      // list and count drop the user, and the invitations they made stop working. A leftover member row
+      // would keep their role, which an invitation they made could hand back to them under a new login.
+      // Their own personal account, when nobody else is in it, is deleted there too.
+      const memberships = Array.from(this.sql.exec('SELECT account_id FROM memberships')) as { account_id: string }[];
+      let failed = 0;
+      for (const { account_id } of memberships) {
+        try {
+          const accountStub = this.env.ACCOUNT.get(this.env.ACCOUNT.idFromString(account_id));
+          await accountStub.removeDeletedUser(this.ctx.id.toString());
+        } catch (_e) {
+          failed++;
+          console.error(`Failed to remove the deleted user from account ${account_id}`, _e);
+        }
       }
-    }
-    if (failed > 0) {
-      throw new Error(`Could not remove the user from ${failed} account(s). The user was not deleted; try again.`);
-    }
-
-    // Delete all credentials from provider-specific CredentialDOs
-    const credentialsMapping = this.sql.exec('SELECT provider, subject_id FROM user_credentials');
-    for (const row of credentialsMapping) {
-      try {
-        const stub = this.env.CREDENTIAL.get(this.env.CREDENTIAL.idFromName(row.provider as string));
-        await stub.delete(row.subject_id as string);
-      } catch (_e) {
-        console.error(`Failed to delete credential mapping for provider ${row.provider}`, _e);
+      if (failed > 0) {
+        throw new Error(`Could not remove the user from ${failed} account(s). The user was not deleted; try again.`);
       }
-    }
 
-    // Delete all user images from R2
-    const prefix = `user/${this.ctx.id.toString()}/`;
-    const listed = await this.env.IMAGE_STORAGE.list({ prefix });
-    const keys = listed.objects.map((o) => o.key);
-    if (keys.length > 0) {
-      await this.env.IMAGE_STORAGE.delete(keys);
-    }
+      // Remove every login method. One that stays would map a provider identity to this id, and its
+      // next login would come back as the deleted user. Each row goes only after its CredentialDO
+      // record is gone, so a retry picks up exactly the ones that are left.
+      const credentials = Array.from(this.sql.exec('SELECT provider, subject_id FROM user_credentials')) as {
+        provider: string;
+        subject_id: string;
+      }[];
+      for (const { provider, subject_id } of credentials) {
+        try {
+          const stub = this.env.CREDENTIAL.get(this.env.CREDENTIAL.idFromName(provider));
+          await stub.deleteIfOwner(subject_id, this.ctx.id.toString());
+          this.sql.exec('DELETE FROM user_credentials WHERE provider = ? AND subject_id = ?', provider, subject_id);
+        } catch (_e) {
+          failed++;
+          console.error(`Failed to delete a ${provider} login method of the deleted user`, _e);
+        }
+      }
+      if (failed > 0) {
+        throw new Error(`Could not remove ${failed} login method(s). The user was not deleted; try again.`);
+      }
 
-    // Wipe all Durable Object storage
-    await this.ctx.storage.deleteAll();
+      await deleteR2Prefix(this.env.IMAGE_STORAGE, `user/${this.ctx.id.toString()}/`);
+
+      await this.ctx.storage.deleteAll();
+      this.gone = true;
+      // The wipe took the tables too. Put empty ones back, so reads answer "nothing" instead of
+      // failing, and leave the marker that survives a restart.
+      this.initSchema();
+      markDeleted(this.sql);
+    } finally {
+      this.deleting = false;
+    }
 
     return { success: true };
   }
