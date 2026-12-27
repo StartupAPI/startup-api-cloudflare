@@ -582,6 +582,7 @@ export class UserDO extends DurableObject {
   }
 
   async setFeatureOverride(featureId: string, enabled: boolean): Promise<{ success: boolean }> {
+    this.assertLive();
     if (enabled) {
       this.sql.exec('INSERT OR IGNORE INTO user_features (feature_id, enabled_at) VALUES (?, ?)', featureId, Date.now());
     } else {

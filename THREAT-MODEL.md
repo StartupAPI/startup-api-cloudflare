@@ -109,7 +109,7 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 - input: RPC arguments from the worker
 - invariants:
   - I14 Session ids and invitation tokens are stored and looked up by hash only; provider secrets are encrypted with `TokenCipher` and never returned by list methods. Enforced: `UserDO`, `AccountDO`, `CredentialDO.list`.
-  - I24 Deleting a user or account is all or nothing and final: every step succeeds or the deletion reports failure and wipes nothing, and afterwards a marker makes the object refuse every write. Whether a user exists is asked with `UserDO.exists`, never by looking at the profile row. Enforced: `UserDO.delete`, `AccountDO.delete`, `src/storage/deleted.ts`, `SystemDO.deleteAccount`; `test/deletion.spec.ts`.
+  - I24 Deleting a user or account finishes or says it did not, and is final: every step succeeds or the deletion reports failure before storage is wiped (steps already done stay done, and a retry does the rest), and afterwards a marker makes the object refuse every write. Whether a user exists is asked with `UserDO.exists`, never by looking at the profile row. Enforced: `UserDO.delete`, `AccountDO.delete`, `src/storage/deleted.ts`, `SystemDO.deleteAccount`; `test/deletion.spec.ts`.
 - sinks: SQLite, R2
 
 ### S6 Server-side requests, webhooks and cron

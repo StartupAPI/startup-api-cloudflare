@@ -99,9 +99,13 @@ describe('a deleted user stays deleted', () => {
     expect(await u.stub.exists()).toBe(false);
     expect((await u.stub.validateSession(u.sessionId)).valid).toBe(false);
     expect(await credentialDO('google').get(u.subject)).toBeNull();
-    // What a restart would see: the marker is in storage, not only in memory.
-    await runInDurableObject(u.stub, async (_instance: UserDO, state) => {
-      expect(state.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'deleted_marker'").toArray()).toHaveLength(1);
+    // A restart: a new object built on the same storage, with nothing kept in memory.
+    await runInDurableObject(u.stub, async (instance: UserDO, state) => {
+      const restarted: UserDO = new (instance.constructor as any)(state, (instance as any).env);
+      expect(await restarted.exists()).toBe(false);
+      expect((await restarted.validateSession(u.sessionId)).valid).toBe(false);
+      await expect(restarted.createSession()).rejects.toThrow('deleted');
+      await expect(restarted.updateProfile({ name: 'Back' })).rejects.toThrow('deleted');
       expect(state.storage.sql.exec('SELECT 1 FROM profile').toArray()).toHaveLength(0);
     });
   });
@@ -115,6 +119,8 @@ describe('a deleted user stays deleted', () => {
     await expect(u.stub.addCredential('google', 'again')).rejects.toThrow('deleted');
     await expect(u.stub.addMembership(env.ACCOUNT.newUniqueId().toString(), 1, true)).rejects.toThrow('deleted');
     await expect(u.stub.updateProfile({ name: 'Back' })).rejects.toThrow('deleted');
+    await expect(u.stub.setFeatureOverride('beta', true)).rejects.toThrow('deleted');
+    expect(await u.stub.getFeatureOverrides()).toEqual([]);
     expect((await u.stub.setEntitlements('google', u.subject, { provider: 'google', checked_at: 1, source: 'cron' }, 1)).written).toBe(
       false,
     );
@@ -148,6 +154,34 @@ describe('a deleted user stays deleted', () => {
     await served.body?.cancel();
   });
 
+  it('an image written while the deletion ran is taken out again', async () => {
+    const u = await user('Uploader');
+    const key = `user/${u.id.toString()}/avatar`;
+    await runInDurableObject(u.stub, async (instance: UserDO) => {
+      const realEnv = (instance as any).env;
+      // The upload passed the first check; the whole deletion, image clean-up included, runs before
+      // the bucket has the new image.
+      (instance as any).env = {
+        ...realEnv,
+        IMAGE_STORAGE: {
+          put: async (...args: Parameters<R2Bucket['put']>) => {
+            await instance.delete();
+            return realEnv.IMAGE_STORAGE.put(...args);
+          },
+          delete: (k: string) => realEnv.IMAGE_STORAGE.delete(k),
+          list: (o: R2ListOptions) => realEnv.IMAGE_STORAGE.list(o),
+          get: (k: string) => realEnv.IMAGE_STORAGE.get(k),
+        },
+      };
+      try {
+        await expect(instance.storeImage('avatar', PNG.buffer as ArrayBuffer, 'image/png')).rejects.toThrow('deleted');
+      } finally {
+        (instance as any).env = realEnv;
+      }
+    });
+    expect(await env.IMAGE_STORAGE.get(key)).toBeNull();
+  });
+
   it('an entitlement refresh that finishes after the deletion writes nothing', async () => {
     const u = await user('Patron');
     await u.stub.addCredential('patreon', 'p-1');
@@ -170,7 +204,7 @@ describe('a deleted user stays deleted', () => {
   });
 });
 
-describe('deleting a user is all or nothing', () => {
+describe('deleting a user finishes or says it did not', () => {
   it('stops, wipes nothing and can be retried when a login method cannot be removed', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const u = await user('Half');
