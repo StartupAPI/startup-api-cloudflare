@@ -280,4 +280,13 @@ export class CredentialDO extends DurableObject {
     this.sql.exec('DELETE FROM credentials WHERE subject_id = ?', subjectId);
     return { success: true };
   }
+
+  /**
+   * delete(), but only while the credential belongs to `userId`. For a user removing their own login
+   * method or being deleted: a credential that meanwhile became another user's is theirs, not ours.
+   */
+  async deleteIfOwner(subjectId: string, userId: string): Promise<{ success: boolean }> {
+    this.sql.exec('DELETE FROM credentials WHERE subject_id = ? AND user_id = ?', subjectId, userId);
+    return { success: true };
+  }
 }

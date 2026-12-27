@@ -130,7 +130,7 @@ describe('removing login methods at the same time', () => {
     expect((await stub.listCredentials()).map((x: any) => x.provider)).toEqual(['patreon']);
   });
 
-  /** Run `fn` in the user's object with `delete` on every CredentialDO replaced; everything else is real. */
+  /** Run `fn` in the user's object with `deleteIfOwner` on every CredentialDO replaced; everything else is real. */
   async function withDelete(
     stub: DurableObjectStub<UserDO>,
     replacement: (real: any, subject: string) => Promise<unknown>,
@@ -147,7 +147,7 @@ describe('removing login methods at the same time', () => {
             return {
               list: (userId: string) => real.list(userId),
               get: (subject: string) => real.get(subject),
-              delete: (subject: string) => replacement(real, subject),
+              deleteIfOwner: (subject: string) => replacement(real, subject),
             };
           },
         },
@@ -216,8 +216,8 @@ describe('the list of login methods is a copy; the CredentialDO is the authority
               list: (userId: string) => real.list(userId),
               get: (subject: string) => real.get(subject),
               // The delete is done, and then the connection drops before the reply.
-              delete: async (subject: string) => {
-                await real.delete(subject);
+              deleteIfOwner: async (subject: string, owner: string) => {
+                await real.deleteIfOwner(subject, owner);
                 throw new Error('Network connection lost.');
               },
             };
@@ -300,7 +300,7 @@ describe('the list of login methods is a copy; the CredentialDO is the authority
               get: async () => {
                 throw new Error('storage unavailable');
               },
-              delete: async () => {
+              deleteIfOwner: async () => {
                 throw new Error('storage unavailable');
               },
               real,
