@@ -36,6 +36,13 @@ Upgrades normally keep users logged in and their data intact. Until v1.0 there i
 - When calling DurableObjects from Workers or other DurableObjects, always use RPC instead of fetch()
 - When generating DO stubs, always call stub variable to reflect which DO it refers to
 
+## Pages
+
+- Pages are rendered on the server. The response to the page's own URL already holds everything the visitor sees: the handler loads the data and builds the markup with `safeHtml`. No page loads as an empty shell and then asks an API for its content. This is not a single-page application, and must not become one.
+- REST APIs are for changes (and for the app's own use), not for delivering a page. A page's script sends the change, then reloads or moves on, so the server renders the new state. Scripts stay small: they build no markup from data, and they never take an id from the page's address to build a request; the server writes the request path into the page (`data-path`) after checking the id.
+- The system admin dashboard is the model: `src/handlers/adminPages.ts` (one function for each page, from plain data, so tests can render it), `public/users/admin/admin.js` (sends changes), and a Content-Security-Policy with `script-src 'self'` (`ADMIN_PAGE_CSP`), so there is no inline script and no `on*` attribute. New pages follow it. The older pages (`profile.html`, `accounts.html`) still fill parts in the browser from `data-ssr-*`; move them over when you change them, and add nothing new to that pattern.
+- An id from the path is checked to be an id (`ENTITY_ID`) and looked up in the index before it reaches a Durable Object. An id that names nothing gets a 404 page.
+
 ## API
 
 - All non-admin API paths start with `/${usersPath}/api/`
@@ -100,7 +107,7 @@ This package handles login, sessions, accounts and billing for every app built o
 - Check permissions in the handler for the specific resource ID in the path (membership and role in _that_ account), not just "is logged in".
 - Users must never be able to change their own plan, billing state, roles they don't already administer, or fields a login provider vouches for (email, `verified_email`, provider). Plans change only through the payment engine or the system-admin API.
 - Decide who belongs to an account, and with which role, by asking the account: `memberRole`, `verifiedMemberships` and `verifiedCurrentAccount` in `src/accounts/membership.ts`. The UserDO's copy of memberships is written after the AccountDO's record and can be stale; it only says which accounts to ask. Lint refuses reading the copy anywhere else.
-- Admin routes go through `handleAdmin` and `isAdmin`. Don't add admin capabilities elsewhere.
+- Admin routes go through `handleAdmin` and `isAdmin`. Don't add admin capabilities elsewhere. Admin pages only show (`GET`); every change is a request to the admin API.
 - Access-policy rules match paths: make sure encoded, doubled-slash or differently-cased variants can't skip a rule (`readPath` refuses the ambiguous ones), and that a rule covers every spelling an origin serves as the same page (`canonicalPath`: trailing slash, `/index.html`, `.html`). Refuse a path some origin could read as another (`readPath`) rather than guessing which one it means; a new spelling found goes into `readPath` or `canonicalPath` as a class, with a test in `test/policy_paths.spec.ts`. A list that waives a check (CSRF exemptions) matches exact spellings only (`matchPatternExact`), so widening it never waives the check for a route nobody listed.
 - Never change state on a `GET` or `HEAD`. The cross-origin (CSRF) check in `src/handlers/csrf.ts` covers `POST`, `PUT`, `PATCH`, `DELETE` and WebSocket handshakes only. A new state-changing route under the users path is covered automatically; don't exempt one unless it authenticates the sender another way (the signed Patreon webhook).
 

@@ -65,14 +65,12 @@ describe('Plan Visibility', () => {
     expect(res.status).toBe(200);
     const html = await res.text();
 
-    // The logic is in JS, so we check if the JS code is present and correct
-    expect(html).toContain("plans.length > 1 ? 'block' : 'none'");
-
-    // Also verify plans_json contains multiple plans
-    const plansMatch = html.match(/data-ssr-plans="([^"]+)"/);
-    expect(plansMatch).not.toBeNull();
-    const plans = JSON.parse(plansMatch![1].replace(/&quot;/g, '"'));
-    expect(plans.length).toBeGreaterThan(1);
+    // The server renders the picker with one option per plan.
+    const picker = html.match(/<select id="create-account-plan" name="plan">([\s\S]*?)<\/select>/);
+    expect(picker).not.toBeNull();
+    expect(picker![1].match(/<option /g)).toHaveLength(2);
+    expect(picker![1]).toContain('<option value="free" selected>Free</option>');
+    expect(picker![1]).toContain('<option value="pro" >Pro</option>');
   });
 
   it('should show plan selection on accounts page when multiple plans are configured', async () => {
@@ -121,11 +119,9 @@ describe('Plan Visibility', () => {
     expect(res.status).toBe(200);
     const html = await res.text();
 
-    // Verify plans_json contains only one plan
-    const plansMatch = html.match(/data-ssr-plans="([^"]+)"/);
-    expect(plansMatch).not.toBeNull();
-    const plans = JSON.parse(plansMatch![1].replace(/&quot;/g, '"'));
-    expect(plans.length).toBe(1);
+    // Nothing to pick: no picker, and the one plan is sent as a hidden field.
+    expect(html).not.toContain('<select id="create-account-plan"');
+    expect(html).toContain('<input type="hidden" id="create-account-plan" name="plan" value="free" />');
   });
 
   it('should hide plan selection on accounts page when only one plan is configured', async () => {

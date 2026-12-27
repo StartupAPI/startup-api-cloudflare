@@ -15,6 +15,17 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 - Requests to other servers follow redirects under the same rules as the first request. Before, the runtime followed redirects on its own, so a login provider, an atproto server or a picture host could redirect a request to a plain `http:` address. Now every hop must be `https:`, at most 5 redirects are followed, and `Authorization`, `DPoP` and `Cookie` headers are not sent on when a redirect leaves the origin. A request that sends a body (a token exchange, a token revocation, an atproto pushed authorization request) is not redirected at all: it fails, so the client secret, login code or refresh token in it reaches only the address it was sent to.
 - Handle suggestions on the atproto login form show an avatar only from the image hosts of the aggregator that answered (`cdn.bsky.app` for the two defaults). Before, the form allowed images from any `https:` host and showed whatever URL the aggregator returned, so an aggregator could make every visitor's browser contact a server of its choice on each keystroke. An avatar on another host is left out, with one warning in the worker log. `providers.atproto.typeahead` entries can be `{ host, avatarHosts }` to set the list.
 - No picture URL from a login provider is kept. The picture is still copied into your storage at first login, but when that copy failed the provider's URL stayed in the profile, and it always stayed with the login method, and the admin dashboard loaded it. A URL already stored in a profile is removed. One stored with a login method is no longer returned by anything, and is deleted from storage at that user's next login with it. The admin user page now shows the user's own stored avatar (it showed the admin's own avatar for users who had one).
+- No picture URL from a login provider is kept. The picture is still copied into your storage at first login, but when that copy failed the provider's URL stayed in the profile, and it always stayed with the login method, and the admin dashboard loaded it. URLs already stored are removed. The admin user page now shows the user's own stored avatar (it showed the admin's own avatar for users who had one).
+- The admin dashboard is rendered by the worker. Before, one page was sent for every admin address and its script took the user or account id from the address and put it, decoded, into admin API paths; a link with an id such as `x%2F..%2F..%2Faccounts%2F<id>` made a "user" page whose Delete button deleted an account. Now the server checks the id, renders the page, and writes each change's API path into it. An id that names nothing gets a `404` page. The pages have no inline script and are sent with `script-src 'self'`.
+
+### Changed
+
+- Admin dashboard: the lists are searched on the server (`/users/admin/?user_q=...&account_q=...`), dates without script are shown in UTC, and the Impersonate button is disabled on your own page.
+
+### Fixed
+
+- An account created in the admin dashboard (or with `POST /users/admin/api/accounts`) with a plan now has that plan. Before, the plan was written only to the admin index, and the account stayed on `free`.
+- The admin API answers `404` for a user or account id that names nothing, where some ids gave `400`.
 
 ### Upgrade notes
 
@@ -22,6 +33,7 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 - A user whose provider picture could not be copied at first login had the provider's URL as their picture in the admin dashboard; it is removed, and they have no avatar until they upload one. Stored avatars are kept. Nobody is logged out.
 - An origin that read `__Host-session_id` (or the older `session_id`) from the `Cookie` header no longer receives it. Use the `X-StartupAPI-User-Id` and related headers, which are the supported way to identify the visitor. Nobody is logged out.
 - **Breaking:** if your access policy has a Patreon `entitlement` requirement and you have not set `providers.patreon.campaignId`, the worker throws at start and the deploy fails. Set it before upgrading; the README section "Finding your Patreon campaign id" shows where to get it. Nobody is logged out. Members of other creators' campaigns, who passed an `active_patron` rule before, lose that access the next time their entitlements are refreshed.
+- `public/users/admin/index.html` is gone; the admin pages are built in `src/handlers/adminPages.ts`, with `admin.css` and `admin.js` beside them. If you serve a changed copy of the old page, move your changes over. Nobody is logged out.
 
 ## 0.14.0
 

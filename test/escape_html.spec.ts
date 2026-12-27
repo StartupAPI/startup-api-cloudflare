@@ -16,7 +16,8 @@ const CANONICAL_TAG: Record<string, string> = {
   'function safeHtml(': squeeze(safeHtml.toString()),
 };
 
-const COPY_PATHS = ['/users/power-strip.js', '/users/profile.html', '/users/accounts.html', '/users/admin/index.html'];
+// The admin pages are rendered on the server and their script builds no markup, so they carry no copy.
+const COPY_PATHS = ['/users/power-strip.js', '/users/profile.html', '/users/accounts.html'];
 
 /** The static files as shipped, read through the assets binding. */
 async function shippedCopies(): Promise<Record<string, string>> {

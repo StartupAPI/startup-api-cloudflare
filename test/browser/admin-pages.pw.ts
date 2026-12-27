@@ -51,7 +51,7 @@ test('a user page saves the profile, removes a membership and impersonates', asy
 
   await page.getByRole('button', { name: 'Impersonate' }).click();
   await expect(page).toHaveURL(`${ORIGIN}/`);
-  expect(calls).toContain('POST impersonate {"userId":"user-1111"}');
+  expect(calls).toContain('POST impersonate {"user_id":"user-1111"}');
 });
 
 test('deleting a user goes back to the dashboard', async ({ page }) => {
@@ -108,11 +108,65 @@ test('an account page edits the account and its users', async ({ page }) => {
 });
 
 test('creating an account opens its page', async ({ page }) => {
-  await mountAdmin(page);
+  const { calls } = await mountAdmin(page);
+  await expect(page.locator('#create-account-modal')).toBeHidden();
   await page.getByRole('button', { name: 'Create Account' }).click();
   await page.locator('#create-account-name').fill('New Co');
+  await page.locator('#create-account-owner').selectOption('user-1111');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(page).toHaveURL(`${ORIGIN}/users/admin/accounts/acct-2222`);
+  expect(calls).toContain('POST accounts {"name":"New Co","ownerId":"user-1111","plan":"free"}');
+});
+
+test('the create dialog needs a name and can be cancelled', async ({ page }) => {
+  const { calls } = await mountAdmin(page);
+  await page.getByRole('button', { name: 'Create Account' }).click();
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(page.locator('#create-account-modal')).toBeVisible();
+  expect(calls).toEqual([]);
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('#create-account-modal')).toBeHidden();
+});
+
+test('the pages arrive complete: they work the same with scripts off, and ask the API for nothing', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await mountAdmin(page, { path: 'accounts/acct-2222' });
+  await expect(page.locator('#account-title')).toContainText('Account: Acme');
+  await expect(page.locator('#account-members-table tr')).toHaveCount(2);
+  await expect(page.locator('#account-members-table')).toContainText('Bob <i>');
+  await page.locator('.back-link').click();
+  await expect(page.locator('#users-table tr')).toHaveCount(2);
+  await expect(page.locator('#features-table tr')).toHaveCount(5);
+  await context.close();
+});
+
+test('nothing on the pages is blocked by their Content-Security-Policy, and no inline script exists to block', async ({ page }) => {
+  const { violations } = await mountAdmin(page);
+  await page.locator('#users-table a', { hasText: 'Jane Doe' }).click();
+  await expect(page.locator('#user-title')).toContainText('Jane Doe');
+  await page.locator('#user-accounts-table a').click();
+  await expect(page.locator('#account-title')).toContainText('Acme');
+  expect(violations).toEqual([]);
+  expect(await page.locator('script:not([src])').count()).toBe(0);
+  // An inline handler, were one ever written, would not run.
+  const ran = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.setAttribute('onclick', 'window.__inlineRan = true');
+    document.body.append(probe);
+    probe.click();
+    return (window as unknown as { __inlineRan?: boolean }).__inlineRan === true;
+  });
+  expect(ran).toBe(false);
+});
+
+test('a failed change says so and leaves the page as it was', async ({ page }) => {
+  await mountAdmin(page, { path: 'users/user-1111' });
+  await page.route('**/users/admin/api/users/user-1111', (route) => route.fulfill({ status: 400, body: 'no' }));
+  await page.locator('#edit-user-name').fill('Nope');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#toast')).toHaveText('Update failed');
+  await expect(page.locator('#edit-user-name')).toHaveValue('Nope');
 });
 
 test('an unknown user says so', async ({ page }) => {

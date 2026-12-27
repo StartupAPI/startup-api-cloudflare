@@ -201,8 +201,11 @@ export class SystemDO extends DurableObject {
 
       // Initialize AccountDO
       const stub = this.env.ACCOUNT.get(id);
+      // The plan goes to the account itself, not only to the index: the account's own record is what
+      // its pages, its limits and its features read.
       await stub.updateInfo({
         name: accountName,
+        ...(validatedData.plan ? { plan: validatedData.plan } : {}),
       });
 
       // If owner provided, add them as ADMIN

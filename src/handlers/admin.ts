@@ -18,8 +18,8 @@ import { AdminUserUpdateSchema, USER_NAME_MAX_LENGTH } from '../schemas/user';
 import { ACCOUNT_NAME_MAX_LENGTH, SystemAccountSchema, MemberSchema } from '../schemas/account';
 import { ImpersonateSchema } from '../schemas/admin';
 import { ASSETS_USERS_DIR } from '../usersPath';
-import { renderSSR } from './ssr';
-import { MAX_API_BODY_BYTES, MAX_ASSET_PAGE_BYTES, readJsonLimited, readTextLimited } from '../limitedBody';
+import { MAX_API_BODY_BYTES, readJsonLimited } from '../limitedBody';
+import { ADMIN_PAGE_CSP, accountPage, dashboardPage, notFoundPage, userPage, type AdminShell } from './adminPages';
 import { Feature } from '../features/Feature';
 import { resolveAccountFeatures, resolveUserFeatures } from '../features/resolve';
 import { verifiedMemberships } from '../accounts/membership';
@@ -114,8 +114,135 @@ async function handleEntityFeatures(
   return null;
 }
 
-/** Detail pages served by the dashboard page: /users/<id> and /accounts/<id>. */
-const ADMIN_PAGE_PATH = /^\/(users|accounts)\/[^/]+\/?$/;
+/** The user and account pages: /users/<id> and /accounts/<id>. */
+const ADMIN_PAGE_PATH = /^\/(users|accounts)\/([^/]+)\/?$/;
+
+/** What a user or account id looks like (a Durable Object id). Anything else names nothing. */
+const ENTITY_ID = /^[0-9a-f]{64}$/;
+
+type SystemStub = ReturnType<StartupAPIEnv['SYSTEM']['get']>;
+
+/** The features with how many users and accounts have each, for the dashboard. */
+async function loadFeaturesOverview(systemStub: SystemStub) {
+  const [counts, totals] = await Promise.all([systemStub.getFeatureCounts(), systemStub.getTotals()]);
+  return {
+    total_users: totals.users,
+    total_accounts: totals.accounts,
+    features: Feature.getAll().map((f) => ({
+      ...featureDefinition(f),
+      user_count: counts[f.id]?.users ?? 0,
+      account_count: counts[f.id]?.accounts ?? 0,
+    })),
+  };
+}
+
+/** A user's index row (provider, created_at, is_admin), profile, credentials and avatar; null when there is no such user. */
+async function loadUser(env: StartupAPIEnv, systemStub: SystemStub, usersPath: string, userId: string) {
+  // The index first: an id that is not a user's (an account's id, say) names no user, and must not
+  // reach a Durable Object.
+  const [row] = await systemStub.getUsersByIds([userId]);
+  if (!row) return null;
+  const userStub = env.USER.get(env.USER.idFromString(userId));
+  const [profile, credentials, hasAvatar] = await Promise.all([
+    systemStub.getUser(userId),
+    userStub.listCredentials(),
+    userStub.hasImage('avatar'),
+  ]);
+  // The profile is the fresher source, but only for the fields it actually has.
+  const setFields = Object.fromEntries(Object.entries(profile ?? {}).filter(([, v]) => v !== null && v !== undefined));
+  // This user's avatar, by their id: never a stored URL, and never "the viewer's own".
+  const picture = hasAvatar ? `${usersPath}api/users/${userId}/avatar` : null;
+  return { ...row, ...setFields, id: userId, credentials, picture };
+}
+
+/** Each of a user's memberships with its account's name and plan. */
+async function loadMemberships(env: StartupAPIEnv, systemStub: SystemStub, userId: string) {
+  const memberships = await verifiedMemberships(env, userId);
+  const accounts = await systemStub.getAccountsByIds(memberships.map((m: any) => m.account_id));
+  return memberships.map((m: any) => ({ ...m, account: accounts.find((a: any) => a.id === m.account_id) ?? null }));
+}
+
+/** An account's index row and its own record; null when there is no such account. */
+async function loadAccount(systemStub: SystemStub, accountId: string) {
+  const [row] = await systemStub.getAccountsByIds([accountId]);
+  if (!row) return null;
+  const account = await systemStub.getAccount(accountId);
+  return { ...row, ...account, id: accountId };
+}
+
+/** Each member of an account with their name, email and picture. */
+async function loadMembers(env: StartupAPIEnv, systemStub: SystemStub, usersPath: string, accountId: string) {
+  const accountStub = env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId));
+  const members = await accountStub.getMembers(usersPath);
+  const users = await systemStub.getUsersByIds(members.map((m: any) => m.user_id));
+  return members.map((m: any) => ({ ...m, user: users.find((u: any) => u.id === m.user_id) ?? null }));
+}
+
+function pageResponse(html: string, status = 200): Response {
+  return new Response(html, {
+    status,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': ADMIN_PAGE_CSP, 'Cache-Control': 'no-store' },
+  });
+}
+
+/**
+ * The admin pages, rendered here from the data: the response is the page, with nothing left for the
+ * browser to fetch and fill in. The id comes from the path and is used only on the server, after it
+ * is checked to be an id.
+ */
+async function renderAdminPage(
+  env: StartupAPIEnv,
+  systemStub: SystemStub,
+  shell: AdminShell,
+  viewerId: string,
+  path: string,
+  query: URLSearchParams,
+): Promise<Response> {
+  const plans = Plan.getAll().map((p) => ({ slug: p.slug, name: p.name }));
+  const entity = ADMIN_PAGE_PATH.exec(path);
+  if (!entity) {
+    const userQuery = query.get('user_q') ?? '';
+    const accountQuery = query.get('account_q') ?? '';
+    const [users, accounts, overview] = await Promise.all([
+      systemStub.listUsers(userQuery || undefined),
+      systemStub.listAccounts(accountQuery || undefined),
+      loadFeaturesOverview(systemStub),
+    ]);
+    return pageResponse(
+      dashboardPage(shell, {
+        users,
+        accounts,
+        userQuery,
+        accountQuery,
+        plans,
+        accountNameMaxLength: ACCOUNT_NAME_MAX_LENGTH,
+        features: overview.features,
+        totalUsers: overview.total_users,
+        totalAccounts: overview.total_accounts,
+      }),
+    );
+  }
+
+  const kind = entity[1] === 'users' ? 'user' : 'account';
+  const id = entity[2];
+  if (!ENTITY_ID.test(id)) return pageResponse(notFoundPage(shell, kind), 404);
+
+  if (kind === 'user') {
+    const user = await loadUser(env, systemStub, shell.usersPath, id);
+    if (!user) return pageResponse(notFoundPage(shell, 'user'), 404);
+    const [memberships, features] = await Promise.all([loadMemberships(env, systemStub, id), userFeatures(env, id)]);
+    return pageResponse(userPage(shell, { user, viewerId, memberships, plans, nameMaxLength: USER_NAME_MAX_LENGTH, features }));
+  }
+
+  const account = await loadAccount(systemStub, id);
+  if (!account) return pageResponse(notFoundPage(shell, 'account'), 404);
+  const [members, candidates, features] = await Promise.all([
+    loadMembers(env, systemStub, shell.usersPath, id),
+    systemStub.listUsers(),
+    accountFeatures(env, id),
+  ]);
+  return pageResponse(accountPage(shell, { account, members, candidates, plans, nameMaxLength: ACCOUNT_NAME_MAX_LENGTH, features }));
+}
 
 export async function handleAdmin(
   request: Request,
@@ -134,29 +261,24 @@ export async function handleAdmin(
   const url = new URL(request.url);
   const path = url.pathname.replace(usersPath + 'admin', '');
 
-  // The dashboard and the user / account pages share one page; its script picks the view from the
-  // path, so these URLs survive a reload and can be shared.
-  if (path === '/' || path === '' || ADMIN_PAGE_PATH.test(path)) {
-    url.pathname = ASSETS_USERS_DIR + 'admin/';
-    const newRequest = new Request(url.toString(), request);
-    const response = await env.ASSETS.fetch(newRequest);
-    if (!response.ok) return response;
-
-    // renderSSR escapes every value, like the other pages.
-    const html = renderSSR(await readTextLimited(response, MAX_ASSET_PAGE_BYTES), {
-      users_path: usersPath,
-      plans_json: JSON.stringify(Plan.getAll()),
-      providers: getActiveProviders(env, providerConfigs).join(','),
-      profile_name_max_length: String(USER_NAME_MAX_LENGTH),
-      account_name_max_length: String(ACCOUNT_NAME_MAX_LENGTH),
-    });
-
-    return new Response(html, {
-      headers: { 'Content-Type': 'text/html' },
-    });
-  }
-
   const systemStub = env.SYSTEM.get(env.SYSTEM.idFromName('global'));
+
+  if (path === '/' || path === '' || ADMIN_PAGE_PATH.test(path)) {
+    // A page only shows; changes go to the API below.
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      return new Response('This form needs JavaScript: changes are sent to the admin API.', {
+        status: 405,
+        headers: { Allow: 'GET, HEAD' },
+      });
+    }
+    const shell: AdminShell = { usersPath, providers: getActiveProviders(env, providerConfigs), now: Date.now() };
+    try {
+      return await renderAdminPage(env, systemStub, shell, user.id, path, url.searchParams);
+    } catch (e) {
+      console.error('Admin page failed to render:', e instanceof Error ? e.message : String(e));
+      return new Response('The admin page could not be loaded.', { status: 500 });
+    }
+  }
 
   if (path.startsWith('/api/')) {
     try {
@@ -164,16 +286,7 @@ export async function handleAdmin(
       const parts = apiPath.split('/');
 
       if (parts[0] === 'features' && parts.length === 1 && request.method === 'GET') {
-        const [counts, totals] = await Promise.all([systemStub.getFeatureCounts(), systemStub.getTotals()]);
-        return Response.json({
-          total_users: totals.users,
-          total_accounts: totals.accounts,
-          features: Feature.getAll().map((f) => ({
-            ...featureDefinition(f),
-            user_count: counts[f.id]?.users ?? 0,
-            account_count: counts[f.id]?.accounts ?? 0,
-          })),
-        });
+        return Response.json(await loadFeaturesOverview(systemStub));
       }
 
       if ((parts[0] === 'users' || parts[0] === 'accounts') && parts.length >= 3) {
@@ -188,20 +301,8 @@ export async function handleAdmin(
         if (parts.length === 2) {
           const userId = parts[1];
           if (request.method === 'GET') {
-            // The index row (provider, created_at, is_admin), the profile, and the credentials.
-            const userStub = env.USER.get(env.USER.idFromString(userId));
-            const [[row], profile, credentials, hasAvatar] = await Promise.all([
-              systemStub.getUsersByIds([userId]),
-              systemStub.getUser(userId),
-              userStub.listCredentials(),
-              userStub.hasImage('avatar'),
-            ]);
-            if (!row) return new Response('Not Found', { status: 404 });
-            // The profile is the fresher source, but only for the fields it actually has.
-            const setFields = Object.fromEntries(Object.entries(profile ?? {}).filter(([, v]) => v !== null && v !== undefined));
-            // This user's avatar, by their id: never a stored URL, and never "the viewer's own".
-            const picture = hasAvatar ? `${usersPath}api/users/${userId}/avatar` : null;
-            return Response.json({ ...row, ...setFields, id: userId, credentials, picture });
+            const found = await loadUser(env, systemStub, usersPath, userId);
+            return found ? Response.json(found) : new Response('Not Found', { status: 404 });
           }
           if (request.method === 'DELETE') {
             const origin = env.AUTH_ORIGIN ? new URL(env.AUTH_ORIGIN).origin : new URL(request.url).origin;
@@ -215,11 +316,7 @@ export async function handleAdmin(
           }
         }
         if (parts.length === 3 && parts[2] === 'memberships' && request.method === 'GET') {
-          const userId = parts[1];
-          // Each membership with its account's name and plan, for the user page.
-          const memberships = await verifiedMemberships(env, userId);
-          const accounts = await systemStub.getAccountsByIds(memberships.map((m: any) => m.account_id));
-          return Response.json(memberships.map((m: any) => ({ ...m, account: accounts.find((a: any) => a.id === m.account_id) ?? null })));
+          return Response.json(await loadMemberships(env, systemStub, parts[1]));
         }
       } else if (parts[0] === 'accounts') {
         if (parts.length === 1) {
@@ -233,9 +330,8 @@ export async function handleAdmin(
         if (parts.length === 2) {
           const accountId = parts[1];
           if (request.method === 'GET') {
-            const [[row], account] = await Promise.all([systemStub.getAccountsByIds([accountId]), systemStub.getAccount(accountId)]);
-            if (!row) return new Response('Not Found', { status: 404 });
-            return Response.json({ ...row, ...account, id: accountId });
+            const found = await loadAccount(systemStub, accountId);
+            return found ? Response.json(found) : new Response('Not Found', { status: 404 });
           }
           if (request.method === 'PUT') {
             const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
@@ -248,12 +344,7 @@ export async function handleAdmin(
           const accountId = parts[1];
           const accountStub = env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId));
           if (parts.length === 3) {
-            if (request.method === 'GET') {
-              // Each member with their name, email and picture, for the account page.
-              const members = await accountStub.getMembers(usersPath);
-              const users = await systemStub.getUsersByIds(members.map((m: any) => m.user_id));
-              return Response.json(members.map((m: any) => ({ ...m, user: users.find((u: any) => u.id === m.user_id) ?? null })));
-            }
+            if (request.method === 'GET') return Response.json(await loadMembers(env, systemStub, usersPath, accountId));
             if (request.method === 'POST') {
               const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
               const { user_id, role } = MemberSchema.parse(data);

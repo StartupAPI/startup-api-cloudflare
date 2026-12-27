@@ -94,11 +94,12 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 
 ### S4 Admin dashboard
 
-- paths: `src/handlers/admin.ts`, `public/users/admin/**`
+- paths: `src/handlers/admin.ts`, `src/handlers/adminPages.ts`, `public/users/admin/**`
 - reached by: P6, and P1–P5 trying to
-- input: admin API requests
+- input: admin page addresses (the id segment, the search text), admin API requests
 - invariants:
   - I13 Every admin route goes through `handleAdmin` and `isAdmin`. Enforced: `src/handlers/admin.ts`.
+  - I33 An admin page shows and acts on exactly the user or account its address names. The server checks the id, renders the page from it, and writes each change's API path into the page; no script reads the address. The pages run no inline script (`script-src 'self'`). Enforced: `renderAdminPage`, `ENTITY_ID` in `src/handlers/admin.ts`, `ADMIN_PAGE_CSP` in `src/handlers/adminPages.ts`; `test/admin_pages.spec.ts`, `test/browser/admin-pages.pw.ts`.
 - sinks: SystemDO, AccountDO, UserDO writes; impersonation
 
 ### S5 Storage
