@@ -98,6 +98,7 @@ This package handles login, sessions, accounts and billing for every app built o
 ### Authorization
 
 - Check permissions in the handler for the specific resource ID in the path (membership and role in _that_ account), not just "is logged in".
+- What an account's admins may see is not what its members may see. The member list and the billing status go to the account's admins (and system admins) only; a plain member gets the admins' names and the plan (`seesMembers`, `billingVisibleTo`). Leave such data out of the response; never send it and hide it in the page.
 - Users must never be able to change their own plan, billing state, roles they don't already administer, or fields a login provider vouches for (email, `verified_email`, provider). Plans change only through the payment engine or the system-admin API.
 - Decide who belongs to an account, and with which role, by asking the account: `memberRole`, `verifiedMemberships` and `verifiedCurrentAccount` in `src/accounts/membership.ts`. The UserDO's copy of memberships is written after the AccountDO's record and can be stale; it only says which accounts to ask. Lint refuses reading the copy anywhere else.
 - Admin routes go through `handleAdmin` and `isAdmin`. Don't add admin capabilities elsewhere.

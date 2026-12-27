@@ -8,6 +8,7 @@ import { getUserFromSession, checkAndClearStaleSession, isAdmin, getActiveProvid
 import type { ProviderConfigs } from '../auth/providers';
 import { ATMOSPHERE_MARK_PATH } from '../auth/atmosphereMark';
 import { Plan } from '../billing/Plan';
+import { billingVisibleTo } from '../billing/visibility';
 import { safeHtml, type SafeMarkup } from '../safeHtml';
 import { ASSETS_USERS_DIR } from '../usersPath';
 import { MAX_ASSET_PAGE_BYTES, readTextLimited } from '../limitedBody';
@@ -87,7 +88,8 @@ export async function handleSSR(
       const accountId = env.ACCOUNT.idFromString(currentMembership.account_id);
       const accountStub = env.ACCOUNT.get(accountId);
       const accountInfo = await accountStub.getInfo();
-      const billing = await accountStub.getBillingInfo();
+      // Billing status is for the account's admins too; other members get the plan only.
+      const billing = billingVisibleTo(await accountStub.getBillingInfo(), seesMembers);
       account = {
         ...accountInfo,
         billing,

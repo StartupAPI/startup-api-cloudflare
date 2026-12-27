@@ -1,4 +1,4 @@
-import { env, SELF } from 'cloudflare:test';
+import { env, SELF, runInDurableObject } from 'cloudflare:test';
 import { describe, it, expect } from 'vitest';
 import { CookieManager } from '../src/CookieManager';
 
@@ -91,6 +91,67 @@ describe('accounts page for a member who is not an admin', () => {
       headers: { Cookie: await sessionCookie(member) },
     });
     expect(res.status).toBe(403);
+  });
+});
+
+describe('billing status is for account admins', () => {
+  const NEXT_BILLING = 1999999999999;
+  const SECRETS = ['past_due', String(NEXT_BILLING), 'next_billing_date', 'next_plan_slug', 'schedule_idx', '&quot;status&quot;'];
+
+  /** The shared account, behind on its payments and about to be downgraded. */
+  async function pastDue() {
+    const ids = await setup();
+    await runInDurableObject(env.ACCOUNT.get(env.ACCOUNT.idFromString(ids.accountId)), (_instance, state) => {
+      state.storage.sql.exec(
+        'UPDATE account_info SET billing = ? WHERE id = 1',
+        JSON.stringify({ plan_slug: 'free', status: 'past_due', schedule_idx: 0, next_billing_date: NEXT_BILLING, next_plan_slug: 'free' }),
+      );
+    });
+    return ids;
+  }
+
+  const get = async (path: string, userId: string) =>
+    SELF.fetch(`http://example.com${path}`, { headers: { Cookie: await sessionCookie(userId) } });
+
+  it.each(['/users/accounts', '/users/profile'])('a plain member gets none of it in %s', async (path) => {
+    const { member } = await pastDue();
+    const html = await (await get(path, member)).text();
+    for (const secret of SECRETS) expect(html, secret).not.toContain(secret);
+    // On the accounts page they still learn which plan the account is on.
+    if (path === '/users/accounts') expect(html).toContain('&quot;plan_slug&quot;:&quot;free&quot;');
+  });
+
+  it('a plain member gets only the plan from /api/me', async () => {
+    const { member } = await pastDue();
+    const res = await get('/users/api/me', member);
+    const text = await res.clone().text();
+    for (const secret of SECRETS) expect(text, secret).not.toContain(secret);
+    const me = (await res.json()) as { account: { billing: { state: Record<string, unknown>; plan_details: { slug: string } } } };
+    expect(me.account.billing.state).toEqual({ plan_slug: 'free' });
+    expect(me.account.billing.plan_details.slug).toBe('free');
+  });
+
+  it('a plain member is refused the account details API', async () => {
+    const { member, accountId } = await pastDue();
+    expect((await get(`/users/api/me/accounts/${accountId}`, member)).status).toBe(403);
+  });
+
+  it('an account admin still gets all of it', async () => {
+    const { admin, accountId } = await pastDue();
+    const me = (await (await get('/users/api/me', admin)).json()) as { account: { billing: { state: Record<string, unknown> } } };
+    expect(me.account.billing.state).toMatchObject({ status: 'past_due', next_billing_date: NEXT_BILLING });
+    expect(await (await get('/users/accounts', admin)).text()).toContain('past_due');
+    const details = (await (await get(`/users/api/me/accounts/${accountId}`, admin)).json()) as { billing: { state: { status: string } } };
+    expect(details.billing.state.status).toBe('past_due');
+  });
+
+  it('a member who is made an admin gets it, and loses it again when demoted', async () => {
+    const { member, accountId } = await pastDue();
+    const accountStub = env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId));
+    await accountStub.updateMemberRole(member, 1);
+    expect(await (await get('/users/api/me', member)).text()).toContain('past_due');
+    await accountStub.updateMemberRole(member, 0);
+    expect(await (await get('/users/api/me', member)).text()).not.toContain('past_due');
   });
 });
 

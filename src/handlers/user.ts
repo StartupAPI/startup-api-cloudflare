@@ -5,6 +5,7 @@ import { revokeCredentialTokens } from '../auth/revoke';
 import { getUserFromSession, checkAndClearStaleSession, isAdmin } from './utils';
 import { MAX_API_BODY_BYTES, readJsonLimited } from '../limitedBody';
 import { Plan } from '../billing/Plan';
+import { billingVisibleTo } from '../billing/visibility';
 import { ProfileSelfUpdateSchema } from '../schemas/user';
 import { DeleteCredentialSchema } from '../schemas/credential';
 import { Feature } from '../features/Feature';
@@ -59,7 +60,9 @@ export async function handleMe(request: Request, env: StartupAPIEnv, cookieManag
       const accountId = env.ACCOUNT.idFromString(currentMembership.account_id);
       const accountStub = env.ACCOUNT.get(accountId);
       const accountInfo = await accountStub.getInfo();
-      const billing = await accountStub.getBillingInfo();
+      // Billing status is for the account's admins; other members get the plan only.
+      const seesBilling = currentMembership.role === 1 || data.is_admin;
+      const billing = billingVisibleTo(await accountStub.getBillingInfo(), seesBilling);
       data.account = {
         ...accountInfo,
         billing,
