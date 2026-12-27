@@ -113,8 +113,14 @@ ul{margin:0;padding:0;list-style:none}
 .features li::before{content:"";position:absolute;left:.2rem;top:.85rem;width:.45rem;height:.45rem;border-radius:50%;background:var(--accent)}
 .links{display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;margin:1rem 0 0}
 footer{color:var(--muted);font-size:.9rem;margin-top:1.5rem;text-align:center}
+footer a{display:inline-flex;align-items:center;gap:.45rem}
+.logo{border-radius:4px}
 @media(max-width:30rem){.items li{flex-wrap:wrap}.state{flex-basis:100%;text-align:left;padding-left:2.25rem}}
 </style>`;
+
+// The Startup API mark (a bolt on a rounded square), inline so the page loads nothing.
+// prettier-ignore
+const LOGO_SVG = '<svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="20" height="20" aria-hidden="true" focusable="false"><path fill="#898989" d="M1000 861.93c0 76.253-61.814 138.07-138.07 138.07H138.61C62.391 1000 .578 938.183.578 861.93v-723.3C.578 62.391 62.391.578 138.61.578h723.32c76.256 0 138.07 61.813 138.07 138.052V861.93z"/><path fill="#fff" d="M765.724 600.39l-236.831-15.265L760.039 1000 248.295 410.748l236.791 15.318L249.398.578 765.724 600.39z"/></svg>';
 
 /**
  * The page shown on every path while a required item is missing. It reads nothing from the request.
@@ -163,7 +169,7 @@ ${rawHtml(PAGE_STYLE)}
 </ul>
 <p class="links"><a href="${DOCS_URL}installation" rel="noopener noreferrer">Getting started</a><a href="${DOCS_URL}configuration-details" rel="noopener noreferrer">Configuration</a><a href="${DOCS_URL}setting-up-oauth" rel="noopener noreferrer">Login providers</a><a href="${DOCS_URL}readme" rel="noopener noreferrer">Docs</a></p>
 </section>
-<footer><a href="${PROJECT_URL}" rel="noopener noreferrer">Startup API</a></footer>
+<footer><a href="${PROJECT_URL}" rel="noopener noreferrer">${rawHtml(LOGO_SVG)}Startup API</a></footer>
 </main>
 </body>
 </html>`;

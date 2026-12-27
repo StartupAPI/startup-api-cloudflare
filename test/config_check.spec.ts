@@ -214,7 +214,10 @@ describe('required configuration', () => {
     const hrefs = [...body.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
     expect(hrefs.length).toBeGreaterThan(8);
     // The footer links to the project itself; everything else to a part of its documentation.
-    expect(body).toContain(`<footer><a href="${PROJECT_URL}" rel="noopener noreferrer">Startup API</a></footer>`);
+    // The footer's logo is drawn in the page itself: nothing is loaded for it.
+    expect(body).toMatch(
+      new RegExp(`<footer><a href="${PROJECT_URL}" rel="noopener noreferrer"><svg class="logo"[^>]*>.*?</svg>Startup API</a></footer>`),
+    );
     for (const href of hrefs.filter((h) => h !== PROJECT_URL)) {
       expect(href.startsWith(DOCS_URL), href).toBe(true);
       const anchor = href.slice(DOCS_URL.length);
