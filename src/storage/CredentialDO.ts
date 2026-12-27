@@ -210,17 +210,22 @@ export class CredentialDO extends DurableObject {
     return { success: cursor.rowsWritten > 0 };
   }
 
-  /** Persist the entitlements blob for a credential (source of truth). */
-  async putEntitlements(subjectId: string, entitlements: Record<string, any>): Promise<{ success: boolean }> {
+  /**
+   * Persist the entitlements blob for a credential (source of truth). `checked_at` is when the provider
+   * was asked, and an answer older than the stored one is not written (see UserDO.setEntitlements).
+   */
+  async putEntitlements(subjectId: string, entitlements: Record<string, any>): Promise<{ success: boolean; written: boolean }> {
     const validated = EntitlementsSchema.parse(entitlements);
-    this.sql.exec(
-      'UPDATE credentials SET entitlements = ?, entitlements_checked_at = ?, updated_at = ? WHERE subject_id = ?',
+    const result = this.sql.exec(
+      `UPDATE credentials SET entitlements = ?, entitlements_checked_at = ?, updated_at = ?
+         WHERE subject_id = ? AND (entitlements_checked_at IS NULL OR entitlements_checked_at <= ?)`,
       JSON.stringify(validated),
       validated.checked_at,
       Date.now(),
       subjectId,
+      validated.checked_at,
     );
-    return { success: true };
+    return { success: true, written: result.rowsWritten > 0 };
   }
 
   async put(data: OAuthCredential): Promise<{ success: boolean }> {

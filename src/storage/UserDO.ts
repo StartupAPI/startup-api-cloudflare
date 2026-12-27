@@ -268,21 +268,28 @@ export class UserDO extends DurableObject {
     return { data: row.data ? JSON.parse(row.data) : null, checked_at: row.checked_at };
   }
 
-  /** Write-through update of the entitlements cache after a refresh (login / TTL / cron / webhook). */
+  /**
+   * Write-through update of the entitlements cache after a refresh (login / TTL / cron / webhook).
+   * `checked_at` is when the provider was asked. Only the newest answer is kept: a refresh that asked
+   * before a pledge changed, and finishes after the webhook for that change, must not put the old
+   * answer back. `written` is false when a newer answer was already stored.
+   */
   async setEntitlements(
     provider: string,
     subject_id: string,
     data: Record<string, any>,
     checked_at: number,
-  ): Promise<{ success: boolean }> {
-    this.sql.exec(
-      'INSERT OR REPLACE INTO entitlements_cache (provider, subject_id, data, checked_at) VALUES (?, ?, ?, ?)',
+  ): Promise<{ success: boolean; written: boolean }> {
+    const result = this.sql.exec(
+      `INSERT INTO entitlements_cache (provider, subject_id, data, checked_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (provider, subject_id) DO UPDATE SET data = excluded.data, checked_at = excluded.checked_at
+         WHERE entitlements_cache.checked_at IS NULL OR excluded.checked_at >= entitlements_cache.checked_at`,
       provider,
       subject_id,
       JSON.stringify(data),
       checked_at,
     );
-    return { success: true };
+    return { success: true, written: result.rowsWritten > 0 };
   }
 
   async listCredentials(): Promise<any[]> {
@@ -320,9 +327,20 @@ export class UserDO extends DurableObject {
 
     const cred = all.find((c) => c.provider === provider && String(c.subject_id) === subjectId);
     if (cred) {
-      const stub = this.env.CREDENTIAL.get(this.env.CREDENTIAL.idFromName(cred.provider));
-      await stub.delete(cred.subject_id);
+      // The count check and this delete run with no await between them, so two removals at the same
+      // time can't both pass the check: the second one already sees one login method fewer. (Awaiting
+      // the CredentialDO first let both pass and remove the last two, locking the user out.)
       this.sql.exec('DELETE FROM user_credentials WHERE provider = ? AND subject_id = ?', cred.provider, cred.subject_id);
+      const stub = this.env.CREDENTIAL.get(this.env.CREDENTIAL.idFromName(cred.provider));
+      try {
+        await stub.delete(cred.subject_id);
+      } catch (e) {
+        // The login method still works, so it must stay listed: put the row back and report the failure.
+        this.sql.exec('INSERT OR REPLACE INTO user_credentials (provider, subject_id) VALUES (?, ?)', cred.provider, cred.subject_id);
+        throw e;
+      }
+      // Sessions end after the credential is gone, never before: a login in flight checks the
+      // credential after creating its session (finishLogin), and this order leaves it no gap.
       this.sql.exec(
         `DELETE FROM sessions WHERE json_extract(meta, '$.provider') = ?
            AND (CAST(json_extract(meta, '$.subject_id') AS TEXT) = ? OR json_extract(meta, '$.subject_id') IS NULL)`,

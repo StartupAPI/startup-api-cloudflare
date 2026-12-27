@@ -12,6 +12,8 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 - A login from a browser that already holds a session ends that session. Before, logging in again, linking another login method, or logging in during impersonation replaced the cookie and left the old session alive on the server, where a copy of the old cookie kept working until it expired.
 - Logout reports a session it could not end. When deleting the session on the server failed, logout cleared the cookie and redirected as if it had worked. It now tries twice, and if the session is still there it answers with status `500` and a page that says so. The cookies are cleared either way.
 - An access policy with a Patreon entitlement requirement (`active_patron`, `benefit` or `tier`) now needs `providers.patreon.campaignId`. Without a campaign id, memberships of every campaign were read, so an active pledge to any creator on Patreon satisfied an `active_patron` rule. `createStartupAPI` now throws when such a requirement is configured without one.
+- Entitlement results are stored in the order the provider was asked, not the order the answers arrived. A refresh that asked Patreon just before a pledge was cancelled, and finished after the webhook for the cancellation, used to write the old "active" result back over the new one, and it then looked fresh until the next check.
+- Two removals of login methods sent at the same time can no longer remove the last two. The check that one method must remain and the removal now happen in one step, so the second request is refused. A removal that fails part-way leaves the login method listed, since it still works.
 
 ### Upgrade notes
 
