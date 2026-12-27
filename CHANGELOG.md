@@ -13,6 +13,11 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 - Logout reports a session it could not end. When deleting the session on the server failed, logout cleared the cookie and redirected as if it had worked. It now tries twice, and if the session is still there it answers with status `500` and a page that says so. The cookies are cleared either way.
 - An access policy with a Patreon entitlement requirement (`active_patron`, `benefit` or `tier`) now needs `providers.patreon.campaignId`. Without a campaign id, memberships of every campaign were read, so an active pledge to any creator on Patreon satisfied an `active_patron` rule. `createStartupAPI` now throws when such a requirement is configured without one.
 
+### Changed
+
+- The worker checks that everything it requires is configured: an origin, `SESSION_SECRET`, the Durable Object bindings, `ASSETS` and `IMAGE_STORAGE`. When something is missing, every path answers with status `500` and a checklist page that marks each required item as set or missing, and the missing ones are logged. Before, a worker without an origin or `SESSION_SECRET` answered `200` with its static files, which included the unrendered page templates, and a missing binding (easy to miss in a Worker Preview, which does not inherit bindings) only failed later inside a request. The page shows names only, never a value.
+- The documentation page that an unconfigured worker served at `/` (`public/index.html`) is removed. The README covers the same ground.
+
 ### Upgrade notes
 
 - An origin that read `__Host-session_id` (or the older `session_id`) from the `Cookie` header no longer receives it. Use the `X-StartupAPI-User-Id` and related headers, which are the supported way to identify the visitor. Nobody is logged out.

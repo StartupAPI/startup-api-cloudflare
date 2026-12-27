@@ -59,6 +59,7 @@ import { resolveUserFeatures, resolveAnonymousFeatures, enabledIds, deltaTokens 
 import { FeatureDeliverySchema } from './schemas/feature';
 import { verifiedCurrentAccount } from './accounts/membership';
 import { withFrameProtection } from './frameProtection';
+import { checkRequiredConfiguration, notConfiguredResponse } from './configCheck';
 
 const DEFAULT_CRON_SCHEDULE = '0 */6 * * *';
 const DEFAULT_ENTITLEMENT_TTL_MS = 15 * 60 * 1000;
@@ -379,6 +380,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
   // Once per isolate: bring stored provider tokens in line with which providers keep them.
   let tokenPoliciesStarted = false;
   let weakSecretWarned = false;
+  let notConfiguredLogged = false;
 
   const handle = async (request: Request, env: StartupAPIEnv, ctx: ExecutionContext): Promise<Response> => {
     // Features first: plans and the access policy are validated against them.
@@ -394,8 +396,20 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
       AccessPolicy.init(resolveAccessPolicy(parsed.accessPolicy));
     }
 
-    if (!hasOrigin(env, originResolver) || !env.SESSION_SECRET) {
-      return env.ASSETS.fetch(request);
+    // Nothing below runs until every required setting and binding is there. A missing one would
+    // otherwise fail somewhere inside a handler, or (as it used to) serve the raw page templates.
+    const required = checkRequiredConfiguration(env, !!originResolver);
+    if (required.some((item) => !item.ok)) {
+      if (!notConfiguredLogged) {
+        notConfiguredLogged = true;
+        console.error(
+          `[config] Not fully configured, answering every request with 500. Missing: ${required
+            .filter((item) => !item.ok)
+            .map((item) => item.setting)
+            .join('; ')}`,
+        );
+      }
+      return notConfiguredResponse(required);
     }
 
     const url = new URL(request.url);

@@ -76,6 +76,14 @@ Either way, set your production secrets (`SESSION_SECRET`, OAuth credentials) on
 
 ¹ Not required when the origin is reached through an `ORIGIN` [service binding](#reaching-the-origin-through-a-service-binding), or chosen per request with the [`origin` option](#choosing-the-origin-per-request).
 
+### When something required is missing
+
+The worker checks, on every request, that everything it cannot run without is there: an origin (`ORIGIN_URL`, an `ORIGIN` service binding or the `origin` option), `SESSION_SECRET`, the four Durable Object bindings (`USER`, `ACCOUNT`, `SYSTEM`, `CREDENTIAL`), the `ASSETS` binding and the `IMAGE_STORAGE` R2 bucket. When one is missing, every path answers with status `500` and a page titled "This site is not fully configured". Nothing else runs: no page, no API route, no request to the origin.
+
+The page is a checklist of those required items only, each marked as set or missing, so you can see what is left to do. It is public, so it never shows a value, which of the origin options is in use, or anything about optional settings and login providers. The missing items are also written once to the Worker's logs.
+
+A [Worker Preview](https://developers.cloudflare.com/workers/configuration/previews/) is the usual place to meet this page: previews do not inherit the top-level bindings, so each binding has to be repeated in the `previews` block of the Wrangler configuration.
+
 > AT Protocol (Atmosphere) login needs **no client secret** — it is a public OAuth client. Enable it either by setting `ATPROTO_ENABLED` truthy (a per-deployment switch) **or** through the `createStartupAPI` factory (see [AT Protocol / Atmosphere](#at-protocol--atmosphere-atproto) below). A factory `atproto: { enabled: false }` overrides the env flag, so a deployment can force it off.
 
 > Environment variables hold only credentials/secrets (OAuth client IDs and all secrets) plus the per‑deployment values `ORIGIN_URL`, `AUTH_ORIGIN`, `USERS_PATH`, `ADMIN_IDS`, and `ENVIRONMENT`. **All other configuration — OAuth scopes, Patreon campaign id, the access policy, entitlement freshness — is passed to the `createStartupAPI` factory** (see [Access policy & provider entitlements](#access-policy--provider-entitlements)).
