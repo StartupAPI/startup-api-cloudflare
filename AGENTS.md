@@ -132,6 +132,7 @@ This package handles login, sessions, accounts and billing for every app built o
 - Never return secret columns from list or display methods (`CredentialDO.list()` strips them).
 - Refresh provider tokens only through `getValidAccessToken` (`src/entitlements/tokenManager.ts`). It runs one refresh at a time per credential, writes back only the token columns, and discards tokens only when the provider answers `invalid_grant`. Don't call a provider's `refreshToken` directly, and don't write refreshed tokens with `CredentialDO.put()`, which replaces the whole row.
 - When adding encrypted data, make sure the key rotation tooling re-encrypts it too.
+- Deleting a user or an account is a checked sequence (`UserDO.delete`, `AccountDO.delete`): each step succeeds or the deletion throws before anything is wiped, so it can be retried. Never catch and log a failed step there, and remove an index row (`SystemDO`) only after the object itself is gone. After the wipe the object keeps a marker (`src/storage/deleted.ts`) and refuses writes: a new method that writes to a UserDO or AccountDO must call `assertLive()` (or check `gone`), and a new check for "does this user exist" must use `UserDO.exists()`, since a wiped object gets an empty profile row again.
 
 ### Secrets and crypto
 

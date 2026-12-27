@@ -1,5 +1,6 @@
 import { DEFAULT_USERS_PATH } from '../usersPath';
 import { DurableObject } from 'cloudflare:workers';
+import { deleteR2Prefix, isMarkedDeleted, markDeleted } from './deleted';
 import { initPlans } from '../billing/plansConfig';
 import { Plan } from '../billing/Plan';
 import { MockPaymentEngine } from '../billing/PaymentEngine';
@@ -110,9 +111,15 @@ export class AccountDO extends DurableObject {
       if (!invitationColumns.has(column)) this.sql.exec(`ALTER TABLE invitations ADD COLUMN ${column} ${type}`);
     }
 
-    // Ensure the single row exists
-    this.sql.exec('INSERT OR IGNORE INTO account_info (id, plan) VALUES (1, "free")');
+    // Ensure the single row exists (a deleted account has none).
+    this.gone = isMarkedDeleted(this.sql);
+    if (!this.gone) this.sql.exec('INSERT OR IGNORE INTO account_info (id, plan) VALUES (1, "free")');
   }
+
+  /** True once this account's data was deleted (see `src/storage/deleted.ts`). */
+  private gone = false;
+  /** True while `delete()` runs. */
+  private deleting = false;
 
   async getImage(key: string): Promise<{ value: ArrayBuffer; mime_type: string } | null> {
     const r2Key = `account/${this.ctx.id.toString()}/${key}`;
@@ -125,10 +132,17 @@ export class AccountDO extends DurableObject {
   }
 
   async storeImage(key: string, value: ArrayBuffer, mime_type: string): Promise<{ success: boolean }> {
+    // An upload that was in flight while the account was deleted must not put a public image back.
+    if (this.gone || this.deleting) throw new Error('This account was deleted');
     const r2Key = `account/${this.ctx.id.toString()}/${key}`;
     await this.env.IMAGE_STORAGE.put(r2Key, value, {
       httpMetadata: { contentType: mime_type },
     });
+    // The deletion may have started while the upload was being written, after it listed the images.
+    if (this.gone || this.deleting) {
+      await this.env.IMAGE_STORAGE.delete(r2Key);
+      throw new Error('This account was deleted');
+    }
     return { success: true };
   }
 
@@ -156,6 +170,7 @@ export class AccountDO extends DurableObject {
   }
 
   async updateInfo(data: Record<string, any>): Promise<{ success: boolean }> {
+    if (this.gone || this.deleting) throw new Error('This account was deleted');
     try {
       const validatedData = AccountInfoSchema.partial().parse(data);
       const updates: string[] = [];
@@ -524,28 +539,37 @@ export class AccountDO extends DurableObject {
     return { success: true };
   }
 
+  /**
+   * Delete the account. Every member is told first, so nobody keeps a membership of an account that
+   * is gone; if one can't be reached the deletion stops with an error and nothing is wiped, so
+   * deleting again retries. Then the images (every page of them), then storage, then the marker.
+   */
   async delete(): Promise<{ success: boolean }> {
-    // Get all members to notify their UserDOs
-    const members = Array.from(this.sql.exec('SELECT user_id FROM members'));
-    for (const member of members as any[]) {
-      try {
-        const userStub = this.env.USER.get(this.env.USER.idFromString(member.user_id));
-        await userStub.deleteMembership(this.ctx.id.toString());
-      } catch (_e) {
-        console.error(`Failed to notify UserDO ${member.user_id} of account deletion`, _e);
+    this.deleting = true;
+    try {
+      const members = Array.from(this.sql.exec('SELECT user_id FROM members')) as { user_id: string }[];
+      let failed = 0;
+      for (const member of members) {
+        try {
+          const userStub = this.env.USER.get(this.env.USER.idFromString(member.user_id));
+          await userStub.deleteMembership(this.ctx.id.toString());
+        } catch (_e) {
+          failed++;
+          console.error(`Failed to notify UserDO ${member.user_id} of account deletion`, _e);
+        }
       }
-    }
+      if (failed > 0) {
+        throw new Error(`Could not remove ${failed} member(s) from the account. The account was not deleted; try again.`);
+      }
 
-    // Delete all account images from R2
-    const prefix = `account/${this.ctx.id.toString()}/`;
-    const listed = await this.env.IMAGE_STORAGE.list({ prefix });
-    const keys = listed.objects.map((o) => o.key);
-    if (keys.length > 0) {
-      await this.env.IMAGE_STORAGE.delete(keys);
-    }
+      await deleteR2Prefix(this.env.IMAGE_STORAGE, `account/${this.ctx.id.toString()}/`);
 
-    // Wipe all Durable Object storage
-    await this.ctx.storage.deleteAll();
+      await this.ctx.storage.deleteAll();
+      this.gone = true;
+      markDeleted(this.sql);
+    } finally {
+      this.deleting = false;
+    }
 
     return { success: true };
   }
