@@ -59,7 +59,7 @@ import { resolveUserFeatures, resolveAnonymousFeatures, enabledIds, deltaTokens 
 import { FeatureDeliverySchema } from './schemas/feature';
 import { verifiedCurrentAccount } from './accounts/membership';
 import { withFrameProtection } from './frameProtection';
-import { checkRequiredConfiguration, notConfiguredResponse, originNotAllowedResponse } from './configCheck';
+import { checkRequiredConfiguration, notConfiguredResponse } from './configCheck';
 
 const DEFAULT_CRON_SCHEDULE = '0 */6 * * *';
 const DEFAULT_ENTITLEMENT_TTL_MS = 15 * 60 * 1000;
@@ -569,12 +569,14 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
         originBase = new URL(resolved);
         // Checked here because the URL is only known now; ORIGIN_URL is checked with the rest of the
         // required configuration. Through a service binding nothing travels over the network.
+        // The option is the app's own code, so this is not the "not fully configured" page: the
+        // request is refused, and the log says why. What the option throws is the app's to handle.
         if (!env.ORIGIN && !isAllowedOriginUrl(originBase)) {
           if (!insecureOriginLogged) {
             insecureOriginLogged = true;
-            console.error('[config] The origin option returned a URL that is not https:. Refusing to send requests to it.');
+            console.error('[origin] The origin option returned a URL that is not https:. Refusing to send requests to it.');
           }
-          return originNotAllowedResponse(env);
+          return new Response('Bad Gateway', { status: 502 });
         }
       }
 

@@ -87,9 +87,42 @@ describe('the origin is reached over https only', () => {
     const testEnv = { ...env, ORIGIN_URL: '', ORIGIN: undefined, ORIGIN_SECRET: SECRET };
     for (const path of ['/page', '/raw/file', '/members']) {
       const res = await fetchWith(path, testEnv, config);
-      expect(res.status, path).toBe(500);
-      expect(await res.text()).toMatch(/class="missing">.*?Origin over https/);
+      // The option is the app's own code: a plain refusal, not the "not fully configured" page.
+      expect(res.status, path).toBe(502);
+      const body = await res.text();
+      expect(body).toBe('Bad Gateway');
+      expect(body).not.toContain('origin.example.net');
     }
+    expect(network).not.toHaveBeenCalled();
+    // Startup API's own pages are not taken down by it.
+    expect((await fetchWith('/users/', testEnv, config)).status).not.toBe(500);
+  });
+
+  it('with the origin option set, a leftover http ORIGIN_URL is not checked: nothing reads it', async () => {
+    const network = spyNetwork();
+    const testEnv = { ...env, ORIGIN_URL: 'http://old.example.net', ORIGIN: undefined, ORIGIN_SECRET: SECRET };
+    const res = await fetchWith('/page', testEnv, { origin: () => 'https://origin.example.net' });
+    expect(res.status).toBe(200);
+    expect(new URL((network.mock.calls[0][0] as Request).url).origin).toBe('https://origin.example.net');
+    // And when the option hands that same URL back, it is refused like any other.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    network.mockClear();
+    const refused = await fetchWith('/page', testEnv, { origin: ({ env: e }: any) => String(e.ORIGIN_URL) });
+    expect(refused.status).toBe(502);
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  it('what the origin option throws, or an invalid URL from it, sends nothing', async () => {
+    const network = spyNetwork();
+    const testEnv = { ...env, ORIGIN_URL: '', ORIGIN: undefined, ORIGIN_SECRET: SECRET };
+    await expect(fetchWith('/page', testEnv, { origin: () => 'origin.example.net' })).rejects.toThrow();
+    await expect(
+      fetchWith('/page', testEnv, {
+        origin: () => {
+          throw new Error('lookup failed');
+        },
+      }),
+    ).rejects.toThrow('lookup failed');
     expect(network).not.toHaveBeenCalled();
   });
 
@@ -101,7 +134,7 @@ describe('the origin is reached over https only', () => {
       { ...env, ORIGIN_URL: 'https://fixed.example.org', ORIGIN: undefined },
       { origin: () => 'http://other.example.org' },
     );
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(502);
     expect(network).not.toHaveBeenCalled();
   });
 

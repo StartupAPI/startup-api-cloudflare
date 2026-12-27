@@ -36,25 +36,18 @@ const ORIGIN_HTTPS_SETTING = 'an https:// origin URL (http:// only to localhost)
 
 /**
  * ORIGIN_URL must be `https:` when requests travel to it over the network. With an ORIGIN service
- * binding they don't (the URL only addresses the request), and with the `origin` option the URL is
- * known per request, where `originNotAllowedResponse` covers it. No ORIGIN_URL at all is the "Origin"
- * item's business, not this one's.
+ * binding they don't (the URL only addresses the request). With the `origin` option ORIGIN_URL is not
+ * used at all: the option is the app's own code and decides the origin, so nothing about it is
+ * reported on this page (a URL it returns that is not `https:` is refused per request, with a 502).
+ * No ORIGIN_URL at all is the "Origin" item's business, not this one's.
  */
-function originUrlAllowed(env: Partial<StartupAPIEnv>): boolean {
-  if (env.ORIGIN || !env.ORIGIN_URL) return true;
+function originUrlAllowed(env: Partial<StartupAPIEnv>, hasOriginResolver: boolean): boolean {
+  if (hasOriginResolver || env.ORIGIN || !env.ORIGIN_URL) return true;
   try {
     return isAllowedOriginUrl(new URL(env.ORIGIN_URL));
   } catch (_e) {
     return false;
   }
-}
-
-/** The page for an origin URL, chosen per request by the `origin` option, that is not `https:`. */
-export function originNotAllowedResponse(env: StartupAPIEnv): Response {
-  const items = checkRequiredConfiguration(env, true).map((item) =>
-    item.setting === ORIGIN_HTTPS_SETTING ? { ...item, ok: false } : item,
-  );
-  return notConfiguredResponse(items);
 }
 
 export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver: boolean): RequiredItem[] {
@@ -81,7 +74,7 @@ export function checkRequiredConfiguration(env: StartupAPIEnv, hasOriginResolver
       setting: ORIGIN_HTTPS_SETTING,
       purpose: 'Requests to your application are encrypted on the way.',
       docs: 'origin-security-what-each-option-protects',
-      ok: originUrlAllowed(e),
+      ok: originUrlAllowed(e, hasOriginResolver),
     },
     {
       label: 'Session secret',
