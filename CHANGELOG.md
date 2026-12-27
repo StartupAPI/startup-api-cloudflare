@@ -12,10 +12,12 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 - A login from a browser that already holds a session ends that session. Before, logging in again, linking another login method, or logging in during impersonation replaced the cookie and left the old session alive on the server, where a copy of the old cookie kept working until it expired.
 - Logout reports a session it could not end. When deleting the session on the server failed, logout cleared the cookie and redirected as if it had worked. It now tries twice, and if the session is still there it answers with status `500` and a page that says so. The cookies are cleared either way.
 - An access policy with a Patreon entitlement requirement (`active_patron`, `benefit` or `tier`) now needs `providers.patreon.campaignId`. Without a campaign id, memberships of every campaign were read, so an active pledge to any creator on Patreon satisfied an `active_patron` rule. `createStartupAPI` now throws when such a requirement is configured without one.
+- Open invitations are limited per plan. An account admin could create invitations without end; each is a stored row and a working link. A plan now has `max_open_invitations`, which defaults to its `max_members`: past it, creating an invitation answers `409` until one is accepted, revoked or expires. The count and the insert happen together in the account, so parallel requests can't pass the limit. The invitation log keeps the latest 200 rows and every open invitation; older rows that are no longer open are removed.
 
 ### Upgrade notes
 
 - An origin that read `__Host-session_id` (or the older `session_id`) from the `Cookie` header no longer receives it. Use the `X-StartupAPI-User-Id` and related headers, which are the supported way to identify the visitor. Nobody is logged out.
+- An account that already has more open invitations than its plan's `max_open_invitations` (by default `max_members`) keeps them, and they still work. It can't create another until it is back under the limit. To allow more, set `max_open_invitations` on the plan.
 - **Breaking:** if your access policy has a Patreon `entitlement` requirement and you have not set `providers.patreon.campaignId`, the worker throws at start and the deploy fails. Set it before upgrading; the README section "Finding your Patreon campaign id" shows where to get it. Nobody is logged out. Members of other creators' campaigns, who passed an `active_patron` rule before, lose that access the next time their entitlements are refreshed.
 
 ## 0.14.0

@@ -90,6 +90,7 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
   - I10 Every state-changing request under `USERS_PATH` passes the cross-origin check, and no response there can be framed. Enforced: `src/handlers/csrf.ts` `rejectCrossOrigin`, `withFrameProtection`.
   - I11 Markup is built only with `safeHtml`. Enforced: `src/safeHtml.ts`; lint rules in `eslint.config.mjs`.
   - I12 Request bodies are validated with strict schemas for that caller, and read with a size cap. Enforced: `src/schemas/**`, `src/limitedBody.ts`.
+  - I29 An account has at most its plan's `max_open_invitations` open invitations, and its invitation log is bounded. The count and the insert are one step in the AccountDO. Enforced: `AccountDO.createInvitation`, `Plan.max_open_invitations`; `test/invitation_limits.spec.ts`.
 - sinks: AccountDO and UserDO writes, R2 image writes
 
 ### S4 Admin dashboard

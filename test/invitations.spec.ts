@@ -14,6 +14,7 @@ beforeAll(async () => {
     plans: [
       { slug: 'free', name: 'Free' },
       { slug: 'team', name: 'Team', max_members: 3 },
+      { slug: 'roomy', name: 'Roomy', max_members: 10 },
     ],
   });
   // Load the configured plans now: an AccountDO constructed first would install the defaults.
@@ -117,7 +118,7 @@ describe('keeping track of who was invited', () => {
 
   it('takes an optional name and email, and refuses bad values', async () => {
     const admin = await user('Admin');
-    const accountId = await account('team', admin.id);
+    const accountId = await account('roomy', admin.id);
 
     const tooLong = await createInvite(accountId, admin.cookie, { name: 'x'.repeat(101) });
     expect(tooLong.status).toBe(400);
@@ -156,7 +157,7 @@ describe('keeping track of who was invited', () => {
 
     const accepted = new URL(((await (await createInvite(accountId, admin.cookie, { name: 'Dana' })).json()) as any).url).pathname;
     await createInvite(accountId, admin.cookie, { name: 'Lee' });
-    await stub.createInvitation(0, admin.id, -1000, { name: 'Sam' });
+    await stub.createInvitation(0, admin.id, -1000, { name: 'Sam' }, 3);
     expect((await send(accepted, { method: 'POST', cookie: guest.cookie, headers: { Origin: 'http://example.com' } })).status).toBe(303);
 
     const invites = await list(accountId, admin.cookie);
@@ -383,7 +384,7 @@ describe('the invitation link', () => {
 
     it("lists an expired link as expired, even when its creator can't invite any more", async () => {
       const { other, stub } = await twoAdmins();
-      await stub.createInvitation(0, other.id, -1000, { name: 'Late' });
+      await stub.createInvitation(0, other.id, -1000, { name: 'Late' }, 3);
       await runInDurableObject(stub, (instance: any) => {
         instance.sql.exec('DELETE FROM members WHERE user_id = ?', other.id);
       });

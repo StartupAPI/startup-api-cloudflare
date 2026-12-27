@@ -35,10 +35,16 @@ const CreateInvitationSchema = z
   })
   .strict();
 
-/** Most members the account's plan allows. Read in the worker, where the configured plans live. */
-async function maxMembersFor(env: StartupAPIEnv, accountId: string): Promise<number> {
+/** The account's plan limits. Read in the worker, where the configured plans live. */
+async function planLimitsFor(env: StartupAPIEnv, accountId: string): Promise<{ maxMembers: number; maxOpenInvitations: number }> {
   const { plan } = await env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId)).getFeatureContext();
-  return (plan ? Plan.get(plan)?.max_members : undefined) ?? 1;
+  const configured = plan ? Plan.get(plan) : undefined;
+  return { maxMembers: configured?.max_members ?? 1, maxOpenInvitations: configured?.max_open_invitations ?? 1 };
+}
+
+/** Most members the account's plan allows. */
+async function maxMembersFor(env: StartupAPIEnv, accountId: string): Promise<number> {
+  return (await planLimitsFor(env, accountId)).maxMembers;
 }
 
 function inviteUrl(env: StartupAPIEnv, url: URL, usersPath: string, accountId: string, token: string): string {
@@ -84,10 +90,25 @@ export async function handleAccountInvitations(
       const message = e instanceof z.ZodError ? e.issues.map((issue) => issue.message).join('; ') : 'Invalid request';
       return new Response(message, { status: 400 });
     }
-    if ((await maxMembersFor(env, accountId)) <= 1) {
+    const limits = await planLimitsFor(env, accountId);
+    if (limits.maxMembers <= 1) {
       return new Response("This account's plan doesn't allow additional members", { status: 403 });
     }
-    const invite = await accountStub.createInvitation(input.role, user.id, INVITATION_TTL_MS, { name: input.name, email: input.email });
+    // The count and the insert happen together in the account, so parallel requests can't pass the limit.
+    const invite = await accountStub.createInvitation(
+      input.role,
+      user.id,
+      INVITATION_TTL_MS,
+      { name: input.name, email: input.email },
+      limits.maxOpenInvitations,
+    );
+    if ('limit' in invite) {
+      return new Response(
+        `This account already has ${invite.open} open invitations, the most its plan allows (${invite.limit}). ` +
+          'Revoke one, or wait for one to be accepted or to expire.',
+        { status: 409 },
+      );
+    }
     return Response.json(
       {
         id: invite.id,

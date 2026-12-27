@@ -48,6 +48,10 @@ export type InvitationRecord = {
 export class AccountDO extends DurableObject {
   static ROLE_USER = 0;
   static ROLE_ADMIN = 1;
+  /** Open invitations allowed when the caller names no limit (a single-user plan's). */
+  static DEFAULT_MAX_OPEN_INVITATIONS = 1;
+  /** How many invitations the log keeps and the list shows. */
+  static INVITATION_LOG_SIZE = 200;
 
   sql: SqlStorage;
   paymentEngine: MockPaymentEngine;
@@ -307,15 +311,22 @@ export class AccountDO extends DurableObject {
     createdBy: string,
     ttlMs: number,
     invitee: { name?: string | null; email?: string | null } = {},
-  ): Promise<{ id: string; token: string; role: number; expires_at: number }> {
+    maxOpen: number = AccountDO.DEFAULT_MAX_OPEN_INVITATIONS,
+  ): Promise<{ id: string; token: string; role: number; expires_at: number } | { limit: number; open: number }> {
     const token = randomToken(32);
     const id = randomToken(9);
+    const tokenHash = await sha256Hex(token);
+    // From here to the insert nothing is awaited, so concurrent requests can't each count the same
+    // free slot and go over the limit together.
     const now = Date.now();
     const expiresAt = now + ttlMs;
+    const open = this.countOpenInvitations(now);
+    if (open >= maxOpen) return { limit: maxOpen, open };
+    this.pruneInvitationLog();
     this.sql.exec(
       'INSERT INTO invitations (id, token_hash, role, created_by, created_at, expires_at, invitee_name, invitee_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       id,
-      await sha256Hex(token),
+      tokenHash,
       role,
       createdBy,
       now,
@@ -326,17 +337,50 @@ export class AccountDO extends DurableObject {
     return { id, token, role, expires_at: expiresAt };
   }
 
+  /** Invitations that still work: not accepted, revoked or expired, and made by someone who can still invite. */
+  private countOpenInvitations(now: number): number {
+    const rows = Array.from(
+      this.sql.exec('SELECT created_by FROM invitations WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > ?', now),
+    ) as { created_by: string | null }[];
+    return rows.filter((row) => this.creatorCanStillInvite(row.created_by)).length;
+  }
+
+  /**
+   * Keep the table from growing without end: an admin can create and revoke invitations for ever. The
+   * list shows the latest {@link AccountDO.INVITATION_LOG_SIZE}; older rows that are no longer open
+   * can never be seen again, so they are removed. An open invitation is never removed.
+   */
+  private pruneInvitationLog(): void {
+    this.sql.exec(
+      `DELETE FROM invitations
+       WHERE (used_at IS NOT NULL OR revoked_at IS NOT NULL OR expires_at <= ?)
+         AND id NOT IN (SELECT id FROM invitations ORDER BY created_at DESC LIMIT ?)`,
+      Date.now(),
+      AccountDO.INVITATION_LOG_SIZE,
+    );
+  }
+
   /**
    * The log of invitations, newest first (the latest 200), without the secrets: pending, accepted,
-   * revoked and expired ones, so an admin can see who joined and who hasn't. Rows are never deleted.
+   * revoked and expired ones, so an admin can see who joined and who hasn't. Rows older than the
+   * latest 200 are removed once they are no longer open.
    */
   async listInvitations(): Promise<InvitationRecord[]> {
     const now = Date.now();
-    return Array.from(
+    // Open invitations first, so one that still works is always listed (and can be revoked), however
+    // many newer rows there are; then the result is put back in order, newest first.
+    const rows = Array.from(
       this.sql.exec(
-        'SELECT id, role, created_by, created_at, expires_at, used_by, used_at, revoked_by, revoked_at, invitee_name, invitee_email FROM invitations ORDER BY created_at DESC LIMIT 200',
+        `SELECT id, role, created_by, created_at, expires_at, used_by, used_at, revoked_by, revoked_at, invitee_name, invitee_email
+         FROM invitations
+         ORDER BY (used_at IS NULL AND revoked_at IS NULL AND expires_at > ?) DESC, created_at DESC
+         LIMIT ?`,
+        now,
+        AccountDO.INVITATION_LOG_SIZE,
       ),
-    ).map((row: any) => ({
+    ) as any[];
+    rows.sort((a, b) => b.created_at - a.created_at);
+    return rows.map((row: any) => ({
       id: row.id,
       role: row.role,
       name: row.invitee_name ?? null,

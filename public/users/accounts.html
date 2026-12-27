@@ -169,7 +169,8 @@
               the account, including you. Invite as an admin only someone you trust with the whole account.
             </p>
           </div>
-          <button type="button" id="create-invite-btn">Create invite link</button>
+          <button type="button" id="create-invite-btn" aria-describedby="invite-limit">Create invite link</button>
+          <p id="invite-limit" style="margin: 0.5rem 0 0 0; color: var(--text-faint)" hidden></p>
           <div id="new-invite" class="form-group" style="margin-top: 1rem" hidden>
             <label for="new-invite-url" id="new-invite-label">Invite link (shown once)</label>
             <input type="text" id="new-invite-url" readonly />
@@ -226,6 +227,8 @@
       let memberNames = new Map();
       /** Id of the invitation whose link is on show in the "shown once" box, if any. */
       let shownInviteId = null;
+      /** Most invitations the account's plan lets it have open at once. */
+      let maxOpenInvitations = 1;
       let currentUserId = null;
       let initialAccountInfo = {};
       let isInitialLoad = true;
@@ -564,6 +567,7 @@
         const canManage = currentUserRole === 1 || document.body.dataset.isAdmin === 'true';
         section.hidden = !(canManage && plan && plan.max_members > 1);
         if (section.hidden) return;
+        maxOpenInvitations = plan.max_open_invitations || plan.max_members;
 
         // Inviting an admin hands over full control of the account: say so before the link is made.
         const roleSelect = document.getElementById('invite-role');
@@ -657,6 +661,15 @@
           const res = await fetch(`${API_BASE}/me/accounts/${currentAccountId}/invitations`);
           if (!res.ok) throw new Error('Failed to load invitations');
           const invites = await res.json();
+          // The server enforces the limit; this only says so before the button is pressed.
+          const open = invites.filter((invite) => invite.status === 'pending').length;
+          const limitNote = document.getElementById('invite-limit');
+          const atLimit = open >= maxOpenInvitations;
+          document.getElementById('create-invite-btn').disabled = atLimit;
+          limitNote.hidden = false;
+          limitNote.textContent = atLimit
+            ? `${open} of ${maxOpenInvitations} invitations are open, the most this account's plan allows. Revoke one, or wait for one to be accepted or to expire.`
+            : `${open} of ${maxOpenInvitations} invitations open.`;
           list.replaceChildren();
           if (invites.length === 0) {
             const empty = document.createElement('li');

@@ -829,19 +829,22 @@ Every user gets a personal account at signup. Whether an account can have more m
 createStartupAPI({
   plans: [
     { slug: 'free', name: 'Free' }, // max_members: 1
-    { slug: 'team', name: 'Team', max_members: 10 },
+    { slug: 'team', name: 'Team', max_members: 10 }, // max_open_invitations: 10
+    { slug: 'agency', name: 'Agency', max_members: 50, max_open_invitations: 10 },
   ],
 });
 ```
 
+A plan also limits how many invitations an account can have **open** (not yet accepted, revoked or expired) at one time: `max_open_invitations`, which defaults to `max_members`. At the limit, creating another one answers `409` until one is accepted, revoked or expires. The accounts page shows how many are open and disables the button at the limit. The limit can't be turned off; a value that is not a whole positive number falls back to the default.
+
 On a plan that allows more than one member, account admins invite people from the accounts page (`/users/accounts`). An invitation is a single-use link that expires after 7 days. The person opens it, logs in if needed, and confirms **Join**; following the link alone never adds anyone, and joining stops at the plan's limit. Only a hash of the link's secret is stored. An invitation works only while the admin who made it is still an admin of the account (or a system admin): removing or demoting an admin revokes their pending invitations. Deleting a user removes them from every account they belong to, the same way; an account they leave with no members stays, for a system admin to delete. Account admins can't add people directly; system admins (`ADMIN_IDS`) can, through the admin dashboard or API, regardless of the plan limit.
 
-| Method   | Path (under `/users/api/`)                               | Who                         | Does                                                                                                                                                                          |
-| -------- | -------------------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST`   | `me/accounts/:id/invitations` `{ name?, email?, role? }` | Account admin, system admin | Create a link for the named person (`role` 0 member, 1 admin): `{ id, url, name, email, role, expires_at }`                                                                   |
-| `GET`    | `me/accounts/:id/invitations`                            | Account admin, system admin | Every invitation (no links), each with `name`, `email`, `status` (`pending`, `accepted`, `revoked` or `expired`), `accepted_by`, `accepted_at`, `revoked_by` and `revoked_at` |
-| `DELETE` | `me/accounts/:id/invitations/:inviteId`                  | Account admin, system admin | Revoke a pending invitation. It stays in the list as `revoked`; nothing is removed (`409` if it is not pending)                                                               |
-| `POST`   | `me/accounts/:id/members` `{ user_id, role }`            | System admin                | Add a member directly                                                                                                                                                         |
+| Method   | Path (under `/users/api/`)                               | Who                         | Does                                                                                                                                                                                                       |
+| -------- | -------------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST`   | `me/accounts/:id/invitations` `{ name?, email?, role? }` | Account admin, system admin | Create a link for the named person (`role` 0 member, 1 admin): `{ id, url, name, email, role, expires_at }`. `409` at the plan's limit of open invitations                                                 |
+| `GET`    | `me/accounts/:id/invitations`                            | Account admin, system admin | The latest 200 invitations and every open one (no links), each with `name`, `email`, `status` (`pending`, `accepted`, `revoked` or `expired`), `accepted_by`, `accepted_at`, `revoked_by` and `revoked_at` |
+| `DELETE` | `me/accounts/:id/invitations/:inviteId`                  | Account admin, system admin | Revoke a pending invitation. It stays in the list as `revoked` (`409` if it is not pending)                                                                                                                |
+| `POST`   | `me/accounts/:id/members` `{ user_id, role }`            | System admin                | Add a member directly                                                                                                                                                                                      |
 
 `name` and `email` are both optional. They are the inviting admin's own note of who each link is for, so the list shows who has accepted and who hasn't. No email is sent, and the link works for whoever opens it: the note is not checked against the person who accepts.
 
