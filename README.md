@@ -254,13 +254,13 @@ Every provider logs users in with OAuth 2.0, but providers differ in which prote
 | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | :-------: | :---------: | :-------: | :-------: |
 | [Authorization code flow](https://www.rfc-editor.org/rfc/rfc6749#section-4.1)      | Tokens never pass through the browser's address bar                              |    ✅     |     ✅      |    ✅     |    ✅     |
 | [`state` bound to the browser](https://www.rfc-editor.org/rfc/rfc9700#section-4.7) | A login started by someone else being finished in your browser (login CSRF)      |    ✅     |     ✅      |    ✅     |    ✅     |
-| [PKCE](https://www.rfc-editor.org/rfc/rfc7636)                                     | A stolen or planted authorization code being redeemed                            |    ✅     |  🟡 [#168]  | 🟡 [#168] |    ➖     |
+| [PKCE](https://www.rfc-editor.org/rfc/rfc7636)                                     | A stolen or planted authorization code being redeemed                            |    ✅     |     ✅      |    ✅     |    ➖     |
 | [Issuer check (`iss`)](https://www.rfc-editor.org/rfc/rfc9207)                     | A response from one login server being accepted as another's (mix-up)            |    ✅     |  🟡 [#168]  |    ➖     |    ➖     |
 | [Pushed authorization requests (PAR)](https://www.rfc-editor.org/rfc/rfc9126)      | Login request parameters being read or changed in the browser                    |    ✅     |     ➖      |    ➖     |    ➖     |
 | [DPoP](https://www.rfc-editor.org/rfc/rfc9449)                                     | A stolen token being used by anyone but the holder of our key                    |    ✅     | 🟡 ¹ [#168] |    ➖     |    ➖     |
 | [Token revocation](https://www.rfc-editor.org/rfc/rfc7009)                         | A removed login or deleted user leaving a working grant behind                   |    🟡     |     ✅      |    ✅     |    ➖     |
 | [Token refresh](https://www.rfc-editor.org/rfc/rfc6749#section-6)                  | Access tokens having to live long, or users having to log in again to renew them |   ✅ ²    |    ✅ ²     |   ✅ ²    |    ✅     |
-| **In use / offered**                                                               |                                                                                  | **7 / 8** |  **4 / 7**  | **4 / 5** | **3 / 3** |
+| **In use / offered**                                                               |                                                                                  | **7 / 8** |  **5 / 7**  | **5 / 5** | **3 / 3** |
 
 ¹ Google binds refresh tokens only; its access tokens stay plain bearer tokens. This matters only when StartupAPI keeps Google's refresh token, which is with `apiAccess`.
 
@@ -278,7 +278,7 @@ The [test login](#testing-without-a-provider) is not in these tables: it proves 
 Reading the table:
 
 - **atproto** offers the full set that current OAuth guidance asks for, because its [OAuth profile](https://atproto.com/specs/oauth) makes PKCE, PAR and DPoP mandatory, and StartupAPI uses all of it. Revocation at the user's server is not called yet.
-- **Google** offers PKCE, the issuer check and, since October 2026, DPoP for refresh tokens. **Twitch** offers PKCE. Using them is tracked in [#168]. Until then these logins rest on the client secret and the `state` check, which is the baseline the OAuth 2.0 specification requires.
+- **Google** and **Twitch** logins use PKCE. Google also offers the issuer check and, since October 2026, DPoP for refresh tokens; using those is tracked in [#168].
 - **Patreon** offers only the baseline, and StartupAPI uses all of it.
 
 **How tokens are refreshed.** Stored tokens are refreshed when one is needed and has expired. Today that is Patreon's, for entitlement checks. Every provider goes through the same code path; atproto adds a DPoP proof signed with the stored key and sends the request to the account's own server.

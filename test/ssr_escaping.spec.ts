@@ -39,10 +39,10 @@ describe('server-rendered pages escape user-controlled values', () => {
     await stub.updateProfile({ name: XSS_NAME, email: `"><svg onload=alert(1)>` });
     await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).put({
       user_id: id.toString(),
-      subject_id: 'did:plc:xss',
+      subject_id: 'did:plc:xssaaaaaaaaaaaaaaaaaaaaa',
       profile_data: { handle: XSS_HANDLE },
     });
-    await stub.addCredential('atproto', 'did:plc:xss');
+    await stub.addCredential('atproto', 'did:plc:xssaaaaaaaaaaaaaaaaaaaaa');
 
     const res = await SELF.fetch('http://example.com/users/profile', { headers: { Cookie: await sessionCookie(id) } });
     const html = await res.text();

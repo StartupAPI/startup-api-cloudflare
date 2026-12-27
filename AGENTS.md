@@ -83,7 +83,8 @@ This package handles login, sessions, accounts and billing for every app built o
 
 ### Authentication and sessions
 
-- Every OAuth/OIDC flow must bind `state` to the browser (encrypted HttpOnly cookie, compared on callback before the code is exchanged) and use PKCE where the provider supports it.
+- Every OAuth/OIDC flow must bind `state` to the browser (encrypted HttpOnly cookie, compared on callback before the code is exchanged) and use PKCE where the provider supports it. A classic provider turns PKCE on with `usesPkce` (`OAuthProvider`). Nothing in a callback is acted on or shown, its `error` included, before `state` matched.
+- A login server or PDS found from user input proves only what the protocol makes it prove (for atproto, the DID). Its other claims (email, `emailConfirmed`, handle, display name) are type-checked and stored as claims: an email as unverified, a handle only when it resolves back to the DID. Check a handle or DID with `normalizeHandle` / `isValidDid` before building a URL from it.
 - When a provider also supports pushed authorization requests (PAR), use them. When it supports DPoP and we keep its tokens, bind the tokens with DPoP and store the key encrypted with them (`dpop_key`). atproto requires all three; see `AtprotoProvider`.
 - The README table "Login security by provider" states which protections each provider offers and which we use. Update it in the same change when you add a provider, adopt a protection, or find that a provider's published metadata has changed.
 - Never log a user in as an identity the provider didn't prove. For atproto, verify the token's `sub` resolves to an identity whose authorization server is the issuer that issued it.
@@ -109,7 +110,7 @@ This package handles login, sessions, accounts and billing for every app built o
 - Check every place that shows user-, account- or provider-controlled values against the rules in [Output and XSS](#output-and-xss) above: markup built with the `safeHtml` tag, `rawHtml()` only on constants, nothing interpolated into inline JavaScript, URLs built safely.
 - Serve user-uploaded content only as an allowlisted, browser-displayable type with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`. Never accept or serve SVG or HTML as an image.
 - Every response under the users path gets `frame-ancestors 'none'` and `X-Frame-Options: DENY`, added in one place (`withFrameProtection`, `src/frameProtection.ts`). The CSRF check trusts our own pages, so they must never be framable. Don't serve a framework page from anywhere else.
-- Redirect targets taken from input (`return_url`) must be checked to be same-origin.
+- Redirect targets taken from input (`return_url`) must be checked to be same-origin. Use `sameOriginReturnUrl` (`src/returnUrl.ts`), the one place that decides; a value it refuses is dropped, never passed on for the browser to interpret.
 
 ### Server-side requests
 

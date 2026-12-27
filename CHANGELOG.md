@@ -12,10 +12,18 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 - A login from a browser that already holds a session ends that session. Before, logging in again, linking another login method, or logging in during impersonation replaced the cookie and left the old session alive on the server, where a copy of the old cookie kept working until it expired.
 - Logout reports a session it could not end. When deleting the session on the server failed, logout cleared the cookie and redirected as if it had worked. It now tries twice, and if the session is still there it answers with status `500` and a page that says so. The cookies are cleared either way.
 - An access policy with a Patreon entitlement requirement (`active_patron`, `benefit` or `tier`) now needs `providers.patreon.campaignId`. Without a campaign id, memberships of every campaign were read, so an active pledge to any creator on Patreon satisfied an `active_patron` rule. `createStartupAPI` now throws when such a requirement is configured without one.
+- Google and Twitch logins now use PKCE (S256). The authorization code is only worth something together with a secret kept in this browser's encrypted flow cookie, so a code that leaks, or one planted in another browser, can't be redeemed.
+- An atproto email is never stored as verified. It comes from the account's PDS, which the account's owner chooses and can run, so its `emailConfirmed` proves nothing. A value that is not a string is not stored at all.
+- An atproto handle is shown and stored only when both sides agree: the DID document names it and the handle resolves back to that DID. Before, a DID document could name any handle (someone else's domain), and the handle the PDS reported was taken as it came.
+- The atproto callback checks `state` before it does anything else. An `error` and `error_description` in a link to the callback were shown on our error page without any flow having been started; they are now shown only when they answer the flow this browser started, and shortened.
+- Handles and DIDs are checked on the server before any request is built from them. A handle is a DNS name and nothing more (no port, path, userinfo or IP address), `did:plc` has its fixed form, and a `did:web` host is a plain DNS name. This also applies to the DID a handle resolves to and to the account an authorization server returns.
+- `return_url` is checked in one place, and a value the URL parser refuses is dropped. After a login or logout, a value such as `//[x` that failed to parse was sent to the browser as it was if it started with `/`.
 
 ### Upgrade notes
 
 - An origin that read `__Host-session_id` (or the older `session_id`) from the `Cookie` header no longer receives it. Use the `X-StartupAPI-User-Id` and related headers, which are the supported way to identify the visitor. Nobody is logged out.
+- A Google or Twitch login that was started before the upgrade and finishes after it (a window of at most 10 minutes) fails with a message to try again. Nobody is logged out.
+- atproto users keep their accounts and sessions. Their stored email is marked unverified at their next login, and a handle that does not resolve back to their account is no longer shown.
 - **Breaking:** if your access policy has a Patreon `entitlement` requirement and you have not set `providers.patreon.campaignId`, the worker throws at start and the deploy fails. Set it before upgrading; the README section "Finding your Patreon campaign id" shows where to get it. Nobody is logged out. Members of other creators' campaigns, who passed an `active_patron` rule before, lose that access the next time their entitlements are refreshed.
 
 ## 0.14.0
