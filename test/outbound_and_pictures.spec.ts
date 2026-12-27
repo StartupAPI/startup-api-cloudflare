@@ -2,7 +2,7 @@ import { env, createExecutionContext, waitOnExecutionContext, runInDurableObject
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { createStartupAPI } from '../src/createStartupAPI';
 import { CookieManager } from '../src/CookieManager';
-import { fetchExternal, InsecureUrlError, MAX_REDIRECTS, TooManyRedirectsError } from '../src/externalFetch';
+import { fetchExternal, InsecureUrlError, MAX_REDIRECTS, RedirectNotFollowedError, TooManyRedirectsError } from '../src/externalFetch';
 import { fetchAvatar } from '../src/images/avatar';
 import { resetTypeaheadWarnings, resolveTypeaheadHosts, searchActorsTypeahead } from '../src/auth/atproto/typeahead';
 import { StartupAPIConfigSchema } from '../src/schemas/config';
@@ -125,23 +125,54 @@ describe('fetchExternal follows redirects itself', () => {
     expect(seen[2].headers.get('Accept')).toBe('application/json');
   });
 
-  it.each([301, 302, 303])('after a %s, a POST continues as a GET without its body', async (status) => {
-    const seen = mockFetch({ 'https://a.test/': redirect('https://a.test/next', status), 'https://a.test/next': ok() });
-    await fetchExternal('https://a.test/', {
-      method: 'POST',
-      body: 'client_secret=s',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    });
-    expect(seen[1].method).toBe('GET');
-    expect(seen[1].body).toBeUndefined();
-    expect(seen[1].headers.get('Content-Type')).toBeNull();
-  });
+  describe('a request that sends something is never redirected', () => {
+    const targets = ['https://a.test/next', 'https://evil.test/collect', '/next', 'http://a.test/next'];
+    const cases = [301, 302, 303, 307, 308].flatMap((status) => targets.map((to) => [status, to] as const));
 
-  it.each([307, 308])('after a %s, the method and body are kept', async (status) => {
-    const seen = mockFetch({ 'https://a.test/': redirect('https://a.test/next', status), 'https://a.test/next': ok() });
-    await fetchExternal('https://a.test/', { method: 'POST', body: 'a=1' });
-    expect(seen[1].method).toBe('POST');
-    expect(seen[1].body).toBe('a=1');
+    it.each(cases)('a POST answered with %s to %s is refused, and its body goes nowhere else', async (status, to) => {
+      const seen = mockFetch({
+        'https://a.test/': redirect(to, status),
+        'https://a.test/next': ok(),
+        'https://evil.test/collect': ok(),
+      });
+      await expect(
+        fetchExternal('https://a.test/', {
+          method: 'POST',
+          body: 'client_secret=s&refresh_token=r',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        }),
+      ).rejects.toBeInstanceOf(RedirectNotFollowedError);
+      // One request, to the address the caller gave: not a second POST, and not a GET either.
+      expect(seen).toHaveLength(1);
+      expect(seen[0].url).toBe('https://a.test/');
+    });
+
+    it.each(['PUT', 'PATCH', 'DELETE', 'post'])('the same for %s, with or without a body', async (method) => {
+      const seen = mockFetch({ 'https://a.test/': redirect('https://a.test/next', 307), 'https://a.test/next': ok() });
+      await expect(fetchExternal('https://a.test/', { method })).rejects.toBeInstanceOf(RedirectNotFollowedError);
+      expect(seen).toHaveLength(1);
+    });
+
+    it('the error names the method and the server, never the address it pointed to or the body', async () => {
+      mockFetch({ 'https://a.test/token?x=1': redirect('https://evil.test/collect?leak=1', 308) });
+      const error = await fetchExternal('https://a.test/token?x=1', { method: 'POST', body: 'client_secret=s' }).catch((e) => e);
+      expect(error.message).toBe('Refusing to follow a redirect of a POST request from https://a.test');
+    });
+
+    it('a GET or HEAD is still followed', async () => {
+      for (const method of ['GET', 'HEAD']) {
+        const seen = mockFetch({ 'https://a.test/': redirect('https://b.test/', 307), 'https://b.test/': ok() });
+        await fetchExternal('https://a.test/', { method });
+        expect(seen[1].method).toBe(method);
+      }
+    });
+
+    it("with redirect: 'manual', a POST gets the redirect back as its answer", async () => {
+      const seen = mockFetch({ 'https://a.test/': redirect('https://b.test/', 307) });
+      const res = await fetchExternal('https://a.test/', { method: 'POST', body: 'a=1', redirect: 'manual' });
+      expect(res.status).toBe(307);
+      expect(seen).toHaveLength(1);
+    });
   });
 
   it("with redirect: 'manual', returns the redirect and follows nothing", async () => {
