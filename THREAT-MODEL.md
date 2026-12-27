@@ -74,6 +74,7 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 - invariants:
   - I5 A flow starts only with a POST from our pages, binds `state` to the browser and the session it started in, and uses PKCE/PAR/DPoP where the provider supports them. Enforced: `src/auth/flowCookie.ts`, `finishLogin` in `src/auth/index.ts`.
   - I6 A credential is written only if it still belongs to the user read at the start, and the new session is ended if it was removed meanwhile. Enforced: `CredentialDO.putIfOwner`, `finishLogin`.
+  - I21 A user always keeps one login method: the count check and the removal are one step in the UserDO, with no await between them. Enforced: `UserDO.deleteCredential`; `test/write_races.spec.ts`.
   - I7 Session cookies use the `__Host-` prefix, and a cookie name sent twice counts as absent. Enforced: `src/handlers/utils.ts` `SESSION_COOKIE`, `src/cookies.ts` `parseCookies`.
   - I8 An impersonation session holds only while the admin's own session is live and the admin is in `ADMIN_IDS`, and never grants admin. Enforced: `derivedSessionHolds`, `isAdmin`.
   - I18 The worker's own cookies (session, impersonation backup, login flow) never reach the origin. Enforced: `withoutOwnCookies` in `src/cookies.ts`, called from `stripStartupAPIHeaders`; `test/session_hygiene.spec.ts`.
@@ -118,6 +119,7 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 - invariants:
   - I15 Every request to a server we don't control is `https:` with a timeout, and every body is read with a cap. Enforced: `fetchExternal`, `readJsonLimited` / `readTextLimited`; lint `BOUNDED_IO`.
   - I16 The Patreon webhook is authenticated by its signature before it acts. Enforced: `src/webhooks/patreon.ts`.
+  - I22 Stored entitlements are the answer to the latest question asked of the provider: a write older than the stored one is dropped. Enforced: `UserDO.setEntitlements`, `CredentialDO.putEntitlements`, `refreshEntitlements` (`askedAt`).
 - sinks: entitlement writes
 
 ### S7 Release pipeline
