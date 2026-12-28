@@ -377,6 +377,7 @@ Where this comes from, so you can check it:
 Checked against the providers' published metadata and documentation in December 2026.
 
 [#168]: https://github.com/StartupAPI/startup-api-cloudflare/issues/168
+[#221]: https://github.com/StartupAPI/startup-api-cloudflare/issues/221
 [#171]: https://github.com/StartupAPI/startup-api-cloudflare/issues/171
 
 ### What is stored, and how it's protected
@@ -738,7 +739,16 @@ Entitlements are fetched at login and then kept fresh per-provider via three mec
 - **Cron** (`entitlementCron: { schedule }`) — a scheduled re-sync of all of a provider's credentials. Off by default. The `scheduled()` handler is only present when at least one provider enables cron; you must also add a matching `triggers.crons` to your wrangler config.
 - **Webhook** (Patreon only, `entitlementWebhook: true`) — off by default. Provide `PATREON_WEBHOOK_SECRET` (a secret, in env) and point a Patreon webhook at `<your-worker-url>/users/webhooks/patreon` (signature verified with HMAC-MD5).
 
-When a refresh fails (the user revoked the app at the provider, the provider refused the token, or it is down), the last known entitlements are honored for a limited time only: until the end of the period the user has paid for, plus a grace period (`entitlementGrace`, a Duration, default 3 days). For Patreon the paid period ends at the earliest next charge date among the paid memberships that grant something; free memberships have no paid period and don't count. Without one (entitlements cached by an older version, only free memberships, or a paid membership with no date), the grace period counts from the last successful check. After that the user has no entitlements until a refresh succeeds or they log in again; a failed refresh is then retried after the TTL, not on every request. With `entitlementTtl: false` (webhook-only), the cache is trusted until it would lapse, then re-checked the same way, and retried once per grace period.
+When a refresh fails (the user revoked the app at the provider, the provider refused the token, or it is down), the last known entitlements are honored for a limited time only: until the end of the period the user has paid for, plus a grace period (`entitlementGrace`, a Duration, default 3 days). For Patreon the paid period ends at the earliest next charge date among the paid memberships that grant something; free memberships have no paid period and don't count. Without one (entitlements cached by an older version, only free memberships, or a paid membership with no date), the grace period counts from the last successful check. After that the user has no entitlements until a refresh succeeds or they log in again. With `entitlementTtl: false` (webhook-only), the cache is trusted until it would lapse, then re-checked the same way.
+
+**When a refresh doesn't work**, the provider is not asked again on every page load:
+
+- **A retry schedule per user.** After a failed refresh, that user is asked about again a minute later, then after 2, 4, 8 minutes and so on, up to once an hour. The schedule is stored with the user's cached entitlements and cleared by the first refresh that works. It is separate from the time of the last successful check, which alone decides how long the cached value is honored.
+- **No waiting while the cached value is still honored.** A request with a stale but still honored value is answered from the cache at once, and the refresh runs after the response. A slow or failing provider doesn't slow your pages, and a change (an ended membership) applies from the next request.
+- **Once the honored period is over**, access is withheld and the refresh runs on the request, on the same schedule. Access comes back by itself on the first retry that works; nobody has to log in again unless the provider refused their token.
+- **A provider that fails for several users in a row is paused** for 30 seconds (doubling up to 5 minutes while it stays down): nobody is asked about during the pause, and then one request probes it. This is kept in memory, per Worker isolate, and only saves calls: during a pause the cached value decides exactly as above. A refused token (`401`, `invalid_grant`) is that user's own problem and never pauses the provider.
+
+The resync cron and the other outbound calls (login, token revocation, the origin) are not covered by this; see [#221] for the cron.
 
 #### Finding your Patreon campaign id
 

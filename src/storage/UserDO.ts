@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import { retryDelayMs } from '../entitlements/backoff';
 import { deleteR2Prefix, isMarkedDeleted, markDeleted } from './deleted';
 import { sha256Hex } from '../crypto/keys';
 import { StartupAPIEnv } from '../StartupAPIEnv';
@@ -87,6 +88,12 @@ export class UserDO extends DurableObject {
         enabled_at INTEGER
       );
     `);
+
+    // The retry schedule for a refresh that did not work, added after the table existed.
+    const cacheColumns = new Set(Array.from(this.sql.exec('PRAGMA table_info(entitlements_cache)')).map((c: any) => c.name));
+    for (const column of ['retry_at', 'retry_count']) {
+      if (!cacheColumns.has(column)) this.sql.exec(`ALTER TABLE entitlements_cache ADD COLUMN ${column} INTEGER`);
+    }
 
     // Ensure the single row exists (a deleted user has no profile).
     if (!this.gone) this.sql.exec('INSERT OR IGNORE INTO profile (id) VALUES (1)');
@@ -288,15 +295,55 @@ export class UserDO extends DurableObject {
    * hot-path read: the proxy already opens this UserDO each request, so no extra DO hop is needed.
    * Returns null when there is no cached entry.
    */
-  async getEntitlements(provider: string, subject_id: string): Promise<{ data: any; checked_at: number } | null> {
+  async getEntitlements(
+    provider: string,
+    subject_id: string,
+  ): Promise<{ data: any; checked_at: number; retry_at: number | null; retry_count: number } | null> {
     const result = this.sql.exec(
-      'SELECT data, checked_at FROM entitlements_cache WHERE provider = ? AND subject_id = ?',
+      'SELECT data, checked_at, retry_at, retry_count FROM entitlements_cache WHERE provider = ? AND subject_id = ?',
       provider,
       subject_id,
     );
     const row = result.next().value as any;
     if (!row) return null;
-    return { data: row.data ? JSON.parse(row.data) : null, checked_at: row.checked_at };
+    return {
+      data: row.data ? JSON.parse(row.data) : null,
+      checked_at: row.checked_at ?? 0,
+      retry_at: row.retry_at ?? null,
+      retry_count: row.retry_count ?? 0,
+    };
+  }
+
+  /**
+   * Take the next turn to refresh these entitlements, if one is due. Returns `claimed: false` when
+   * the last attempt was too recent. The check and the update are one step, so of many requests that
+   * arrive together only one asks the provider.
+   *
+   * Taking a turn moves the next one out (a minute after the first, doubling up to an hour): the turn
+   * is counted as failed until a refresh stores an answer, which clears the schedule. So an attempt
+   * that never reports back (a timeout, a crashed request) still backs off. `checked_at`, the last
+   * successful check, is not touched: it alone decides how long the cached value is honored.
+   */
+  async claimEntitlementRefresh(provider: string, subject_id: string, now: number = Date.now()): Promise<{ claimed: boolean }> {
+    // A user that was deleted, or is being deleted, refreshes nothing and gets no rows.
+    if (this.gone || this.deleting) return { claimed: false };
+    // Only for a login method this user has: no rows for anything else.
+    const linked = this.sql.exec('SELECT 1 FROM user_credentials WHERE provider = ? AND subject_id = ?', provider, subject_id).next().value;
+    if (!linked) return { claimed: false };
+    const row = this.sql
+      .exec('SELECT retry_at, retry_count FROM entitlements_cache WHERE provider = ? AND subject_id = ?', provider, subject_id)
+      .next().value as { retry_at: number | null; retry_count: number | null } | undefined;
+    if (row?.retry_at && now < row.retry_at) return { claimed: false };
+    const attempts = Math.min((row?.retry_count ?? 0) + 1, 1000);
+    this.sql.exec(
+      `INSERT INTO entitlements_cache (provider, subject_id, data, checked_at, retry_at, retry_count) VALUES (?, ?, NULL, NULL, ?, ?)
+         ON CONFLICT (provider, subject_id) DO UPDATE SET retry_at = excluded.retry_at, retry_count = excluded.retry_count`,
+      provider,
+      subject_id,
+      now + retryDelayMs(attempts),
+      attempts,
+    );
+    return { claimed: true };
   }
 
   /**
@@ -317,8 +364,9 @@ export class UserDO extends DurableObject {
       this.sql.exec('SELECT 1 FROM user_credentials WHERE provider = ? AND subject_id = ?', provider, subject_id).toArray().length > 0;
     if (this.gone || this.deleting || !linked) return { success: false, written: false };
     const result = this.sql.exec(
-      `INSERT INTO entitlements_cache (provider, subject_id, data, checked_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (provider, subject_id) DO UPDATE SET data = excluded.data, checked_at = excluded.checked_at
+      // An answer was stored, so the retry schedule starts over.
+      `INSERT INTO entitlements_cache (provider, subject_id, data, checked_at, retry_at, retry_count) VALUES (?, ?, ?, ?, NULL, 0)
+         ON CONFLICT (provider, subject_id) DO UPDATE SET data = excluded.data, checked_at = excluded.checked_at, retry_at = NULL, retry_count = 0
          WHERE entitlements_cache.checked_at IS NULL OR excluded.checked_at >= entitlements_cache.checked_at`,
       provider,
       subject_id,

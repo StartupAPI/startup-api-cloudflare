@@ -124,6 +124,8 @@ describe('a deleted user stays deleted', () => {
     expect((await u.stub.setEntitlements('google', u.subject, { provider: 'google', checked_at: 1, source: 'cron' }, 1)).written).toBe(
       false,
     );
+    // A refresh that was about to start gets no turn, and leaves no retry row behind.
+    expect(await u.stub.claimEntitlementRefresh('google', u.subject)).toEqual({ claimed: false });
 
     expect(await u.stub.getImage('avatar')).toBeNull();
     expect(await u.stub.getEntitlements('google', u.subject)).toBeNull();
