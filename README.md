@@ -59,7 +59,7 @@ Either way, set your production secrets (`SESSION_SECRET`, OAuth credentials) on
 
 | Variable                    | Required | Default   | Description                                                                                                |
 | :-------------------------- | :------- | :-------- | :--------------------------------------------------------------------------------------------------------- |
-| `ORIGIN_URL`                | **Yes**¹ | N/A       | The base URL of your origin application (e.g., `https://your-app-origin.com`)                              |
+| `ORIGIN_URL`                | **Yes**¹ | N/A       | The base URL of your origin application (e.g., `https://your-app-origin.com`). Must be `https://`          |
 | `ORIGIN_SECRET`             | No       | N/A       | Secret sent to the origin with every request (see below)                                                   |
 | `USERS_PATH`                | No       | `/users/` | Where the package's pages, API and assets (like `power-strip.js`) live. `/auth` and `/auth/` mean the same |
 | `AUTH_ORIGIN`               | No       | N/A       | Optional base URL for OAuth redirects (overrides request origin)                                           |
@@ -75,6 +75,77 @@ Either way, set your production secrets (`SESSION_SECRET`, OAuth credentials) on
 | `INSECURE_TEST_LOGIN`       | No       | N/A       | Local development and automated tests only: see [Testing without a provider](#testing-without-a-provider)  |
 
 ¹ Not required when the origin is reached through an `ORIGIN` [service binding](#reaching-the-origin-through-a-service-binding), or chosen per request with the [`origin` option](#choosing-the-origin-per-request).
+
+### Required settings
+
+The worker needs these five things before it serves anything. A project made with `npm create startup-api` has all the bindings in its `wrangler.jsonc` already; what is left to you is the origin and, for production, the session secret.
+
+#### Origin
+
+Where your application lives. One of:
+
+- `ORIGIN_URL`: its base URL, `https://your-app-origin.com`. Set it as a variable (see [How to set environment variables](#how-to-set-environment-variables)). It must be `https://` (see [Origin security](#origin-security-what-each-option-protects)); `http://` is accepted only to localhost.
+- An `ORIGIN` [service binding](#reaching-the-origin-through-a-service-binding), when the origin is another Worker.
+- The [`origin` option](#choosing-the-origin-per-request), to choose the origin for each request in code.
+
+#### Session secret
+
+`SESSION_SECRET` is the key every cookie is encrypted with. Use a long random value, set it as a secret and never commit it:
+
+```bash
+openssl rand -hex 32
+npx wrangler secret put SESSION_SECRET
+```
+
+For local development put it in `.dev.vars`. Changing it logs everyone out.
+
+#### Image storage
+
+Avatars are stored in an R2 bucket bound as `IMAGE_STORAGE`. Create a bucket and bind it:
+
+```bash
+npx wrangler r2 bucket create my-app-images
+```
+
+```jsonc
+"r2_buckets": [{ "binding": "IMAGE_STORAGE", "bucket_name": "my-app-images" }],
+```
+
+See [Avatars and Cloudflare Images](#avatars-and-cloudflare-images) for what is stored there and how it is served.
+
+#### Pages binding
+
+The login, profile, account and admin pages are static assets served through a binding named `ASSETS`, with the worker running first:
+
+```jsonc
+"assets": { "directory": "./public", "run_worker_first": true, "binding": "ASSETS" },
+```
+
+#### Storage bindings
+
+Users, accounts, the admin index and login methods are each kept in a Durable Object. All four bindings and their migrations are required:
+
+```jsonc
+"durable_objects": {
+  "bindings": [
+    { "name": "USER", "class_name": "UserDO" },
+    { "name": "ACCOUNT", "class_name": "AccountDO" },
+    { "name": "SYSTEM", "class_name": "SystemDO" },
+    { "name": "CREDENTIAL", "class_name": "CredentialDO" },
+  ],
+},
+"migrations": [{ "tag": "v1", "new_sqlite_classes": ["UserDO", "AccountDO", "SystemDO", "CredentialDO"] }],
+```
+
+Your worker's entry file must export the four classes, as the generated `src/index.ts` does.
+
+### When something required is missing
+
+The worker checks, on every request, that everything it cannot run without is there: an origin (`ORIGIN_URL`, an `ORIGIN` service binding or the `origin` option), `SESSION_SECRET`, the four Durable Object bindings (`USER`, `ACCOUNT`, `SYSTEM`, `CREDENTIAL`), the `ASSETS` binding and the `IMAGE_STORAGE` R2 bucket. The origin URL must also be `https://` (see [Origin security](#origin-security-what-each-option-protects)). When one is missing, every path answers with status `500` and a page titled "This site is not fully configured". Nothing else runs: no page, no API route, no request to the origin.
+
+The page is a checklist of those required items only, each marked as set or missing and linked to its part of [Required settings](#required-settings), so you can see what is left to do. It is public, so it never shows a value, which of the origin options is in use, or anything about optional settings and login providers. The missing items are also written once to the Worker's logs.
+
+A [Worker Preview](https://developers.cloudflare.com/workers/configuration/previews/) is the usual place to meet this page: previews do not inherit the top-level bindings, so each binding has to be repeated in the `previews` block of the Wrangler configuration.
 
 > AT Protocol (Atmosphere) login needs **no client secret** — it is a public OAuth client. Enable it either by setting `ATPROTO_ENABLED` truthy (a per-deployment switch) **or** through the `createStartupAPI` factory (see [AT Protocol / Atmosphere](#at-protocol--atmosphere-atproto) below). A factory `atproto: { enabled: false }` overrides the env flag, so a deployment can force it off.
 
@@ -254,13 +325,13 @@ Every provider logs users in with OAuth 2.0, but providers differ in which prote
 | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | :-------: | :---------: | :-------: | :-------: |
 | [Authorization code flow](https://www.rfc-editor.org/rfc/rfc6749#section-4.1)      | Tokens never pass through the browser's address bar                              |    ✅     |     ✅      |    ✅     |    ✅     |
 | [`state` bound to the browser](https://www.rfc-editor.org/rfc/rfc9700#section-4.7) | A login started by someone else being finished in your browser (login CSRF)      |    ✅     |     ✅      |    ✅     |    ✅     |
-| [PKCE](https://www.rfc-editor.org/rfc/rfc7636)                                     | A stolen or planted authorization code being redeemed                            |    ✅     |  🟡 [#168]  | 🟡 [#168] |    ➖     |
+| [PKCE](https://www.rfc-editor.org/rfc/rfc7636)                                     | A stolen or planted authorization code being redeemed                            |    ✅     |     ✅      |    ✅     |    ➖     |
 | [Issuer check (`iss`)](https://www.rfc-editor.org/rfc/rfc9207)                     | A response from one login server being accepted as another's (mix-up)            |    ✅     |  🟡 [#168]  |    ➖     |    ➖     |
 | [Pushed authorization requests (PAR)](https://www.rfc-editor.org/rfc/rfc9126)      | Login request parameters being read or changed in the browser                    |    ✅     |     ➖      |    ➖     |    ➖     |
 | [DPoP](https://www.rfc-editor.org/rfc/rfc9449)                                     | A stolen token being used by anyone but the holder of our key                    |    ✅     | 🟡 ¹ [#168] |    ➖     |    ➖     |
 | [Token revocation](https://www.rfc-editor.org/rfc/rfc7009)                         | A removed login or deleted user leaving a working grant behind                   |    🟡     |     ✅      |    ✅     |    ➖     |
 | [Token refresh](https://www.rfc-editor.org/rfc/rfc6749#section-6)                  | Access tokens having to live long, or users having to log in again to renew them |   ✅ ²    |    ✅ ²     |   ✅ ²    |    ✅     |
-| **In use / offered**                                                               |                                                                                  | **7 / 8** |  **4 / 7**  | **4 / 5** | **3 / 3** |
+| **In use / offered**                                                               |                                                                                  | **7 / 8** |  **5 / 7**  | **5 / 5** | **3 / 3** |
 
 ¹ Google binds refresh tokens only; its access tokens stay plain bearer tokens. This matters only when StartupAPI keeps Google's refresh token, which is with `apiAccess`.
 
@@ -278,7 +349,7 @@ The [test login](#testing-without-a-provider) is not in these tables: it proves 
 Reading the table:
 
 - **atproto** offers the full set that current OAuth guidance asks for, because its [OAuth profile](https://atproto.com/specs/oauth) makes PKCE, PAR and DPoP mandatory, and StartupAPI uses all of it. Revocation at the user's server is not called yet.
-- **Google** offers PKCE, the issuer check and, since October 2026, DPoP for refresh tokens. **Twitch** offers PKCE. Using them is tracked in [#168]. Until then these logins rest on the client secret and the `state` check, which is the baseline the OAuth 2.0 specification requires.
+- **Google** and **Twitch** logins use PKCE. Google also offers the issuer check and, since October 2026, DPoP for refresh tokens; using those is tracked in [#168].
 - **Patreon** offers only the baseline, and StartupAPI uses all of it.
 
 **How tokens are refreshed.** Stored tokens are refreshed when one is needed and has expired. Today that is Patreon's, for entitlement checks. Every provider goes through the same code path; atproto adds a DPoP proof signed with the stored key and sends the request to the account's own server.
@@ -362,6 +433,7 @@ const api = createStartupAPI({
 - The function receives `{ request, url, env }` and may be async. It runs on every request that would go to the origin, after Startup API's own paths (`USERS_PATH` pages, the API and login), which keep working whatever it returns.
 - Requests are addressed to the returned URL, with `Host` set to match, exactly as with `ORIGIN_URL`. It takes the place of `ORIGIN_URL`, so that variable isn't needed.
 - Returning `null` or `undefined` means this request has no origin: the visitor gets a 404 and nothing is forwarded. Only return URLs you trust; never build one from unchecked parts of the request.
+- The function is your code, and Startup API checks one thing about its answer: the URL must be `https://` (or `http://` to localhost). Any other URL gets that request a `502`, and nothing is sent. An error it throws, or a string that is not a URL, is not caught: handle those inside the function.
 - With an `ORIGIN` service binding as well, requests still go through the binding, addressed to the returned URL. Origin-sourced gate pages use the returned origin too.
 
 ### Avatars and Cloudflare Images
@@ -376,14 +448,16 @@ Resizing is optional and uses [Cloudflare Images](https://developers.cloudflare.
 "images": { "binding": "IMAGES" }
 ```
 
-|                  | With the `IMAGES` binding              | Without it                 |
-| ---------------- | -------------------------------------- | -------------------------- |
-| Stored avatar    | Cropped to 256×256, converted to AVIF  | The file as uploaded       |
-| Accepted formats | JPEG, PNG, GIF, WebP, AVIF, HEIC, TIFF | JPEG, PNG, GIF, WebP, AVIF |
-| Largest upload   | 10 MB, 50 megapixels                   | 1 MB                       |
-| Cost             | Billed by Cloudflare per image         | None                       |
+|                  | With the `IMAGES` binding              | Without it                            |
+| ---------------- | -------------------------------------- | ------------------------------------- |
+| Stored avatar    | Cropped to 256×256, converted to AVIF  | The file as uploaded                  |
+| Accepted formats | JPEG, PNG, GIF, WebP, AVIF, HEIC, TIFF | JPEG, PNG, GIF, WebP, AVIF            |
+| Largest upload   | 10 MB, 50 megapixels                   | 1 MB, 16 megapixels, 8192 px per side |
+| Cost             | Billed by Cloudflare per image         | None                                  |
 
 If you upgrade an existing deployment and do not add the binding, avatars keep working but are stored unresized, with the 1 MB limit.
+
+The pixel limits are checked against the width and height the file's own header declares, before the file is stored or handed to the binding. A small file can declare a huge canvas (a decompression bomb); without the binding nothing resizes it, so every browser that shows the avatar would have to decode it. An image whose size can't be read from its header is refused when it would be stored unchanged.
 
 ## How It Works
 
@@ -448,7 +522,7 @@ For apps with their own header or top bar, `variant="compact"` turns the power s
 ```
 
 - **One provider, one click.** With a single provider, "Log in" starts that login (a `POST`, like every login); with several it opens the provider dialog. Both log-in and log-out return to the page they were clicked on.
-- **Right on the first paint.** The worker writes `auth-state="signed-in|signed-out"` onto the element from the request's session, and the component remembers the last profile it showed (name and picture only, in `localStorage`), so a returning visitor's control appears in its final shape before `/api/me` answers. Pages that carry `auth-state` are sent with `Cache-Control: private`, since they now differ per visitor.
+- **Right on the first paint.** The worker writes `auth-state="signed-in|signed-out"` onto the element from the request's session, and the component remembers the last profile it showed (name and picture only, in `localStorage`), so a returning visitor's control appears in its final shape before `/api/me` answers. The remembered profile is removed when the visitor logs out or the server says nobody is signed in. Pages that carry `auth-state` are sent with `Cache-Control: private`, since they now differ per visitor.
 - **No request while hidden.** A compact control that is hidden (`display: none`) waits to call `/api/me` until it is shown.
 
 **Theming.** Set the `--ps-*` custom properties on the element; declarations from your page win over the component's own light and dark defaults, so mapping them to your own variables makes it follow your themes:
@@ -607,6 +681,23 @@ if (!timingSafeEqual(sent, env.ORIGIN_SECRET)) return new Response('Forbidden', 
 ```
 
 Visitors can't forge or read it: like every `X-StartupAPI-*` header, a copy sent by the visitor is removed before the worker sets its own, and the worker never sends it back. It's worth setting even with a service binding, in case the origin's public URL is ever switched back on.
+
+#### Origin security: what each option protects
+
+There are two separate questions between the worker and your origin, and each option answers only some of them.
+
+- **Does the origin know the request came from the worker?** If not, anyone can call the origin directly with made-up `X-StartupAPI-*` identity headers.
+- **Does the worker know it reached your origin?** If not, something between the two receives every visitor's request, the identity headers and `ORIGIN_SECRET`, and can answer in the origin's place.
+
+| Option                                                                        | Origin knows it is the worker                 | Worker knows it is your origin                        |
+| :---------------------------------------------------------------------------- | :-------------------------------------------- | :---------------------------------------------------- |
+| An `https://` origin URL (required)                                           | No                                            | Yes, as far as the hostname's certificate goes        |
+| [`ORIGIN_SECRET`](#protecting-an-origin-with-a-public-url)                    | Yes, while the secret stays secret            | No                                                    |
+| An `ORIGIN` [service binding](#reaching-the-origin-through-a-service-binding) | Yes, when the origin Worker has no public URL | Yes: the binding names one Worker in your own account |
+
+- **The origin URL must be `https://`.** The worker refuses any other URL and sends nothing. For `ORIGIN_URL`, every request then gets the ["not fully configured"](#when-something-required-is-missing) page with status `500`. For a URL returned by the [`origin` option](#choosing-the-origin-per-request), that request gets a plain `502` and the reason is logged: the option is your code, so it is not reported as missing configuration, and `ORIGIN_URL` is not checked when the option is set, since nothing reads it. Plain `http://` is accepted only to `localhost`, `127.0.0.1` and `[::1]`, for local development, and when requests go through a service binding, where the URL is only an address and nothing travels over the network.
+- **`https://` proves the hostname, not the owner.** The worker checks that the server holds a valid certificate for the hostname you configured. If that hostname stops being yours (a DNS record left pointing at a hosting app you deleted, which someone else then registers), that server receives your visitors' requests. Keep the origin's DNS record under your control, and remove it before you delete what it points to.
+- **All origins behind one worker share `ORIGIN_SECRET`.** With the `origin` option, every origin it can return receives the same secret, so whoever controls one of them can call another directly, with that secret and any identity headers. Only return origins you trust equally (a per-pull-request preview built from a contributor's code is not one), or give the less trusted ones no access to the others' data.
 
 #### Forged cross-origin requests (CSRF)
 
@@ -823,7 +914,7 @@ Manage overrides in the admin dashboard (`/users/admin/`): the **Features** sect
 
 ## Teams and invitations
 
-Every user gets a personal account at signup. Whether an account can have more members comes from its plan's `max_members` (default `1`, a single-user account):
+Every user gets a personal account at signup. When a user is deleted, their personal account is deleted with them, unless somebody else is a member of it. Whether an account can have more members comes from its plan's `max_members` (default `1`, a single-user account):
 
 ```ts
 createStartupAPI({

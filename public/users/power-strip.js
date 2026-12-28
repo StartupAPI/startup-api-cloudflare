@@ -1124,6 +1124,8 @@ class PowerStrip extends HTMLElement {
     this.accounts = [];
     this._state = 'signed-out';
     this._source = 'server';
+    // The server says nobody is signed in: forget the remembered name and picture, in either variant.
+    this._writeCache({ state: 'signed-out' });
     return 'signed-out';
   }
 
@@ -1191,6 +1193,9 @@ class PowerStrip extends HTMLElement {
     if (hint === 'signed-in' || hint === 'signed-out') {
       this._state = hint;
       this._source = 'hint';
+      // The server already says nobody is signed in (a logout through the server's own page, an
+      // expired session): drop the remembered profile now, not when the next request answers.
+      if (hint === 'signed-out' && cached && cached.state === 'signed-in') this._writeCache({ state: 'signed-out' });
     } else if (cached) {
       this._state = cached.state;
       this._source = 'cache';
@@ -1301,6 +1306,9 @@ class PowerStrip extends HTMLElement {
    * than fetch(), lets the browser follow the server's redirect back to this page.
    */
   logout() {
+    // Whoever uses this browser next must not be shown the name and picture of the person who just
+    // logged out. Every logout the strip starts goes through here, in either variant.
+    this._writeCache({ state: 'signed-out' });
     const form = document.createElement('form');
     form.method = 'POST';
     form.action = this._logoutHref();

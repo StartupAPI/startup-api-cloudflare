@@ -1,4 +1,4 @@
-import { fetchOrigin } from './externalFetch';
+import { fetchOrigin, isAllowedOriginUrl } from './externalFetch';
 import { withoutOwnCookies } from './cookies';
 import { ASSETS_USERS_DIR, resolveUsersPath } from './usersPath';
 import { handleAuth, handleProviderExtraRoutes } from './auth/index';
@@ -59,6 +59,7 @@ import { resolveUserFeatures, resolveAnonymousFeatures, enabledIds, deltaTokens 
 import { FeatureDeliverySchema } from './schemas/feature';
 import { verifiedCurrentAccount } from './accounts/membership';
 import { withFrameProtection } from './frameProtection';
+import { checkRequiredConfiguration, notConfiguredResponse } from './configCheck';
 
 const DEFAULT_CRON_SCHEDULE = '0 */6 * * *';
 const DEFAULT_ENTITLEMENT_TTL_MS = 15 * 60 * 1000;
@@ -379,6 +380,8 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
   // Once per isolate: bring stored provider tokens in line with which providers keep them.
   let tokenPoliciesStarted = false;
   let weakSecretWarned = false;
+  let notConfiguredLogged = false;
+  let insecureOriginLogged = false;
 
   const handle = async (request: Request, env: StartupAPIEnv, ctx: ExecutionContext): Promise<Response> => {
     // Features first: plans and the access policy are validated against them.
@@ -394,8 +397,20 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
       AccessPolicy.init(resolveAccessPolicy(parsed.accessPolicy));
     }
 
-    if (!hasOrigin(env, originResolver) || !env.SESSION_SECRET) {
-      return env.ASSETS.fetch(request);
+    // Nothing below runs until every required setting and binding is there. A missing one would
+    // otherwise fail somewhere inside a handler, or (as it used to) serve the raw page templates.
+    const required = checkRequiredConfiguration(env, !!originResolver);
+    if (required.some((item) => !item.ok)) {
+      if (!notConfiguredLogged) {
+        notConfiguredLogged = true;
+        console.error(
+          `[config] Not fully configured, answering every request with 500. Missing: ${required
+            .filter((item) => !item.ok)
+            .map((item) => item.setting)
+            .join('; ')}`,
+        );
+      }
+      return notConfiguredResponse(required);
     }
 
     const url = new URL(request.url);
@@ -552,6 +567,17 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
         const resolved = await originResolver({ request, url: new URL(url), env });
         if (!resolved) return new Response('Not Found', { status: 404 });
         originBase = new URL(resolved);
+        // Checked here because the URL is only known now; ORIGIN_URL is checked with the rest of the
+        // required configuration. Through a service binding nothing travels over the network.
+        // The option is the app's own code, so this is not the "not fully configured" page: the
+        // request is refused, and the log says why. What the option throws is the app's to handle.
+        if (!env.ORIGIN && !isAllowedOriginUrl(originBase)) {
+          if (!insecureOriginLogged) {
+            insecureOriginLogged = true;
+            console.error('[origin] The origin option returned a URL that is not https:. Refusing to send requests to it.');
+          }
+          return new Response('Bad Gateway', { status: 502 });
+        }
       }
 
       // Evaluate the access policy BEFORE any identity work, so bypass paths are a raw proxy. A path

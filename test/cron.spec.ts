@@ -29,6 +29,8 @@ describe('runEntitlementResync', () => {
     const u1 = env.USER.newUniqueId().toString();
     const stub = env.CREDENTIAL.get(env.CREDENTIAL.idFromName('patreon'));
     await stub.put({ subject_id: 'cron-s1', user_id: u1, access_token: 'a1', refresh_token: 'r1', expires_at: Date.now() + 3600_000 });
+    // The user's side of the login method: entitlements are only stored for one the user has.
+    await env.USER.get(env.USER.idFromString(u1)).addCredential('patreon', 'cron-s1');
 
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;

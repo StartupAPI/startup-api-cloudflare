@@ -35,11 +35,11 @@ function installAtprotoMocks(
     const headers = new Headers(init?.headers);
 
     if (url === 'https://alice.test/.well-known/atproto-did') {
-      return new Response('did:plc:alicedid', { status: 200 });
+      return new Response('did:plc:alicedidaaaaaaaaaaaaaaaa', { status: 200 });
     }
-    if (url === 'https://plc.directory/did:plc:alicedid') {
+    if (url === 'https://plc.directory/did:plc:alicedidaaaaaaaaaaaaaaaa') {
       return Response.json({
-        id: 'did:plc:alicedid',
+        id: 'did:plc:alicedidaaaaaaaaaaaaaaaa',
         alsoKnownAs: ['at://alice.test'],
         service: [{ id: '#atproto_pds', type: 'AtprotoPersonalDataServer', serviceEndpoint: 'https://pds.test' }],
       });
@@ -75,7 +75,7 @@ function installAtprotoMocks(
         refresh_token: 'atproto-refresh-token',
         expires_in: 3600,
         scope: 'atproto',
-        sub: 'did:plc:alicedid',
+        sub: 'did:plc:alicedidaaaaaaaaaaaaaaaa',
       });
     }
     if (url === 'https://pds.test/xrpc/com.atproto.server.getSession') {
@@ -83,7 +83,7 @@ function installAtprotoMocks(
       if (opts.sessionStatus) return new Response('session unavailable', { status: opts.sessionStatus });
       // The real PDS omits the email fields when the token lacks the `account:email` permission.
       return Response.json({
-        did: 'did:plc:alicedid',
+        did: 'did:plc:alicedidaaaaaaaaaaaaaaaa',
         handle: 'alice.test',
         ...(opts.sessionEmail === false ? {} : { email: 'alice@example.com', emailConfirmed: true }),
       });
@@ -316,7 +316,7 @@ describe('atproto provider', () => {
     const flowValue = cookieValue(res, ATPROTO_FLOW_COOKIE);
     expect(flowValue).not.toBe('');
     const flow = JSON.parse((await new CookieManager('dev-secret', 'atproto-flow').decrypt(flowValue))!);
-    expect(flow.did).toBe('did:plc:alicedid');
+    expect(flow.did).toBe('did:plc:alicedidaaaaaaaaaaaaaaaa');
     expect(flow.tokenEndpoint).toBe('https://auth.test/token');
     expect(flow.returnUrl).toBe('/dashboard');
     expect(flow.dpopNonce).toBe('nonce-2');
@@ -384,7 +384,7 @@ describe('atproto provider', () => {
 
     // Credential persisted under the atproto provider, keyed by DID.
     const credentialStub = env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto'));
-    const cred = await credentialStub.get('did:plc:alicedid');
+    const cred = await credentialStub.get('did:plc:alicedidaaaaaaaaaaaaaaaa');
     expect(cred).not.toBeNull();
     // Without apiAccess the tokens were only needed to read the profile: nothing is stored.
     expect(cred.access_token).toBeNull();
@@ -396,7 +396,8 @@ describe('atproto provider', () => {
     // The `account:email` grant: the PDS returned the email via getSession and it is stored like for
     // the classic OAuth providers.
     expect(cred.profile_data.email).toBe('alice@example.com');
-    expect(cred.profile_data.verified_email).toBe(true);
+    // The PDS said `emailConfirmed: true`, but a PDS can be run by the account's owner: never verified.
+    expect(cred.profile_data.verified_email).toBe(false);
   });
 
   it('with apiAccess, keeps the tokens and the DPoP key they are bound to', async () => {
@@ -404,7 +405,7 @@ describe('atproto provider', () => {
     const cbRes = await completeLogin(createStartupAPI({ providers: { atproto: { apiAccess: true } } }));
     expect(cbRes.status).toBe(302);
 
-    const cred = await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid');
+    const cred = await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedidaaaaaaaaaaaaaaaa');
     expect(cred.access_token).toBe('atproto-access-token');
     const jwk = JSON.parse(cred.dpop_key);
     expect(jwk).toMatchObject({ kty: 'EC', crv: 'P-256' });
@@ -422,7 +423,7 @@ describe('atproto provider', () => {
           token_type: 'DPoP',
           expires_in: 3600,
           scope: new Array(20_000).fill(0), // ~40 KB: under the response cap, far over 256 entries
-          sub: 'did:plc:alicedid',
+          sub: 'did:plc:alicedidaaaaaaaaaaaaaaaa',
         });
       }
       return inner(input, init);
@@ -431,7 +432,7 @@ describe('atproto provider', () => {
     const cbRes = await completeLogin(createStartupAPI({ providers: { atproto: { apiAccess: true } } }));
 
     expect(cbRes.status).toBe(302);
-    const cred = await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid');
+    const cred = await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedidaaaaaaaaaaaaaaaa');
     expect(cred.scope ?? null).toBeNull();
   });
 
@@ -448,14 +449,14 @@ describe('atproto provider', () => {
         controller.close();
       },
     });
-  const tokenJson = { access_token: 'atproto-access-token', token_type: 'DPoP', expires_in: 3600, sub: 'did:plc:alicedid' };
+  const tokenJson = { access_token: 'atproto-access-token', token_type: 'DPoP', expires_in: 3600, sub: 'did:plc:alicedidaaaaaaaaaaaaaaaa' };
 
   for (const [label, body] of [
     ['with a Content-Length', () => JSON.stringify({ ...tokenJson, padding: ' '.repeat(100 * 1024) })],
     ['without a Content-Length', () => unsizedJson(tokenJson, 200 * 1024)],
   ] as const) {
     it(`refuses an oversized token response ${label}, without logging in`, async () => {
-      await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).delete('did:plc:alicedid');
+      await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).delete('did:plc:alicedidaaaaaaaaaaaaaaaa');
       installAtprotoMocks();
       const inner = globalThis.fetch;
       globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -468,7 +469,7 @@ describe('atproto provider', () => {
 
       expect(cbRes.status).not.toBe(302);
       expect(cbRes.headers.getSetCookie().some((c) => c.startsWith('__Host-session_id=') && !c.includes('Max-Age=0'))).toBe(false);
-      expect(await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid')).toBeNull();
+      expect(await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedidaaaaaaaaaaaaaaaa')).toBeNull();
     });
   }
 
@@ -497,7 +498,7 @@ describe('atproto provider', () => {
 
     expect(cbRes.status).toBe(302);
     const credentialStub = env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto'));
-    const cred = await credentialStub.get('did:plc:alicedid');
+    const cred = await credentialStub.get('did:plc:alicedidaaaaaaaaaaaaaaaa');
     expect(cred).not.toBeNull();
     expect(cred.profile_data.email).toBeUndefined();
     expect(cred.profile_data.verified_email).toBeUndefined();
@@ -509,7 +510,7 @@ describe('atproto provider', () => {
 
     expect(cbRes.status).toBe(302);
     const credentialStub = env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto'));
-    const cred = await credentialStub.get('did:plc:alicedid');
+    const cred = await credentialStub.get('did:plc:alicedidaaaaaaaaaaaaaaaa');
     expect(cred).not.toBeNull();
     expect(cred.profile_data.email).toBeUndefined();
     // The public profile fetch is independent of the session call and still succeeded.
@@ -647,6 +648,8 @@ describe('atproto provider', () => {
           }),
         [`${pds}/xrpc/com.atproto.repo.getRecord`]: () => Response.json({ value: { displayName: `Profile from ${pds}` } }),
         [`${pds}/xrpc/com.atproto.server.getSession`]: () => Response.json({ did, handle }),
+        // The handle resolves back to the DID, so it is the account's.
+        [`https://${handle}/.well-known/atproto-did`]: () => new Response(did),
       };
     }
 
@@ -689,14 +692,14 @@ describe('atproto provider', () => {
       const victimId = env.USER.newUniqueId();
       await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).put({
         user_id: victimId.toString(),
-        subject_id: 'did:plc:victimdid',
+        subject_id: 'did:plc:victimdidaaaaaaaaaaaaaaa',
         access_token: 'victim-token',
       });
       // The attacker's authorization server (auth.test) claims the victim's DID, whose real PDS uses a
       // different authorization server.
       withRoutes(
-        identityRoutes('did:plc:victimdid', 'https://victim-pds.test', 'https://big-host.test', 'victim.test'),
-        token('did:plc:victimdid'),
+        identityRoutes('did:plc:victimdidaaaaaaaaaaaaaaa', 'https://victim-pds.test', 'https://big-host.test', 'victim.test'),
+        token('did:plc:victimdidaaaaaaaaaaaaaaa'),
       );
 
       const res = await callback();
@@ -704,7 +707,7 @@ describe('atproto provider', () => {
       expect(res.status).toBe(500);
       expect(await res.text()).toContain('not authoritative');
       expect(setsSession(res)).toBe(false);
-      const cred = await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:victimdid');
+      const cred = await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:victimdidaaaaaaaaaaaaaaa');
       expect(cred.access_token).toBe('victim-token');
     });
 
@@ -723,13 +726,16 @@ describe('atproto provider', () => {
     });
 
     it('accepts a different account on the same authorization server and uses its own PDS', async () => {
-      withRoutes(identityRoutes('did:plc:bobdid', 'https://pds2.test', 'https://auth.test', 'bob.test'), token('did:plc:bobdid'));
+      withRoutes(
+        identityRoutes('did:plc:bobdidaaaaaaaaaaaaaaaaaa', 'https://pds2.test', 'https://auth.test', 'bob.test'),
+        token('did:plc:bobdidaaaaaaaaaaaaaaaaaa'),
+      );
 
       const res = await callback();
 
       expect(res.status).toBe(302);
       expect(setsSession(res)).toBe(true);
-      const cred = await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:bobdid');
+      const cred = await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:bobdidaaaaaaaaaaaaaaaaaa');
       expect(cred.profile_data.name).toBe('Profile from https://pds2.test');
       expect(cred.profile_data.handle).toBe('bob.test');
     });
@@ -748,6 +754,214 @@ describe('atproto provider', () => {
       expect(res.status).toBe(400);
       expect(await res.text()).toContain('does not match');
       expect(cookieValue(res, ATPROTO_FLOW_COOKIE)).toBe('');
+    });
+
+    describe('a handle counts only when the DID document and the handle agree', () => {
+      const CAROL = 'did:plc:caroldidaaaaaaaaaaaaaaaa';
+      const storedHandle = async (did: string) =>
+        (await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get(did)).profile_data.handle;
+
+      it("does not store a handle the DID document claims when it resolves to another account (someone else's name)", async () => {
+        const routes = identityRoutes(CAROL, 'https://pds3.test', 'https://auth.test', 'alice.test');
+        // alice.test resolves to alice's DID (the base mocks), not to carol's.
+        delete routes['https://alice.test/.well-known/atproto-did'];
+        withRoutes(routes, token(CAROL));
+        const res = await callback();
+        expect(res.status).toBe(302);
+        expect(await storedHandle(CAROL)).toBeUndefined();
+      });
+
+      it('does not store a handle that resolves nowhere', async () => {
+        const did = 'did:plc:nowheredidaaaaaaaaaaaaaa';
+        const routes = identityRoutes(did, 'https://pds4.test', 'https://auth.test', 'nowhere.test');
+        routes['https://nowhere.test/.well-known/atproto-did'] = () => new Response('not found', { status: 404 });
+        routes['https://cloudflare-dns.com/dns-query'] = () => Response.json({ Answer: [] });
+        withRoutes(routes, token(did));
+        const res = await callback();
+        expect(res.status).toBe(302);
+        expect(await storedHandle(did)).toBeUndefined();
+      });
+
+      it('ignores the handle the PDS reports for the session', async () => {
+        const did = 'did:plc:pdshandledidaaaaaaaaaaaa';
+        const routes = identityRoutes(did, 'https://pds5.test', 'https://auth.test', 'real.test');
+        routes['https://pds5.test/xrpc/com.atproto.server.getSession'] = () => Response.json({ did, handle: 'bsky.app' });
+        withRoutes(routes, token(did));
+        const res = await callback();
+        expect(res.status).toBe(302);
+        expect(await storedHandle(did)).toBe('real.test');
+      });
+
+      it.each([
+        ['a path', 'at://evil.test/path'],
+        ['a port', 'at://evil.test:8080'],
+        ['an IP address', 'at://127.0.0.1'],
+        ['not a string', 42],
+      ])('does not resolve or store a claimed handle with %s', async (_label, aka) => {
+        const did = `did:plc:${('badhandle' + String(aka).replace(/[^a-z]/g, '')).padEnd(24, 'a').slice(0, 24)}`;
+        const routes = identityRoutes(did, 'https://pds6.test', 'https://auth.test', 'unused.test');
+        routes[`https://plc.directory/${did}`] = () =>
+          Response.json({
+            id: did,
+            alsoKnownAs: [aka],
+            service: [{ id: '#atproto_pds', type: 'AtprotoPersonalDataServer', serviceEndpoint: 'https://pds6.test' }],
+          });
+        routes['https://pds6.test/xrpc/com.atproto.server.getSession'] = () => Response.json({ did });
+        // Any fetch to the claimed host would throw "Unexpected fetch" and fail the login.
+        withRoutes(routes, token(did));
+        const res = await callback();
+        expect(res.status).toBe(302);
+        expect(await storedHandle(did)).toBeUndefined();
+      });
+    });
+
+    describe('what the PDS says about the account', () => {
+      const profileOf = async (did: string) => (await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get(did)).profile_data;
+
+      it.each([
+        ['an object', { toString: 'x' }],
+        ['an array', ['a@example.com']],
+        ['a number', 42],
+        ['true', true],
+        ['a very long string', `${'a'.repeat(300)}@example.com`],
+      ])('keeps no email when it is %s', async (label, email) => {
+        const did = `did:plc:${('email' + label.replace(/[^a-z]/g, '')).padEnd(24, 'a').slice(0, 24)}`;
+        const routes = identityRoutes(did, 'https://pds7.test', 'https://auth.test', 'mail.test');
+        routes['https://pds7.test/xrpc/com.atproto.server.getSession'] = () => Response.json({ did, email, emailConfirmed: true });
+        withRoutes(routes, token(did));
+        const res = await callback();
+        expect(res.status).toBe(302);
+        const profile = await profileOf(did);
+        expect(profile.email).toBeUndefined();
+        expect(profile.verified_email).toBeUndefined();
+      });
+
+      it('falls back to the handle when the display name is not a string', async () => {
+        const did = 'did:plc:displaynamedidaaaaaaaaaa';
+        const routes = identityRoutes(did, 'https://pds8.test', 'https://auth.test', 'named.test');
+        routes['https://pds8.test/xrpc/com.atproto.repo.getRecord'] = () =>
+          Response.json({ value: { displayName: { evil: true }, avatar: { ref: { $link: ['x'] } } } });
+        withRoutes(routes, token(did));
+        const res = await callback();
+        expect(res.status).toBe(302);
+        const profile = await profileOf(did);
+        expect(profile.name).toBe('named.test');
+        expect(profile.picture ?? null).toBeNull();
+      });
+
+      it('refuses a token whose sub is not a DID we can resolve safely', async () => {
+        withRoutes({}, token('did:web:evil.test%2F..%2Fx'));
+        const res = await callback();
+        expect(await res.text()).toContain('missing the account DID');
+        expect(setsSession(res)).toBe(false);
+      });
+    });
+
+    describe('an error in the callback', () => {
+      const MARKER = 'attacker-chosen-text';
+
+      it('is not shown when the browser has no flow cookie', async () => {
+        const res = await get(
+          atprotoConfig,
+          `http://example.com/users/auth/atproto/callback?error=access_denied&error_description=${MARKER}&state=x`,
+        );
+        const html = await res.text();
+        expect(html).not.toContain(MARKER);
+        expect(html).not.toContain('access_denied');
+      });
+
+      it('is not shown when state does not match the flow this browser started', async () => {
+        installAtprotoMocks();
+        const api = createStartupAPI(atprotoConfig);
+        const startCtx = createExecutionContext();
+        const startRes = await api.fetch(toStart('http://example.com/users/auth/atproto?handle=alice.test'), env, startCtx);
+        await waitOnExecutionContext(startCtx);
+        const flowCookie = cookieValue(startRes, ATPROTO_FLOW_COOKIE);
+        for (const state of ['forged', '']) {
+          const res = await api.fetch(
+            new Request(`http://example.com/users/auth/atproto/callback?error=access_denied&error_description=${MARKER}&state=${state}`, {
+              headers: { Cookie: `${ATPROTO_FLOW_COOKIE}=${flowCookie}` },
+            }),
+            env,
+            createExecutionContext(),
+          );
+          const html = await res.text();
+          expect(html).toContain('State mismatch');
+          expect(html).not.toContain(MARKER);
+          expect(html).not.toContain('access_denied');
+        }
+      });
+
+      it('is shown, shortened, when it answers the flow this browser started (the user pressed Deny)', async () => {
+        installAtprotoMocks();
+        const api = createStartupAPI(atprotoConfig);
+        const cm = new CookieManager('dev-secret');
+        const startCtx = createExecutionContext();
+        const startRes = await api.fetch(toStart('http://example.com/users/auth/atproto?handle=alice.test'), env, startCtx);
+        await waitOnExecutionContext(startCtx);
+        const flowCookie = cookieValue(startRes, ATPROTO_FLOW_COOKIE);
+        const flow = JSON.parse((await cm.forPurpose('atproto-flow').decrypt(flowCookie))!);
+        const res = await api.fetch(
+          new Request(
+            `http://example.com/users/auth/atproto/callback?error=access_denied&error_description=${'d'.repeat(500)}&state=${flow.state}`,
+            { headers: { Cookie: `${ATPROTO_FLOW_COOKIE}=${flowCookie}` } },
+          ),
+          env,
+          createExecutionContext(),
+        );
+        const html = await res.text();
+        expect(html).toContain('access_denied');
+        expect(html).toContain('d'.repeat(200));
+        expect(html).not.toContain('d'.repeat(201));
+        expect(setsSession(res)).toBe(false);
+      });
+    });
+
+    describe('what is typed into the handle form', () => {
+      it.each([
+        'evil.test/path',
+        'evil.test:8080',
+        'user@evil.test',
+        '127.0.0.1',
+        '169.254.169.254',
+        '[::1]',
+        'localhost',
+        'evil.test#x',
+        'evil.test?x=1',
+        'did:web:evil.test%3A8080',
+        'did:web:evil.test:..:x',
+        'did:plc:short',
+        'did:key:z6Mk',
+      ])('refuses %j before any request is made', async (handle) => {
+        const fetched: string[] = [];
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+          fetched.push(String(input instanceof Request ? input.url : input));
+          throw new Error('no request expected');
+        }) as typeof fetch;
+        const api = createStartupAPI(atprotoConfig);
+        const ctx = createExecutionContext();
+        const res = await api.fetch(startRequest('http://example.com/users/auth/atproto', { handle }), env, ctx);
+        await waitOnExecutionContext(ctx);
+        expect(res.status).toBe(400);
+        expect(await res.text()).toContain('does not look like a handle');
+        expect(fetched).toEqual([]);
+        expect(cookieValue(res, ATPROTO_FLOW_COOKIE)).toBe('');
+      });
+
+      it('refuses a handle whose well-known file names something that is not a DID we resolve', async () => {
+        const fetched: string[] = [];
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+          const url = String(input instanceof Request ? input.url : input);
+          fetched.push(url);
+          if (url === 'https://trick.test/.well-known/atproto-did') return new Response('did:web:internal.test%2F..%2Fadmin');
+          if (url.startsWith('https://cloudflare-dns.com/dns-query')) return Response.json({ Answer: [{ data: '"did=did:plc:UPPER"' }] });
+          throw new Error(`Unexpected fetch in test: ${url}`);
+        }) as typeof fetch;
+        const res = await post(atprotoConfig, 'http://example.com/users/auth/atproto?handle=trick.test');
+        expect(res.status).toBe(400);
+        expect(await res.text()).toContain('Could not resolve handle');
+        expect(fetched.every((u) => u.startsWith('https://trick.test/') || u.startsWith('https://cloudflare-dns.com/'))).toBe(true);
+      });
     });
   });
 
@@ -844,7 +1058,12 @@ describe('atproto provider', () => {
   describe('handle typeahead', () => {
     const BSKY = 'https://public.api.bsky.app/xrpc/app.bsky.actor.searchActorsTypeahead';
     const WAOW = 'https://typeahead.waow.tech/xrpc/app.bsky.actor.searchActorsTypeahead';
-    const alice = { did: 'did:plc:alicedid', handle: 'alice.test', displayName: 'Alice', avatar: 'https://cdn.test/alice.jpg' };
+    const alice = {
+      did: 'did:plc:alicedidaaaaaaaaaaaaaaaa',
+      handle: 'alice.test',
+      displayName: 'Alice',
+      avatar: 'https://cdn.test/alice.jpg',
+    };
 
     /** Answer each typeahead host with `answers[host]`, a Response or a thrown error; record URLs hit. */
     function mockHosts(answers: Record<string, () => Response>): string[] {
@@ -865,8 +1084,8 @@ describe('atproto provider', () => {
           Response.json({
             actors: [
               { ...alice, labels: [], viewer: { muted: false } },
-              { did: 'did:plc:gone', handle: 'handle.invalid' },
-              { did: 'did:plc:bob', handle: 'bob.test', avatar: 'http://insecure.test/bob.jpg' },
+              { did: 'did:plc:goneaaaaaaaaaaaaaaaaaaaa', handle: 'handle.invalid' },
+              { did: 'did:plc:bobaaaaaaaaaaaaaaaaaaaaa', handle: 'bob.test', avatar: 'http://insecure.test/bob.jpg' },
               { handle: 'no-did.test' },
             ],
           }),
@@ -875,7 +1094,7 @@ describe('atproto provider', () => {
 
       expect(res.status).toBe(200);
       expect(res.headers.get('Cache-Control')).toBe('public, max-age=60');
-      expect(await res.json()).toEqual({ actors: [alice, { did: 'did:plc:bob', handle: 'bob.test' }] });
+      expect(await res.json()).toEqual({ actors: [alice, { did: 'did:plc:bobaaaaaaaaaaaaaaaaaaaaa', handle: 'bob.test' }] });
       expect(calls).toHaveLength(1);
       const upstream = new URL(calls[0]);
       expect(upstream.searchParams.get('q')).toBe('ali'); // leading @ stripped
@@ -930,7 +1149,7 @@ describe('atproto provider', () => {
 
     it('does not search upstream for an empty query or a DID', async () => {
       const calls = mockHosts({});
-      for (const q of ['', '%20%40', 'did:plc:alicedid']) {
+      for (const q of ['', '%20%40', 'did:plc:alicedidaaaaaaaaaaaaaaaa']) {
         const res = await get(atprotoConfig, `http://example.com/users/auth/atproto/typeahead?q=${q}`);
         expect(await res.json()).toEqual({ actors: [] });
       }
@@ -978,7 +1197,7 @@ describe('atproto provider', () => {
 describe('atproto: only our own pages start a login or a link', () => {
   // Earlier tests logged alice in; start each test with her DID unknown.
   beforeEach(async () => {
-    await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).delete('did:plc:alicedid');
+    await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).delete('did:plc:alicedidaaaaaaaaaaaaaaaa');
   });
 
   async function send(request: Request): Promise<Response> {
@@ -1084,7 +1303,7 @@ describe('atproto: only our own pages start a login or a link', () => {
     const res = await send(callback(state, `${victim.session}; ${ATPROTO_FLOW_COOKIE}=${flowCookie}`));
 
     expect(res.status).toBe(400);
-    expect(await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid')).toBeNull();
+    expect(await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedidaaaaaaaaaaaaaaaa')).toBeNull();
     expect(res.headers.getSetCookie().some((c) => c.startsWith('__Host-session_id='))).toBe(false);
     // The failed flow's cookie is cleared.
     expect(res.headers.getSetCookie().some((c) => c.startsWith(`${ATPROTO_FLOW_COOKIE}=`) && c.includes('Max-Age=0'))).toBe(true);
@@ -1098,7 +1317,9 @@ describe('atproto: only our own pages start a login or a link', () => {
     const res = await send(callback(state, `${user.session}; ${ATPROTO_FLOW_COOKIE}=${flowCookie}`));
 
     expect(res.status).toBe(302);
-    expect((await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid'))?.user_id).toBe(user.userId);
+    expect((await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedidaaaaaaaaaaaaaaaa'))?.user_id).toBe(
+      user.userId,
+    );
   });
 
   it('refuses a flow cookie older than the flow lifetime, which a former server could have kept', async () => {
@@ -1112,7 +1333,7 @@ describe('atproto: only our own pages start a login or a link', () => {
 
     expect(res.status).toBe(500);
     expect(await res.text()).toContain('took too long');
-    expect(await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid')).toBeNull();
+    expect(await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedidaaaaaaaaaaaaaaaa')).toBeNull();
   });
 
   it('checks the account again at the callback: a server the account moved away from cannot finish its login', async () => {
@@ -1122,9 +1343,9 @@ describe('atproto: only our own pages start a login or a link', () => {
     const inner = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url;
-      if (url === 'https://plc.directory/did:plc:alicedid') {
+      if (url === 'https://plc.directory/did:plc:alicedidaaaaaaaaaaaaaaaa') {
         return Response.json({
-          id: 'did:plc:alicedid',
+          id: 'did:plc:alicedidaaaaaaaaaaaaaaaa',
           alsoKnownAs: ['at://alice.test'],
           service: [{ id: '#atproto_pds', type: 'AtprotoPersonalDataServer', serviceEndpoint: 'https://new-pds.test' }],
         });
@@ -1146,6 +1367,6 @@ describe('atproto: only our own pages start a login or a link', () => {
 
     expect(res.status).toBe(500);
     expect(await res.text()).toContain('not authoritative');
-    expect(await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedid')).toBeNull();
+    expect(await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto')).get('did:plc:alicedidaaaaaaaaaaaaaaaa')).toBeNull();
   });
 });

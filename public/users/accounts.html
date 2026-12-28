@@ -131,6 +131,8 @@
           <div id="members-list">{{ssr:account_members_list_html}}</div>
         </section>
 
+        {{ssr:account_member_notice_html}}
+
         <section id="invitations-section" hidden>
           <h2>Invite People</h2>
           <p style="margin: 0 0 1rem 0; color: var(--text-faint)">
@@ -296,16 +298,10 @@
 
             // Check if user is admin of the account or system admin
             if (currentUserRole !== 1 && !data.is_admin) {
+              // The server rendered a notice naming the admins in place of the member list, and sent
+              // nothing else about the other members.
               document.getElementById('members-section').style.display = 'none';
               document.getElementById('account-info-section').style.display = 'none';
-
-              const section = document.createElement('section');
-              const msg = document.createElement('p');
-              msg.textContent = "You do not have permission to manage this account's information.";
-              msg.style.color = '#666';
-              msg.style.margin = '0';
-              section.appendChild(msg);
-              document.querySelector('.content-area').appendChild(section);
             } else {
               loadMembers(members);
             }

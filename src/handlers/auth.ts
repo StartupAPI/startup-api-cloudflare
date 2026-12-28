@@ -2,6 +2,7 @@ import { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
 import { CLEAR_BACKUP_SESSION_COOKIE, CLEAR_SESSION_COOKIE, endSessions, sessionsInCookies } from './utils';
 import { safeHtml } from '../safeHtml';
+import { sameOriginReturnUrl } from '../returnUrl';
 
 export async function handleLogout(
   request: Request,
@@ -45,21 +46,8 @@ export async function handleLogout(
     return new Response(String(page), { status: 500, headers });
   }
 
-  let redirectUrl = '/';
-  const returnUrl = url.searchParams.get('return_url');
-  if (returnUrl) {
-    const origin = env.AUTH_ORIGIN && env.AUTH_ORIGIN !== '' ? env.AUTH_ORIGIN : url.origin;
-    try {
-      const parsedReturn = new URL(returnUrl, origin);
-      if (parsedReturn.origin === origin) {
-        redirectUrl = parsedReturn.toString();
-      }
-    } catch (_e) {
-      if (returnUrl.startsWith('/')) {
-        redirectUrl = returnUrl;
-      }
-    }
-  }
+  const origin = env.AUTH_ORIGIN && env.AUTH_ORIGIN !== '' ? env.AUTH_ORIGIN : url.origin;
+  const redirectUrl = sameOriginReturnUrl(url.searchParams.get('return_url'), origin) ?? '/';
 
   headers.set('Location', redirectUrl);
   return new Response(null, { status: 302, headers });

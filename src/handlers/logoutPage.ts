@@ -2,19 +2,12 @@ import type { StartupAPIEnv } from '../StartupAPIEnv';
 import type { CookieManager } from '../CookieManager';
 import { handleLogout } from './auth';
 import { safeHtml } from '../safeHtml';
+import { sameOriginReturnUrl } from '../returnUrl';
 import { getUserFromSession } from './utils';
 
 /** Where to send the user after logging out (or cancelling): `return_url` if it's same-origin, else `/`. */
 function safeReturnUrl(env: StartupAPIEnv, url: URL): string {
-  const returnUrl = url.searchParams.get('return_url');
-  if (!returnUrl) return '/';
-  const origin = env.AUTH_ORIGIN ? new URL(env.AUTH_ORIGIN).origin : url.origin;
-  try {
-    const parsed = new URL(returnUrl, origin);
-    return parsed.origin === origin ? parsed.toString() : '/';
-  } catch {
-    return '/';
-  }
+  return sameOriginReturnUrl(url.searchParams.get('return_url'), env.AUTH_ORIGIN || url.origin) ?? '/';
 }
 
 /**
