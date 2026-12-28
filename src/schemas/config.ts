@@ -185,6 +185,23 @@ export const CsrfConfigSchema = z.object({
 
 export type CsrfConfig = z.input<typeof CsrfConfigSchema>;
 
+/** How many invitations an account's log keeps when the app sets nothing. */
+export const INVITATION_LOG_SIZE_DEFAULT = 200;
+/** The largest log an app can ask for: the log is read whole to show it. */
+export const INVITATION_LOG_SIZE_MAX = 1000;
+
+/** Account invitations. */
+export const InvitationsConfigSchema = z
+  .object({
+    /**
+     * How many invitations an account's log keeps and its list shows; older ones that are no longer
+     * open are removed. It is also the most invitations an account can have open at one time, however
+     * many open spots its plan leaves. Defaults to 200.
+     */
+    log_size: z.number().int().min(1).max(INVITATION_LOG_SIZE_MAX).default(INVITATION_LOG_SIZE_DEFAULT),
+  })
+  .strict();
+
 export const StartupAPIConfigSchema = z.object({
   providers: z.record(z.string(), ProviderOptionsSchema).optional(),
   accessPolicy: AccessPolicySchema.optional(),
@@ -202,6 +219,8 @@ export const StartupAPIConfigSchema = z.object({
    */
   /** Cross-site request forgery protection for the framework routes and for requests to the origin. */
   csrf: CsrfConfigSchema.optional(),
+  /** Account invitations: the size of an account's invitation log. */
+  invitations: InvitationsConfigSchema.optional(),
   origin: z.custom<OriginResolver>((v) => typeof v === 'function', { message: 'origin must be a function' }).optional(),
 });
 

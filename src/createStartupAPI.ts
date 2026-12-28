@@ -526,7 +526,16 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
           return handleAccountMembers(request, env, parts[3], parts.slice(5), cookieManager);
         }
         if (parts.length >= 5 && parts[4] === 'invitations') {
-          return handleAccountInvitations(request, env, url, usersPath, parts[3], parts.slice(5), cookieManager);
+          return handleAccountInvitations(
+            request,
+            env,
+            url,
+            usersPath,
+            parts[3],
+            parts.slice(5),
+            cookieManager,
+            parsed.invitations?.log_size,
+          );
         }
       }
 
