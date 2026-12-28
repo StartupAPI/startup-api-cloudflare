@@ -129,6 +129,25 @@ interface OAuthStateCookie {
   issuedAt: number;
   /** The session the flow was started in, see {@link AuthContext.sessionBinding}. */
   startedBy: string | null;
+  /** PKCE code verifier, for providers that use PKCE. Never leaves this cookie until the code is redeemed. */
+  verifier?: string;
+}
+
+/** The PKCE parameters a provider adds to its authorization URL (RFC 7636, always S256). */
+export interface PkceChallenge {
+  code_challenge: string;
+  code_challenge_method: 'S256';
+}
+
+/** A fresh PKCE verifier and its S256 challenge. */
+async function generatePkce(): Promise<{ verifier: string; challenge: PkceChallenge }> {
+  const verifier = randomState(32);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  const code_challenge = btoa(String.fromCharCode(...digest))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+  return { verifier, challenge: { code_challenge, code_challenge_method: 'S256' } };
 }
 
 /** Cryptographically random base64url token. */
@@ -141,7 +160,7 @@ function randomState(byteLength = 32): string {
 }
 
 /** Constant-time string comparison. */
-function timingSafeEqual(a: string, b: string): boolean {
+export function timingSafeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
@@ -214,11 +233,19 @@ export abstract class OAuthProvider {
    * heavier flow (e.g. atproto's PKCE/DPoP/PAR) instead override {@link authorize}/{@link exchange}
    * and may leave these as the throwing defaults.
    */
-  getAuthUrl(_state: string): string {
+  getAuthUrl(_state: string, _pkce?: PkceChallenge): string {
     throw new Error(`${this.name}: getAuthUrl is not implemented`);
   }
 
-  async getToken(_code: string): Promise<OAuthTokenResponse> {
+  /**
+   * Whether the classic flow uses PKCE. True for a provider whose authorization server supports it:
+   * the provider then puts the challenge it is given into {@link getAuthUrl} and the verifier into
+   * {@link getToken}. With it, an authorization code is only worth something to the browser that
+   * started the flow, so a code that leaks or is planted can't be redeemed.
+   */
+  protected usesPkce = false;
+
+  async getToken(_code: string, _codeVerifier?: string): Promise<OAuthTokenResponse> {
     throw new Error(`${this.name}: getToken is not implemented`);
   }
 
@@ -249,15 +276,17 @@ export abstract class OAuthProvider {
    */
   async authorize(ctx: AuthContext): Promise<Response> {
     const state = randomState();
+    const pkce = this.usesPkce ? await generatePkce() : null;
     const cookie: OAuthStateCookie = {
       provider: this.name,
       state,
       returnUrl: ctx.params.get('return_url'),
       issuedAt: Date.now(),
       startedBy: ctx.sessionBinding,
+      ...(pkce ? { verifier: pkce.verifier } : {}),
     };
     const encrypted = await ctx.cookieManager.forPurpose('oauth-state').encrypt(JSON.stringify(cookie));
-    const headers = new Headers({ Location: this.getAuthUrl(state) });
+    const headers = new Headers({ Location: this.getAuthUrl(state, pkce?.challenge) });
     headers.append('Set-Cookie', setFlowCookie(this.flowCookieName(), encrypted));
     // 303: the browser follows a POST's redirect with a GET.
     return new Response(null, { status: 303, headers });
@@ -287,7 +316,12 @@ export abstract class OAuthProvider {
       throw httpError('Login could not be verified (state mismatch or expired). Please try logging in again.', 400);
     }
 
-    const token = await this.getToken(code);
+    // A PKCE provider's flow always carries a verifier: a cookie without one did not start here.
+    if (this.usesPkce && (typeof saved.verifier !== 'string' || saved.verifier === '')) {
+      throw httpError('Login could not be verified (state mismatch or expired). Please try logging in again.', 400);
+    }
+
+    const token = await this.getToken(code, this.usesPkce ? saved.verifier : undefined);
     const profile = await this.getUserProfile(token.access_token);
     return {
       token,

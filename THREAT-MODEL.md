@@ -81,6 +81,8 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
   - I8 An impersonation session holds only while the admin's own session is live and the admin is in `ADMIN_IDS`, and never grants admin. Enforced: `derivedSessionHolds`, `isAdmin`.
   - I18 The worker's own cookies (session, impersonation backup, login flow) never reach the origin. Enforced: `withoutOwnCookies` in `src/cookies.ts`, called from `stripStartupAPIHeaders`; `test/session_hygiene.spec.ts`.
   - I19 A login ends the sessions the browser's cookies held before it, and a logout that could not end a session on the server says so instead of redirecting. Enforced: `endSessions` in `src/handlers/utils.ts`, `finishLogin`, `handleLogout`.
+  - I26 Nothing a login server or PDS says is taken as proof beyond the account's DID: an atproto email is stored unverified, a handle only when the DID document and the handle agree, and a handle or DID is checked for its form before a request is built from it. Enforced: `resolveIdentity`, `normalizeHandle`, `isValidDid` in `src/auth/atproto/identity.ts`; `test/atproto.spec.ts`, `test/login_hardening.spec.ts`.
+  - I27 A callback is acted on, and its `error` shown, only after `state` matched the flow cookie; Google and Twitch codes are redeemed with the PKCE verifier from that cookie. Enforced: `OAuthProvider.exchange`, `AtprotoProvider.exchange`; `test/login_hardening.spec.ts`.
 - sinks: `UserDO.createSession`, `CredentialDO` writes
 
 ### S3 User and account API, invitations and pages
