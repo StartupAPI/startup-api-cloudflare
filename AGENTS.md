@@ -88,7 +88,8 @@ This package handles login, sessions, accounts and billing for every app built o
 
 ### Authentication and sessions
 
-- Every OAuth/OIDC flow must bind `state` to the browser (encrypted HttpOnly cookie, compared on callback before the code is exchanged) and use PKCE where the provider supports it.
+- Every OAuth/OIDC flow must bind `state` to the browser (encrypted HttpOnly cookie, compared on callback before the code is exchanged) and use PKCE where the provider supports it. A classic provider turns PKCE on with `usesPkce` (`OAuthProvider`). Nothing in a callback is acted on or shown, its `error` included, before `state` matched.
+- A login server or PDS found from user input proves only what the protocol makes it prove (for atproto, the DID). Its other claims (email, `emailConfirmed`, handle, display name) are type-checked and stored as claims: an email as unverified, a handle only when it resolves back to the DID. Check a handle or DID with `normalizeHandle` / `isValidDid` before building a URL from it.
 - When a provider also supports pushed authorization requests (PAR), use them. When it supports DPoP and we keep its tokens, bind the tokens with DPoP and store the key encrypted with them (`dpop_key`). atproto requires all three; see `AtprotoProvider`.
 - The README table "Login security by provider" states which protections each provider offers and which we use. Update it in the same change when you add a provider, adopt a protection, or find that a provider's published metadata has changed.
 - Never log a user in as an identity the provider didn't prove. For atproto, verify the token's `sub` resolves to an identity whose authorization server is the issuer that issued it.
@@ -103,6 +104,7 @@ This package handles login, sessions, accounts and billing for every app built o
 ### Authorization
 
 - Check permissions in the handler for the specific resource ID in the path (membership and role in _that_ account), not just "is logged in".
+- What an account's admins may see is not what its members may see. The member list and the billing status go to the account's admins (and system admins) only; a plain member gets the admins' names and the plan (`seesMembers`, `billingVisibleTo`). Leave such data out of the response; never send it and hide it in the page.
 - Users must never be able to change their own plan, billing state, roles they don't already administer, or fields a login provider vouches for (email, `verified_email`, provider). Plans change only through the payment engine or the system-admin API.
 - Decide who belongs to an account, and with which role, by asking the account: `memberRole`, `verifiedMemberships` and `verifiedCurrentAccount` in `src/accounts/membership.ts`. The UserDO's copy of memberships is written after the AccountDO's record and can be stale; it only says which accounts to ask. Lint refuses reading the copy anywhere else.
 - Which login methods a user has is decided the same way: the provider's `CredentialDO` is the authority on who an identity belongs to, and the UserDO's `user_credentials` list is a copy written after it. Before the copy is used to decide something (that a login method is not the last one), bring it in line with the authority (`UserDO.reconcileCredentials`). When a call to the authority fails, ask it what is true before undoing anything: a call can fail after it did its work.
@@ -115,12 +117,12 @@ This package handles login, sessions, accounts and billing for every app built o
 - Check every place that shows user-, account- or provider-controlled values against the rules in [Output and XSS](#output-and-xss) above: markup built with the `safeHtml` tag, `rawHtml()` only on constants, nothing interpolated into inline JavaScript, URLs built safely.
 - Serve user-uploaded content only as an allowlisted, browser-displayable type with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`. Never accept or serve SVG or HTML as an image.
 - Every response under the users path gets `frame-ancestors 'none'` and `X-Frame-Options: DENY`, added in one place (`withFrameProtection`, `src/frameProtection.ts`). The CSRF check trusts our own pages, so they must never be framable. Don't serve a framework page from anywhere else.
-- Redirect targets taken from input (`return_url`) must be checked to be same-origin.
+- Redirect targets taken from input (`return_url`) must be checked to be same-origin. Use `sameOriginReturnUrl` (`src/returnUrl.ts`), the one place that decides; a value it refuses is dropped, never passed on for the browser to interpret.
 
 ### Server-side requests
 
 - Every request to a server we don't control goes through `fetchExternal` (`src/externalFetch.ts`): it refuses anything but `https:` and aborts after a timeout. Requests to the origin go through `fetchOrigin` in the same file, which refuses a URL that is not `https:` (`isAllowedOriginUrl`: plain `http:` only to this machine); the README section "Origin security" says what each origin option protects, so update it when one is added. Keep the `global_fetch_strictly_public` compatibility flag, so requests can't reach internal services.
-- Read every request and response body with `readJsonLimited` / `readTextLimited` / `readTextPreview` (`src/limitedBody.ts`), with a cap that fits what the body holds; never `.json()`, `.text()`, `.formData()` or `.blob()`. Cap decoded image dimensions too.
+- Read every request and response body with `readJsonLimited` / `readTextLimited` / `readTextPreview` (`src/limitedBody.ts`), with a cap that fits what the body holds; never `.json()`, `.text()`, `.formData()` or `.blob()`. Cap decoded image dimensions too: read them from the file's header with `readImageDimensions` (`src/images/dimensions.ts`) before the file is stored, decoded or served, and bound every loop over a file's structure by a constant, not by a length the file declares. A reader of a file format fails closed: anything it does not fully understand (an unknown marker, a walk that ran out of steps, a size kept somewhere it does not look) is "no size", never the best answer so far. A decoder is more forgiving than our reader, and a file built on that difference shows us one size and the decoder another.
 - `npm run lint` makes a bare `fetch()` and an unbounded body read an error in `src/` (outside those two files). Don't disable the rule; use the helpers.
 
 ### Stored data

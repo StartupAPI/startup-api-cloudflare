@@ -3,19 +3,12 @@ import type { CookieManager } from '../CookieManager';
 import type { ProviderConfigs } from '../auth/providers';
 import { ATMOSPHERE_MARK_PATH } from '../auth/atmosphereMark';
 import { safeHtml, rawHtml, type SafeMarkup } from '../safeHtml';
+import { sameOriginReturnUrl } from '../returnUrl';
 import { getActiveProviders, getUserFromSession, isAdmin } from './utils';
 
 /** `return_url` if it points at this site (the auth origin), otherwise null. */
 function sameOriginReturn(env: StartupAPIEnv, url: URL): string | null {
-  const returnUrl = url.searchParams.get('return_url');
-  if (!returnUrl) return null;
-  const origin = env.AUTH_ORIGIN ? new URL(env.AUTH_ORIGIN).origin : url.origin;
-  try {
-    const parsed = new URL(returnUrl, origin);
-    return parsed.origin === origin ? parsed.toString() : null;
-  } catch {
-    return null;
-  }
+  return sameOriginReturnUrl(url.searchParams.get('return_url'), env.AUTH_ORIGIN || url.origin);
 }
 
 const PROVIDERS: Record<string, { label: string; icon: SafeMarkup }> = {

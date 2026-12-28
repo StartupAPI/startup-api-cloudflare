@@ -65,14 +65,16 @@ describe('responses from servers we do not control are read with a cap', () => {
   it('an atproto PDS that streams an endless profile gets no further than the cap', async () => {
     const stream = endless();
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream.body, { headers: { 'Content-Type': 'application/json' } }));
-    expect(await fetchProfile('https://evil-pds.example', 'did:plc:abc', 'alice.test')).toEqual({ name: 'alice.test' });
+    expect(await fetchProfile('https://evil-pds.example', 'did:plc:abcaaaaaaaaaaaaaaaaaaaaa', 'alice.test')).toEqual({
+      name: 'alice.test',
+    });
     expect(stream.cancelled()).toBe(true);
     expect(stream.sent()).toBeLessThan(1024 * 1024);
   });
 
   it('a profile from a PDS discovered with an http: URL is never fetched', async () => {
     const spy = vi.spyOn(globalThis, 'fetch');
-    expect(await fetchProfile('http://evil-pds.example', 'did:plc:abc', 'alice.test')).toEqual({ name: 'alice.test' });
+    expect(await fetchProfile('http://evil-pds.example', 'did:plc:abcaaaaaaaaaaaaaaaaaaaaa', 'alice.test')).toEqual({ name: 'alice.test' });
     expect(spy).not.toHaveBeenCalled();
   });
 

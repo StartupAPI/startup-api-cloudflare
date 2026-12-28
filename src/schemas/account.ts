@@ -51,6 +51,15 @@ export const MemberSchema = z.object({
 
 export type Member = z.infer<typeof MemberSchema>;
 
+/** A role as a caller may set it: member (0) or admin (1), nothing else. */
+const RoleSchema = z.union([z.literal(0), z.literal(1)]);
+
+/** Body of a role change by an account admin: the role and nothing else. */
+export const MemberRoleUpdateSchema = z.object({ role: RoleSchema }).strict();
+
+/** Body of a system admin adding a member directly. */
+export const MemberAddSchema = z.object({ user_id: z.string().min(1), role: RoleSchema }).strict();
+
 export const SystemAccountSchema = z.object({
   id: z.string().optional(),
   name: z.string().max(ACCOUNT_NAME_MAX_LENGTH),

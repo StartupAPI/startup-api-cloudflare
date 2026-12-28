@@ -353,13 +353,13 @@ describe('deleting an account', () => {
 
     it('refuses every write afterwards, and stores nothing', async () => {
       const { u, accountId, stub } = await account();
-      const invitation = await stub.createInvitation(0, u.id.toString(), WEEK);
+      const invitation = await stub.createInvitation(0, u.id.toString(), WEEK, {}, { maxMembers: 5 });
       await system().deleteAccount(accountId.toString());
       const joiner = await user('Late joiner');
 
       const writes: [string, () => Promise<unknown>][] = [
         ['addMember', () => stub.addMember(joiner.id.toString(), 1)],
-        ['createInvitation', () => stub.createInvitation(1, u.id.toString(), WEEK)],
+        ['createInvitation', () => stub.createInvitation(1, u.id.toString(), WEEK, {}, { maxMembers: 5 })],
         ['acceptInvitation', () => stub.acceptInvitation(invitation.token, joiner.id.toString(), 10)],
         ['revokeInvitation', () => stub.revokeInvitation(invitation.id)],
         ['updateMemberRole', () => stub.updateMemberRole(u.id.toString(), 0)],
@@ -380,7 +380,7 @@ describe('deleting an account', () => {
 
     it('an invitation accepted while the account is being deleted adds nobody', async () => {
       const { u, accountId, stub } = await account();
-      const invitation = await stub.createInvitation(0, u.id.toString(), WEEK);
+      const invitation = await stub.createInvitation(0, u.id.toString(), WEEK, {}, { maxMembers: 5 });
       const joiner = await user('Racing joiner');
       let attempted = false;
 
@@ -459,7 +459,7 @@ describe('deleting an account', () => {
     it('is deleted with the user: name, picture and its row in the admin list', async () => {
       const { u, accountId, stub } = await personalAccount('<img src=x onerror=alert(1)>');
       const other = await user('Bystander');
-      const invitation = await stub.createInvitation(u.id.toString(), 0, 5);
+      const invitation = await stub.createInvitation(0, u.id.toString(), 7 * 86_400_000, {}, { maxMembers: 5 });
 
       await system().deleteUser(u.id.toString());
 

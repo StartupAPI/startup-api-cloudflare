@@ -81,6 +81,8 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
   - I8 An impersonation session holds only while the admin's own session is live and the admin is in `ADMIN_IDS`, and never grants admin. Enforced: `derivedSessionHolds`, `isAdmin`.
   - I18 The worker's own cookies (session, impersonation backup, login flow) never reach the origin. Enforced: `withoutOwnCookies` in `src/cookies.ts`, called from `stripStartupAPIHeaders`; `test/session_hygiene.spec.ts`.
   - I19 A login ends the sessions the browser's cookies held before it, and a logout that could not end a session on the server says so instead of redirecting. Enforced: `endSessions` in `src/handlers/utils.ts`, `finishLogin`, `handleLogout`.
+  - I26 Nothing a login server or PDS says is taken as proof beyond the account's DID: an atproto email is stored unverified, a handle only when the DID document and the handle agree, and a handle or DID is checked for its form before a request is built from it. Enforced: `resolveIdentity`, `normalizeHandle`, `isValidDid` in `src/auth/atproto/identity.ts`; `test/atproto.spec.ts`, `test/login_hardening.spec.ts`.
+  - I27 A callback is acted on, and its `error` shown, only after `state` matched the flow cookie; Google and Twitch codes are redeemed with the PKCE verifier from that cookie. Enforced: `OAuthProvider.exchange`, `AtprotoProvider.exchange`; `test/login_hardening.spec.ts`.
 - sinks: `UserDO.createSession`, `CredentialDO` writes
 
 ### S3 User and account API, invitations and pages
@@ -93,6 +95,9 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
   - I10 Every state-changing request under `USERS_PATH` passes the cross-origin check, and no response there can be framed. Enforced: `src/handlers/csrf.ts` `rejectCrossOrigin`, `withFrameProtection`.
   - I11 Markup is built only with `safeHtml`. Enforced: `src/safeHtml.ts`; lint rules in `eslint.config.mjs`.
   - I12 Request bodies are validated with strict schemas for that caller, and read with a size cap. Enforced: `src/schemas/**`, `src/limitedBody.ts`.
+  - I25 Who belongs to an account is shown only to that account's admins and to system admins. Any other member gets the admins' names and nothing more: the server leaves the rest out of the response instead of hiding it in the page. Enforced: `seesMembers` in `src/handlers/ssr.ts`, `AccountDO.getAdminNames`; `test/account_page_members.spec.ts`. The same holds for the account's billing status (status, next billing date, next plan): such a member gets the plan and nothing else, in the pages and in `/api/me`. Enforced: `billingVisibleTo` in `src/billing/visibility.ts`.
+  - I28 An avatar's declared size is read from its header and capped before the file is stored, resized or served, with or without the Images binding; a file stored unchanged must have a readable size within the smaller limit. Enforced: `readImageDimensions` (`src/images/dimensions.ts`), `processAvatar`; `test/avatar_dimensions.spec.ts`.
+  - I29 An account has at most one open invitation per open spot (its plan's `max_members` less its members), never more than its invitation log holds (`invitations.log_size`, 200 unless configured, at most 1000), and the log is bounded. The count and the insert are one step in the AccountDO. Enforced: `AccountDO.createInvitation`, `openInvitationLimit`, `pruneInvitationLog`; `test/invitation_limits.spec.ts`.
 - sinks: AccountDO and UserDO writes, R2 image writes
 
 ### S4 Admin dashboard

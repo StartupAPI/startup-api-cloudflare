@@ -10,6 +10,7 @@ import { refreshEntitlements } from '../entitlements/service';
 import { renderAuthError } from './errorPage';
 import { fetchAvatar, processAvatar } from '../images/avatar';
 import { keepsTokens } from './tokenPolicy';
+import { sameOriginReturnUrl } from '../returnUrl';
 import { BodyTooLargeError, readTextLimited } from '../limitedBody';
 import { computeRedirectBase, createProviders } from './providers';
 import type { ProviderConfigs } from './providers';
@@ -361,19 +362,7 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
     headers.append('Set-Cookie', cookie);
   }
 
-  let redirectUrl = !isNewUser ? usersPath + 'profile' : '/';
-  if (returnUrl) {
-    try {
-      const parsedReturn = new URL(returnUrl, origin);
-      if (parsedReturn.origin === origin) {
-        redirectUrl = parsedReturn.toString();
-      }
-    } catch (_e) {
-      if (returnUrl.startsWith('/')) {
-        redirectUrl = returnUrl;
-      }
-    }
-  }
+  const redirectUrl = sameOriginReturnUrl(returnUrl, origin) ?? (!isNewUser ? usersPath + 'profile' : '/');
 
   headers.set('Location', redirectUrl);
   return new Response(null, { status: 302, headers });
