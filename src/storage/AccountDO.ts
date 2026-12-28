@@ -8,6 +8,7 @@ import { StartupAPIEnv } from '../StartupAPIEnv';
 import { isAdmin } from '../handlers/utils';
 import { ACCOUNT_NAME_MAX_LENGTH, AccountInfoSchema, MemberSchema } from '../schemas/account';
 import { BillingStateSchema } from '../schemas/billing';
+import { INVITATION_LOG_SIZE_DEFAULT } from '../schemas/config';
 import type { AccountInfo, Member } from '../schemas/account';
 import type { BillingState } from '../schemas/billing';
 
@@ -49,10 +50,12 @@ export type InvitationRecord = {
 export class AccountDO extends DurableObject {
   static ROLE_USER = 0;
   static ROLE_ADMIN = 1;
-  /** Open invitations allowed when the caller names no limit (a single-user plan's). */
-  static DEFAULT_MAX_OPEN_INVITATIONS = 1;
-  /** How many invitations the log keeps and the list shows. */
-  static INVITATION_LOG_SIZE = 200;
+  /**
+   * How many invitations the log keeps and the list shows, unless the app configures another number
+   * (`invitations.log_size`). It is also the most invitations that can be open at one time, so every
+   * open one is on the list.
+   */
+  static INVITATION_LOG_SIZE = INVITATION_LOG_SIZE_DEFAULT;
 
   sql: SqlStorage;
   paymentEngine: MockPaymentEngine;
@@ -361,8 +364,8 @@ export class AccountDO extends DurableObject {
     createdBy: string,
     ttlMs: number,
     invitee: { name?: string | null; email?: string | null } = {},
-    maxOpen: number = AccountDO.DEFAULT_MAX_OPEN_INVITATIONS,
-  ): Promise<{ id: string; token: string; role: number; expires_at: number } | { limit: number; open: number }> {
+    limits: { maxMembers: number; logSize?: number },
+  ): Promise<{ id: string; token: string; role: number; expires_at: number } | { limit: number; open: number; spots: number }> {
     this.assertLive();
     const token = randomToken(32);
     const id = randomToken(9);
@@ -371,9 +374,10 @@ export class AccountDO extends DurableObject {
     // free slot and go over the limit together.
     const now = Date.now();
     const expiresAt = now + ttlMs;
-    const open = this.countOpenInvitations(now);
-    if (open >= maxOpen) return { limit: maxOpen, open };
-    this.pruneInvitationLog();
+    const logSize = limits.logSize ?? AccountDO.INVITATION_LOG_SIZE;
+    const allowed = this.openInvitationLimit(limits.maxMembers, logSize, now);
+    if (allowed.open >= allowed.limit) return allowed;
+    this.pruneInvitationLog(logSize);
     this.sql.exec(
       'INSERT INTO invitations (id, token_hash, role, created_by, created_at, expires_at, invitee_name, invitee_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       id,
@@ -388,6 +392,25 @@ export class AccountDO extends DurableObject {
     return { id, token, role, expires_at: expiresAt };
   }
 
+  /**
+   * How many invitations may be open: one per open spot (the plan's `maxMembers` less the members the
+   * account has), and never more than the log holds, so a plan with a huge member limit can't fill
+   * the account with open links. An invitation past the open spots could not be accepted anyway.
+   */
+  private openInvitationLimit(maxMembers: number, logSize: number, now: number): { limit: number; open: number; spots: number } {
+    const members = (this.sql.exec('SELECT COUNT(*) AS count FROM members').one() as { count: number }).count;
+    const spots = Number.isFinite(maxMembers) ? Math.max(0, Math.floor(maxMembers) - members) : 0;
+    return { limit: Math.min(spots, logSize), open: this.countOpenInvitations(now), spots };
+  }
+
+  /** What `createInvitation` would decide now, for the page that offers the button. */
+  async invitationLimit(
+    maxMembers: number,
+    logSize: number = AccountDO.INVITATION_LOG_SIZE,
+  ): Promise<{ limit: number; open: number; spots: number }> {
+    return this.openInvitationLimit(maxMembers, logSize, Date.now());
+  }
+
   /** Invitations that still work: not accepted, revoked or expired, and made by someone who can still invite. */
   private countOpenInvitations(now: number): number {
     const rows = Array.from(
@@ -398,25 +421,25 @@ export class AccountDO extends DurableObject {
 
   /**
    * Keep the table from growing without end: an admin can create and revoke invitations for ever. The
-   * list shows the latest {@link AccountDO.INVITATION_LOG_SIZE}; older rows that are no longer open
-   * can never be seen again, so they are removed. An open invitation is never removed.
+   * list shows the latest `logSize`; older rows that are no longer open can never be seen again, so
+   * they are removed. An open invitation is never removed.
    */
-  private pruneInvitationLog(): void {
+  private pruneInvitationLog(logSize: number): void {
     this.sql.exec(
       `DELETE FROM invitations
        WHERE (used_at IS NOT NULL OR revoked_at IS NOT NULL OR expires_at <= ?)
          AND id NOT IN (SELECT id FROM invitations ORDER BY created_at DESC LIMIT ?)`,
       Date.now(),
-      AccountDO.INVITATION_LOG_SIZE,
+      logSize,
     );
   }
 
   /**
-   * The log of invitations, newest first (the latest 200), without the secrets: pending, accepted,
-   * revoked and expired ones, so an admin can see who joined and who hasn't. Rows older than the
-   * latest 200 are removed once they are no longer open.
+   * The log of invitations, newest first (the latest `logSize`), without the secrets: pending,
+   * accepted, revoked and expired ones, so an admin can see who joined and who hasn't. Older rows are
+   * removed once they are no longer open.
    */
-  async listInvitations(): Promise<InvitationRecord[]> {
+  async listInvitations(logSize: number = AccountDO.INVITATION_LOG_SIZE): Promise<InvitationRecord[]> {
     const now = Date.now();
     // Open invitations first, so one that still works is always listed (and can be revoked), however
     // many newer rows there are; then the result is put back in order, newest first.
@@ -427,7 +450,7 @@ export class AccountDO extends DurableObject {
          ORDER BY (used_at IS NULL AND revoked_at IS NULL AND expires_at > ?) DESC, created_at DESC
          LIMIT ?`,
         now,
-        AccountDO.INVITATION_LOG_SIZE,
+        logSize,
       ),
     ) as any[];
     rows.sort((a, b) => b.created_at - a.created_at);

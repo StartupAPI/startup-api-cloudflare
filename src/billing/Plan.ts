@@ -27,11 +27,6 @@ export interface PlanConfig {
    * admins can invite others only on plans that allow more. System admins can always add members.
    */
   max_members?: number;
-  /**
-   * Most invitations an account on this plan can have open (not yet accepted, revoked or expired) at
-   * one time. Defaults to `max_members`: there is no use for more open invitations than seats.
-   */
-  max_open_invitations?: number;
   downgrade_to_slug?: string;
   grace_period?: number;
   schedules?: PaymentScheduleConfig[];
@@ -45,7 +40,6 @@ export class Plan {
   capabilities: Record<string, boolean>;
   features: string[];
   max_members: number;
-  max_open_invitations: number;
   downgrade_to_slug?: string;
   grace_period: number;
   schedules: PaymentSchedule[];
@@ -58,10 +52,6 @@ export class Plan {
     this.capabilities = config.capabilities || {};
     this.features = config.features || [];
     this.max_members = config.max_members && config.max_members > 0 ? config.max_members : 1;
-    // Whole and positive, or the default. A plan can't switch the limit off.
-    const openInvitations = config.max_open_invitations;
-    this.max_open_invitations =
-      typeof openInvitations === 'number' && Number.isInteger(openInvitations) && openInvitations > 0 ? openInvitations : this.max_members;
     this.downgrade_to_slug = config.downgrade_to_slug;
     this.grace_period = config.grace_period || 0;
     this.schedules = (config.schedules || []).map((s) => new PaymentSchedule(s));
