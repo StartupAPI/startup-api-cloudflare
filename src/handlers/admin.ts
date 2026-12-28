@@ -15,7 +15,7 @@ import type { ProviderConfigs } from '../auth/providers';
 import { DEFAULT_SESSION_TTL_MS } from '../schemas/config';
 import { Plan } from '../billing/Plan';
 import { AdminUserUpdateSchema, USER_NAME_MAX_LENGTH } from '../schemas/user';
-import { ACCOUNT_NAME_MAX_LENGTH, SystemAccountSchema, MemberSchema } from '../schemas/account';
+import { ACCOUNT_NAME_MAX_LENGTH, SystemAccountSchema, MemberAddSchema, MemberRoleUpdateSchema } from '../schemas/account';
 import { ImpersonateSchema } from '../schemas/admin';
 import { ASSETS_USERS_DIR } from '../usersPath';
 import { renderSSR } from './ssr';
@@ -256,13 +256,13 @@ export async function handleAdmin(
             }
             if (request.method === 'POST') {
               const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
-              const { user_id, role } = MemberSchema.parse(data);
+              const { user_id, role } = MemberAddSchema.parse(data);
               return Response.json(await accountStub.addMember(user_id, role));
             }
           } else if (parts.length === 4 && request.method === 'DELETE') {
             return Response.json(await accountStub.removeMember(parts[3]));
           } else if (parts.length === 4 && request.method === 'PATCH') {
-            const { role } = MemberSchema.pick({ role: true }).parse(await readJsonLimited(request, MAX_API_BODY_BYTES));
+            const { role } = MemberRoleUpdateSchema.parse(await readJsonLimited(request, MAX_API_BODY_BYTES));
             return Response.json(await accountStub.updateMemberRole(parts[3], role));
           }
         }

@@ -230,8 +230,7 @@ export async function checkAndClearStaleSession(
 
     // If we are here, it means getUserFromSession already returned null.
     // We want to know IF it's because the user was deleted.
-    const profile = await userStub.getProfile();
-    if (Object.keys(profile).length === 0) {
+    if (!(await userStub.exists())) {
       // User was deleted! Clear session in DO and remove cookie.
       await userStub.deleteSession(sessionId);
 

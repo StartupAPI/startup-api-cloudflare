@@ -3,7 +3,7 @@ import { CookieManager } from '../CookieManager';
 import { getUserFromSession, checkAndClearStaleSession, isAdmin } from './utils';
 import { MAX_API_BODY_BYTES, readJsonLimited } from '../limitedBody';
 import { AccountDO } from '../storage/AccountDO';
-import { AccountSelfUpdateSchema, MemberSchema, SwitchAccountSchema } from '../schemas/account';
+import { AccountSelfUpdateSchema, MemberAddSchema, MemberRoleUpdateSchema, SwitchAccountSchema } from '../schemas/account';
 import { avatarErrorResponse, avatarResponse, processAvatar, readAvatarUpload } from '../images/avatar';
 import { resolveUsersPath } from '../usersPath';
 import { memberRole, verifiedMemberships } from '../accounts/membership';
@@ -200,10 +200,7 @@ export async function handleAccountMembers(
       }
       try {
         const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
-        const { user_id, role } = MemberSchema.partial().parse(data);
-        if (!user_id || role === undefined) {
-          return new Response('Missing user_id or role', { status: 400 });
-        }
+        const { user_id, role } = MemberAddSchema.parse(data);
         return Response.json(await accountStub.addMember(user_id, role));
       } catch (e) {
         return new Response(e instanceof Error ? e.message : String(e), { status: 400 });
@@ -220,10 +217,7 @@ export async function handleAccountMembers(
     if (request.method === 'PATCH') {
       try {
         const data = await readJsonLimited(request, MAX_API_BODY_BYTES);
-        const { role } = MemberSchema.partial().parse(data);
-        if (role === undefined) {
-          return new Response('Missing role', { status: 400 });
-        }
+        const { role } = MemberRoleUpdateSchema.parse(data);
         if (targetUserId === user.id && role !== AccountDO.ROLE_ADMIN) {
           return new Response('Cannot demote yourself', { status: 400 });
         }

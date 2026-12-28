@@ -17,7 +17,39 @@ import { dpopFetch } from './crypto';
 import { fetchExternal } from '../../externalFetch';
 import { readJsonLimited, readTextLimited } from '../../limitedBody';
 
-const DID_PREFIX = /^did:(plc|web):/;
+/**
+ * An atproto handle: a DNS name of two or more labels, letters, digits and hyphens only, with a top
+ * label that does not start with a digit (https://atproto.com/specs/handle). Nothing else may be put
+ * into the URLs we build from it: no port, path, userinfo, IP address or bracket.
+ */
+const HANDLE = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const MAX_HANDLE_LENGTH = 253;
+/** did:plc is `did:plc:` and 24 base32 characters. */
+const DID_PLC = /^did:plc:[a-z2-7]{24}$/;
+/** One path segment of a did:web (after the host). */
+const DID_WEB_SEGMENT = /^[A-Za-z0-9._-]+$/;
+
+/** The handle in its canonical (lowercase) form, or null when it is not a valid handle. */
+export function normalizeHandle(input: unknown): string | null {
+  if (typeof input !== 'string') return null;
+  const handle = input.trim().replace(/^@/, '').toLowerCase();
+  return handle.length <= MAX_HANDLE_LENGTH && HANDLE.test(handle) ? handle : null;
+}
+
+/** Host and path segments of a did:web, or null when it is not one we resolve. */
+function parseDidWeb(did: string): { host: string; segments: string[] } | null {
+  if (!did.startsWith('did:web:')) return null;
+  // The host is a plain DNS name: no port (`%3A`), no percent-encoding, no IP address.
+  const [host, ...segments] = did.slice('did:web:'.length).split(':');
+  if (!host || !HANDLE.test(host.toLowerCase()) || host.length > MAX_HANDLE_LENGTH) return null;
+  if (segments.some((segment) => !DID_WEB_SEGMENT.test(segment) || segment === '.' || segment === '..')) return null;
+  return { host: host.toLowerCase(), segments };
+}
+
+/** Whether this is a DID we resolve, in a form that is safe to build a URL from. */
+export function isValidDid(input: unknown): input is string {
+  return typeof input === 'string' && (DID_PLC.test(input) || parseDidWeb(input) !== null);
+}
 
 export interface AuthServerMetadata {
   issuer: string;
@@ -44,6 +76,12 @@ export interface ResolverOptions {
 const DEFAULT_PLC_URL = 'https://plc.directory';
 const DEFAULT_DOH_URL = 'https://cloudflare-dns.com/dns-query';
 
+/** Longest display name we keep from a profile record (the lexicon allows 640 bytes). */
+const MAX_DISPLAY_NAME_LENGTH = 640;
+
+/** Longest email address we keep from a PDS (the limit of an address, RFC 5321). */
+const MAX_EMAIL_LENGTH = 254;
+
 /** Largest discovery document (DID document, PLC entry, server metadata, DoH answer) we read. */
 const MAX_DISCOVERY_BYTES = 64 * 1024;
 
@@ -67,7 +105,7 @@ async function resolveHandleToDid(handle: string, options: ResolverOptions): Pro
     const res = await fetchExternal(`https://${handle}/.well-known/atproto-did`, { redirect: 'manual' });
     if (res.ok) {
       const did = (await readTextLimited(res, 1024)).trim();
-      if (DID_PREFIX.test(did)) return did;
+      if (isValidDid(did)) return did;
     }
   } catch {
     // Fall through to DNS-based resolution.
@@ -83,7 +121,7 @@ async function resolveHandleToDid(handle: string, options: ResolverOptions): Pro
       const txt = String(answer.data ?? '').replace(/^"|"$/g, '');
       if (txt.startsWith('did=')) {
         const did = txt.slice(4).trim();
-        if (DID_PREFIX.test(did)) return did;
+        if (isValidDid(did)) return did;
       }
     }
   } catch {
@@ -95,16 +133,14 @@ async function resolveHandleToDid(handle: string, options: ResolverOptions): Pro
 
 /** Fetch and return the DID document for a did:plc or did:web identifier. */
 async function resolveDidDocument(did: string, options: ResolverOptions): Promise<any> {
+  if (!isValidDid(did)) throw new Error('That is not a DID this site can resolve');
   if (did.startsWith('did:plc:')) {
     const base = (options.plcUrl || DEFAULT_PLC_URL).replace(/\/$/, '');
     return fetchJson(`${base}/${did}`);
   }
   if (did.startsWith('did:web:')) {
     // did:web:example.com[:path...] → https://example.com[/path...]/did.json (or /.well-known/did.json).
-    const rest = did.slice('did:web:'.length);
-    const segments = rest.split(':').map((s) => decodeURIComponent(s));
-    const host = segments.shift();
-    if (!host) throw new Error(`Malformed did:web identifier: ${did}`);
+    const { host, segments } = parseDidWeb(did)!;
     const path = segments.length ? `/${segments.join('/')}/did.json` : '/.well-known/did.json';
     return fetchJson(`https://${host}${path}`);
   }
@@ -123,11 +159,14 @@ function getPdsEndpoint(didDoc: any): string {
   return endpoint.replace(/\/$/, '');
 }
 
-/** Extract the primary handle (`at://<handle>`) from a DID document's alsoKnownAs, if present. */
-function getHandle(didDoc: any): string | undefined {
-  const aka: string[] = Array.isArray(didDoc?.alsoKnownAs) ? didDoc.alsoKnownAs : [];
-  const at = aka.find((a) => typeof a === 'string' && a.startsWith('at://'));
-  return at ? at.slice('at://'.length) : undefined;
+/**
+ * The handle a DID document claims (`at://<handle>`, the first one in alsoKnownAs), if it is a valid
+ * handle. It is only a claim: anyone can write any name into their own DID document.
+ */
+function claimedHandle(didDoc: any): string | undefined {
+  const aka: unknown[] = Array.isArray(didDoc?.alsoKnownAs) ? didDoc.alsoKnownAs : [];
+  const at = aka.find((a): a is string => typeof a === 'string' && a.startsWith('at://'));
+  return (at && normalizeHandle(at.slice('at://'.length))) || undefined;
 }
 
 /** Resolve a PDS to its authorization server metadata via the protected-resource indirection. */
@@ -157,12 +196,29 @@ export async function resolveIdentity(input: string, options: ResolverOptions = 
   if (!cleaned) throw new Error('Empty atproto identifier');
 
   const isDid = cleaned.startsWith('did:');
-  let handle: string | undefined = isDid ? undefined : cleaned;
-  const did = isDid ? cleaned : await resolveHandleToDid(cleaned, options);
+  const typedHandle = isDid ? null : normalizeHandle(cleaned);
+  if (isDid ? !isValidDid(cleaned) : !typedHandle) {
+    throw new Error('That does not look like a handle (such as alice.example.com) or a DID');
+  }
+  const did = isDid ? cleaned : await resolveHandleToDid(typedHandle!, options);
 
   const didDoc = await resolveDidDocument(did, options);
   const pds = getPdsEndpoint(didDoc);
-  if (!handle) handle = getHandle(didDoc);
+
+  // A handle counts only when both sides agree (https://atproto.com/specs/handle): the DID document
+  // names it and the handle resolves back to this DID. A handle that only one side claims is not the
+  // account's, and is never shown or stored as if it were.
+  const claimed = claimedHandle(didDoc);
+  let handle: string | undefined;
+  if (claimed && typedHandle) {
+    handle = claimed === typedHandle ? claimed : undefined;
+  } else if (claimed) {
+    try {
+      handle = (await resolveHandleToDid(claimed, options)) === did ? claimed : undefined;
+    } catch {
+      handle = undefined;
+    }
+  }
 
   const authServer = await resolveAuthServer(pds);
   return { did, handle, pds, authServer };
@@ -183,18 +239,19 @@ export async function fetchProfile(pds: string, did: string, handle?: string): P
     if (!res.ok) return { name: handle };
 
     const data = (await readJsonLimited(res, MAX_DISCOVERY_BYTES)) as {
-      value?: { displayName?: string; avatar?: { ref?: { $link?: string } } };
+      value?: { displayName?: unknown; avatar?: { ref?: { $link?: unknown } } };
     };
-    const value = data.value ?? {};
+    const value = data?.value ?? {};
+    const displayName = typeof value.displayName === 'string' ? value.displayName.slice(0, MAX_DISPLAY_NAME_LENGTH) : '';
     let picture: string | undefined;
     const cid = value.avatar?.ref?.$link;
-    if (cid) {
+    if (typeof cid === 'string' && cid) {
       const blob = new URL('/xrpc/com.atproto.sync.getBlob', pds);
       blob.searchParams.set('did', did);
       blob.searchParams.set('cid', cid);
       picture = blob.toString();
     }
-    return { name: value.displayName || handle, picture };
+    return { name: displayName || handle, picture };
   } catch {
     return { name: handle };
   }
@@ -206,17 +263,16 @@ export async function fetchProfile(pds: string, did: string, handle?: string): P
  * the `account:email` permission — without it they are silently omitted (not an error), so every field
  * is optional. Best-effort like fetchProfile: any failure yields `{}` rather than failing the login.
  */
-export async function fetchSession(
-  pds: string,
-  accessToken: string,
-  dpopKey: JsonWebKey,
-): Promise<{ email?: string; emailConfirmed?: boolean; handle?: string }> {
+export async function fetchSession(pds: string, accessToken: string, dpopKey: JsonWebKey): Promise<{ email?: string }> {
   try {
     const url = new URL('/xrpc/com.atproto.server.getSession', pds);
     const { res } = await dpopFetch(url.toString(), { method: 'GET' }, dpopKey, undefined, accessToken);
     if (!res.ok) return {};
-    const data = (await readJsonLimited(res, MAX_DISCOVERY_BYTES)) as { handle?: string; email?: string; emailConfirmed?: boolean };
-    return { email: data.email, emailConfirmed: data.emailConfirmed, handle: data.handle };
+    // The PDS is a server the account's owner chose, and can be one they run: every field is checked
+    // for its type, and none of it is proof of anything (see the callback).
+    const data = (await readJsonLimited(res, MAX_DISCOVERY_BYTES)) as { email?: unknown };
+    const email = typeof data?.email === 'string' && data.email.length <= MAX_EMAIL_LENGTH ? data.email : undefined;
+    return { email };
   } catch {
     return {};
   }

@@ -179,7 +179,7 @@ describe('Integration Tests', () => {
     const doId = id.toString();
     const userStub = env.USER.get(id);
     const atproto = env.CREDENTIAL.get(env.CREDENTIAL.idFromName('atproto'));
-    for (const did of ['did:plc:ownaaaa', 'did:web:zz-added.example']) {
+    for (const did of ['did:plc:ownaaaaaaaaaaaaaaaaaaaaa', 'did:web:zz-added.example']) {
       await atproto.put({ user_id: doId, subject_id: did, profile_data: { handle: did } });
       await userStub.addCredential('atproto', did);
     }
@@ -194,8 +194,8 @@ describe('Integration Tests', () => {
 
     expect(res.status).toBe(200);
     expect(await atproto.get('did:web:zz-added.example')).toBeNull();
-    expect((await atproto.get('did:plc:ownaaaa'))?.user_id).toBe(doId);
-    expect((await userStub.listCredentials()).map((c: any) => c.subject_id)).toEqual(['did:plc:ownaaaa']);
+    expect((await atproto.get('did:plc:ownaaaaaaaaaaaaaaaaaaaaa'))?.user_id).toBe(doId);
+    expect((await userStub.listCredentials()).map((c: any) => c.subject_id)).toEqual(['did:plc:ownaaaaaaaaaaaaaaaaaaaaa']);
   });
 
   it('should serve avatar image from /me/avatar', async () => {

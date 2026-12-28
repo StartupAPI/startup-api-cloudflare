@@ -16,8 +16,13 @@ const STYLES = readFileSync(resolve(__dirname, '../../public/users/style.css'), 
 const AVATAR = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
 const ACTORS = [
-  { did: 'did:plc:alice', handle: 'alice.test', displayName: 'Alice <b>Bold</b>', avatar: 'https://cdn.bsky.app/alice.png' },
-  { did: 'did:plc:alicia', handle: 'alicia.test' },
+  {
+    did: 'did:plc:aliceaaaaaaaaaaaaaaaaaaa',
+    handle: 'alice.test',
+    displayName: 'Alice <b>Bold</b>',
+    avatar: 'https://cdn.bsky.app/alice.png',
+  },
+  { did: 'did:plc:aliciaaaaaaaaaaaaaaaaaaa', handle: 'alicia.test' },
 ];
 
 interface MountOptions {
@@ -260,7 +265,7 @@ test.describe('suggestions', () => {
   test('are not searched for one character or a DID', async ({ page }) => {
     const { queries } = await mount(page);
     await input(page).pressSequentially('a');
-    await input(page).fill('did:plc:alice');
+    await input(page).fill('did:plc:aliceaaaaaaaaaaaaaaaaaaa');
     await page.waitForTimeout(400);
     expect(queries).toEqual([]);
     await expect(group(page)).toBeHidden();

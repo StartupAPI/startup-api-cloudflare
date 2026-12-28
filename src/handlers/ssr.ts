@@ -8,6 +8,7 @@ import { getUserFromSession, checkAndClearStaleSession, isAdmin, getActiveProvid
 import type { ProviderConfigs } from '../auth/providers';
 import { ATMOSPHERE_MARK_PATH } from '../auth/atmosphereMark';
 import { Plan } from '../billing/Plan';
+import { billingVisibleTo } from '../billing/visibility';
 import { safeHtml, type SafeMarkup } from '../safeHtml';
 import { ASSETS_USERS_DIR } from '../usersPath';
 import { MAX_ASSET_PAGE_BYTES, readTextLimited } from '../limitedBody';
@@ -78,11 +79,17 @@ export async function handleSSR(
 
     let account = null;
     let accountMembers = null;
+    // Only the account's admins (and system admins) get the member list. Anyone else gets the names
+    // of the admins, as people to ask, and nothing more about the other members: not in the markup,
+    // not in a data attribute, not hidden with CSS.
+    let adminNames: string[] = [];
+    const seesMembers = !!currentMembership && (currentMembership.role === 1 || data.is_admin);
     if (currentMembership) {
       const accountId = env.ACCOUNT.idFromString(currentMembership.account_id);
       const accountStub = env.ACCOUNT.get(accountId);
       const accountInfo = await accountStub.getInfo();
-      const billing = await accountStub.getBillingInfo();
+      // Billing status is for the account's admins too; other members get the plan only.
+      const billing = billingVisibleTo(await accountStub.getBillingInfo(), seesMembers);
       account = {
         ...accountInfo,
         billing,
@@ -91,7 +98,8 @@ export async function handleSSR(
       };
       // Fetch members only if it's the accounts page or if needed
       if (url.pathname.endsWith('/accounts.html') || url.pathname.endsWith('/accounts')) {
-        accountMembers = await accountStub.getMembers(usersPath);
+        if (seesMembers) accountMembers = await accountStub.getMembers(usersPath);
+        else adminNames = await accountStub.getAdminNames();
       }
     }
 
@@ -148,9 +156,11 @@ export async function handleSSR(
         replacements['account_members_list_html'] = String(renderAccountMembersList(accountMembers, doId));
       } else {
         replacements['account_members_json'] = '[]';
-        replacements['account_members_list_html'] = String(safeHtml`<p>Loading members...</p>`);
+        replacements['account_members_list_html'] = isAccountAdmin ? String(safeHtml`<p>Loading members...</p>`) : '';
       }
+      replacements['account_member_notice_html'] = isAccountAdmin ? '' : String(renderMemberNotice(adminNames));
     } else {
+      replacements['account_member_notice_html'] = '';
       replacements['account_json'] = 'null';
       replacements['account_name'] = '';
       replacements['account_id'] = '';
@@ -289,6 +299,20 @@ function renderLinkCredentialsList(providers: string[], usersPath: string, retur
       </form>
     `;
   })}`;
+}
+
+/** What a member who is not an admin sees in place of the member list: who to ask, by name only. */
+function renderMemberNotice(adminNames: string[]): SafeMarkup {
+  return safeHtml`<section id="member-notice">
+          <h2>Team Members</h2>
+          <p>Only this account's admins can see the list of members and manage the account.</p>
+          ${
+            adminNames.length > 0
+              ? safeHtml`<p>To change something, ask an admin:</p>
+          <ul class="admin-contacts">${adminNames.map((name) => safeHtml`<li>${name}</li>`)}</ul>`
+              : safeHtml`<p>To change something, ask one of the account's admins.</p>`
+          }
+        </section>`;
 }
 
 function renderAccountMembersList(members: any[], currentUserId: string): SafeMarkup {

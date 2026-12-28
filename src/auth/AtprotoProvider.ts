@@ -11,6 +11,9 @@ import { readJsonLimited, readTextPreview } from '../limitedBody';
  */
 export const MAX_AUTH_SERVER_RESPONSE_BYTES = 64 * 1024;
 
+/** How much of an authorization server's error code and description is shown. */
+const MAX_ERROR_DESCRIPTION_LENGTH = 200;
+
 import {
   OAuthHttpError,
   OAuthProvider,
@@ -22,8 +25,9 @@ import {
 } from './OAuthProvider';
 import { isEnvFlagTruthy, LOOPBACK_HOSTNAMES } from '../envFlag';
 import { clearFlowCookie, flowExpired, readCookie, setFlowCookie } from './flowCookie';
+import { timingSafeEqual } from './OAuthProvider';
 import { dpopFetch, generateDpopKey, generatePkce, randomToken } from './atproto/crypto';
-import { fetchProfile, fetchSession, resolveIdentity, type ResolverOptions } from './atproto/identity';
+import { fetchProfile, fetchSession, isValidDid, resolveIdentity, type ResolverOptions } from './atproto/identity';
 import {
   DEFAULT_TYPEAHEAD_HOSTS,
   normalizeTypeaheadQuery,
@@ -313,9 +317,22 @@ export class AtprotoProvider extends OAuthProvider {
    * exchange against the discovered token endpoint, then resolve a profile from the user's PDS.
    */
   async exchange(ctx: AuthContext): Promise<ExchangeResult> {
+    // Nothing in the callback is acted on, or shown, until it is known to answer a flow this browser
+    // started: the cookie first, then `state`. That includes `error` and `error_description`, which
+    // anyone can put into a link to this route.
+    const encrypted = readCookie(ctx.request.headers.get('Cookie'), FLOW_COOKIE);
+    if (!encrypted) throw new Error('Missing atproto flow state (cookie expired or blocked)');
+    const decrypted = await ctx.cookieManager.forPurpose('atproto-flow').decrypt(encrypted);
+    const flow = decrypted ? (JSON.parse(decrypted) as AtprotoFlowState) : null;
+    if (!flow) throw new Error('Invalid atproto flow state');
+    if (flowExpired(flow.issuedAt)) throw new Error('The atproto login took too long. Please try logging in again.');
+
+    const stateParam = ctx.url.searchParams.get('state');
+    if (!stateParam || typeof flow.state !== 'string' || !timingSafeEqual(flow.state, stateParam)) throw new Error('State mismatch');
     const errorParam = ctx.url.searchParams.get('error');
     if (errorParam) {
-      throw new Error(`atproto authorization error: ${errorParam} ${ctx.url.searchParams.get('error_description') ?? ''}`.trim());
+      const description = (ctx.url.searchParams.get('error_description') ?? '').slice(0, MAX_ERROR_DESCRIPTION_LENGTH);
+      throw new Error(`atproto authorization error: ${errorParam.slice(0, MAX_ERROR_DESCRIPTION_LENGTH)} ${description}`.trim());
     }
 
     const code = ctx.url.searchParams.get('code');
@@ -325,14 +342,6 @@ export class AtprotoProvider extends OAuthProvider {
       throw err;
     }
 
-    const encrypted = readCookie(ctx.request.headers.get('Cookie'), FLOW_COOKIE);
-    if (!encrypted) throw new Error('Missing atproto flow state (cookie expired or blocked)');
-    const decrypted = await ctx.cookieManager.forPurpose('atproto-flow').decrypt(encrypted);
-    const flow = decrypted ? (JSON.parse(decrypted) as AtprotoFlowState) : null;
-    if (!flow) throw new Error('Invalid atproto flow state');
-    if (flowExpired(flow.issuedAt)) throw new Error('The atproto login took too long. Please try logging in again.');
-
-    if (flow.state !== ctx.url.searchParams.get('state')) throw new Error('State mismatch');
     // atproto authorization servers always send `iss` (RFC 9207); a missing one is treated as a mismatch.
     if (ctx.url.searchParams.get('iss') !== flow.issuer) throw new Error('Issuer mismatch');
 
@@ -366,11 +375,13 @@ export class AtprotoProvider extends OAuthProvider {
 
     const profile: UserProfile = {
       id: did,
-      email: session.email,
-      verified_email: session.emailConfirmed,
+      // The email comes from the account's PDS, which its owner chooses and may run. It is what that
+      // server says, not an address anyone proved, so it is never stored as verified.
+      ...(session.email ? { email: session.email, verified_email: false } : {}),
       name: name || handle || did,
       picture,
-      handle: session.handle ?? handle,
+      // Only a handle that the DID document names and that resolves back to this DID (verifySubject).
+      handle,
     };
     const token: OAuthTokenResponse = {
       access_token: tokenData.access_token,
@@ -438,7 +449,7 @@ export class AtprotoProvider extends OAuthProvider {
     sub: string | undefined,
     flow: AtprotoFlowState,
   ): Promise<{ did: string; pds: string; handle: string | undefined }> {
-    if (!sub || !sub.startsWith('did:')) throw new Error('Token response is missing the account DID (sub)');
+    if (!isValidDid(sub)) throw new Error('Token response is missing the account DID (sub)');
 
     let identity;
     try {
