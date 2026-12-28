@@ -31,6 +31,12 @@ async function userWithTwoLogins(name: string): Promise<string> {
   expect((await logIn(name)).status).toBe(302);
   const userId = String((await credentials().get(name)).user_id);
   await env.USER.get(env.USER.idFromString(userId)).addCredential('other', `${name}-other`);
+  // With its record: a row without one is not a login method, and is dropped before a removal counts them.
+  await env.CREDENTIAL.get(env.CREDENTIAL.idFromName('other')).put({
+    subject_id: `${name}-other`,
+    user_id: userId,
+    provider: 'other',
+  } as any);
   return userId;
 }
 
@@ -39,11 +45,11 @@ afterEach(() => vi.restoreAllMocks());
 describe('a login method removed while a login with it is in flight', () => {
   it('is not brought back when it is removed after the credential was read', async () => {
     await userWithTwoLogins('race-read');
-    const getProfile = UserDO.prototype.getProfile;
-    vi.spyOn(UserDO.prototype, 'getProfile').mockImplementationOnce(async function (this: UserDO) {
+    const exists = UserDO.prototype.exists;
+    vi.spyOn(UserDO.prototype, 'exists').mockImplementationOnce(async function (this: UserDO) {
       // finishLogin has just read the credential; the user removes the login method now.
       await this.deleteCredential('test', 'race-read');
-      return getProfile.call(this);
+      return exists.call(this);
     });
 
     const res = await logIn('race-read');

@@ -7,7 +7,7 @@ interface __BaseEnv_Env {
 	ENVIRONMENT?: "" | "test";
 	SESSION_SECRET: "" | "dev-secret";
 	ADMIN_IDS?: "" | "admin";
-	ORIGIN_URL: "" | "http://example.com";
+	ORIGIN_URL: "" | "https://example.com";
 	AUTH_ORIGIN?: "";
 	TWITCH_CLIENT_ID?: "" | "twitch-id";
 	TWITCH_CLIENT_SECRET?: "" | "twitch-secret";
@@ -51,7 +51,7 @@ declare namespace Cloudflare {
 		ASSETS: Fetcher;
 		ENVIRONMENT: "test";
 		SESSION_SECRET: "dev-secret";
-		ORIGIN_URL: "http://example.com";
+		ORIGIN_URL: "https://example.com";
 		ADMIN_IDS: "admin";
 		GOOGLE_CLIENT_ID: "google-id";
 		GOOGLE_CLIENT_SECRET: "google-secret";

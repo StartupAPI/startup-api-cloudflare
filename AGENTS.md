@@ -36,6 +36,11 @@ Upgrades normally keep users logged in and their data intact. Until v1.0 there i
 - When calling DurableObjects from Workers or other DurableObjects, always use RPC instead of fetch()
 - When generating DO stubs, always call stub variable to reflect which DO it refers to
 
+## Documentation links
+
+- The "not fully configured" page (`src/configCheck.ts`) links each required setting to the README heading that says how to set it (`docs` on each item, and the links under "What you get"), as `DOCS_URL` plus the heading's anchor. When you rename or move a heading, or move the documentation out of the README, update those anchors, `DOCS_URL` and `PROJECT_URL` (the footer link) in the same change. `test/config_check.spec.ts` fails when a link points at a heading the README does not have.
+- A new required setting gets a heading under "Required settings" in the README and a `docs` anchor that points to it.
+
 ## API
 
 - All non-admin API paths start with `/${usersPath}/api/`
@@ -99,8 +104,10 @@ This package handles login, sessions, accounts and billing for every app built o
 ### Authorization
 
 - Check permissions in the handler for the specific resource ID in the path (membership and role in _that_ account), not just "is logged in".
+- What an account's admins may see is not what its members may see. The member list and the billing status go to the account's admins (and system admins) only; a plain member gets the admins' names and the plan (`seesMembers`, `billingVisibleTo`). Leave such data out of the response; never send it and hide it in the page.
 - Users must never be able to change their own plan, billing state, roles they don't already administer, or fields a login provider vouches for (email, `verified_email`, provider). Plans change only through the payment engine or the system-admin API.
 - Decide who belongs to an account, and with which role, by asking the account: `memberRole`, `verifiedMemberships` and `verifiedCurrentAccount` in `src/accounts/membership.ts`. The UserDO's copy of memberships is written after the AccountDO's record and can be stale; it only says which accounts to ask. Lint refuses reading the copy anywhere else.
+- Which login methods a user has is decided the same way: the provider's `CredentialDO` is the authority on who an identity belongs to, and the UserDO's `user_credentials` list is a copy written after it. Before the copy is used to decide something (that a login method is not the last one), bring it in line with the authority (`UserDO.reconcileCredentials`). When a call to the authority fails, ask it what is true before undoing anything: a call can fail after it did its work.
 - Admin routes go through `handleAdmin` and `isAdmin`. Don't add admin capabilities elsewhere.
 - Access-policy rules match paths: make sure encoded, doubled-slash or differently-cased variants can't skip a rule (`readPath` refuses the ambiguous ones), and that a rule covers every spelling an origin serves as the same page (`canonicalPath`: trailing slash, `/index.html`, `.html`). Refuse a path some origin could read as another (`readPath`) rather than guessing which one it means; a new spelling found goes into `readPath` or `canonicalPath` as a class, with a test in `test/policy_paths.spec.ts`. A list that waives a check (CSRF exemptions) matches exact spellings only (`matchPatternExact`), so widening it never waives the check for a route nobody listed.
 - Never change state on a `GET` or `HEAD`. The cross-origin (CSRF) check in `src/handlers/csrf.ts` covers `POST`, `PUT`, `PATCH`, `DELETE` and WebSocket handshakes only. A new state-changing route under the users path is covered automatically; don't exempt one unless it authenticates the sender another way (the signed Patreon webhook).
@@ -114,7 +121,7 @@ This package handles login, sessions, accounts and billing for every app built o
 
 ### Server-side requests
 
-- Every request to a server we don't control goes through `fetchExternal` (`src/externalFetch.ts`): it refuses anything but `https:` and aborts after a timeout. Requests to the origin go through `fetchOrigin` in the same file. Keep the `global_fetch_strictly_public` compatibility flag, so requests can't reach internal services.
+- Every request to a server we don't control goes through `fetchExternal` (`src/externalFetch.ts`): it refuses anything but `https:` and aborts after a timeout. Requests to the origin go through `fetchOrigin` in the same file, which refuses a URL that is not `https:` (`isAllowedOriginUrl`: plain `http:` only to this machine); the README section "Origin security" says what each origin option protects, so update it when one is added. Keep the `global_fetch_strictly_public` compatibility flag, so requests can't reach internal services.
 - Read every request and response body with `readJsonLimited` / `readTextLimited` / `readTextPreview` (`src/limitedBody.ts`), with a cap that fits what the body holds; never `.json()`, `.text()`, `.formData()` or `.blob()`. Cap decoded image dimensions too.
 - `npm run lint` makes a bare `fetch()` and an unbounded body read an error in `src/` (outside those two files). Don't disable the rule; use the helpers.
 
@@ -127,6 +134,7 @@ This package handles login, sessions, accounts and billing for every app built o
 - Never return secret columns from list or display methods (`CredentialDO.list()` strips them).
 - Refresh provider tokens only through `getValidAccessToken` (`src/entitlements/tokenManager.ts`). It runs one refresh at a time per credential, writes back only the token columns, and discards tokens only when the provider answers `invalid_grant`. Don't call a provider's `refreshToken` directly, and don't write refreshed tokens with `CredentialDO.put()`, which replaces the whole row.
 - When adding encrypted data, make sure the key rotation tooling re-encrypts it too.
+- Deleting a user or an account is a checked sequence (`UserDO.delete`, `AccountDO.delete`): each step succeeds or the deletion throws before anything is wiped, so it can be retried. Never catch and log a failed step there, and remove an index row (`SystemDO`) only after the object itself is gone. After the wipe the object keeps a marker (`src/storage/deleted.ts`) and refuses writes: a new method that writes to a UserDO or AccountDO must call `assertLive()` (or check `gone`), and a new check for "does this user exist" must use `UserDO.exists()`, since a wiped object gets an empty profile row again.
 
 ### Secrets and crypto
 

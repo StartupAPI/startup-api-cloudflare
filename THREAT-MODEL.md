@@ -18,6 +18,7 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 - P6 System admin: a user listed in `ADMIN_IDS`. Trusted for: everything in the admin dashboard, including impersonation.
 - P7 Origin: the app's own server. Trusted for: its own pages. Not trusted for: framework routes.
 - P8 Repository collaborator: can push branches and open pull requests. Trusted for: changes that pass review on `main`.
+- P9 Party between the worker and the origin: someone on the network path, or a server that answers for the origin's hostname. Controls: what it can read or change in transit. Trusted for: nothing.
 
 ## Assets
 
@@ -56,13 +57,14 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 ### S1 Proxy and access policy
 
 - paths: `src/createStartupAPI.ts`, `src/policy/**`, `src/features/**`, `src/PowerStrip.ts`
-- reached by: P1, P3, P4
+- reached by: P1, P3, P4, P9
 - input: the request path, headers and cookies of every request that isn't a framework route
 - invariants:
   - I1 Every client header an origin could read as `X-StartupAPI-*`, or as a path, method or host override, is removed before forwarding. Enforced: `src/createStartupAPI.ts` `stripStartupAPIHeaders`, `isStartupAPIHeaderName`, `isRequestOverrideHeaderName`.
   - I2 A path that some server reads differently is refused before any rule is matched. Enforced: `src/policy/accessPolicy.ts` `readPath`, `unmatchablePattern`.
   - I3 A request satisfies the rule for its spelling and the rule for its alias. Enforced: `AccessPolicy.evaluateAll`; `src/createStartupAPI.ts` (every rule must allow).
   - I4 `X-StartupAPI-Account-Id` and account features come from a membership the account confirms. Enforced: `src/accounts/membership.ts` `verifiedCurrentAccount`.
+  - I23 Requests travel to the origin over `https:` only (plain `http:` to this machine alone, or through a service binding). Enforced: `isAllowedOriginUrl` and `fetchOrigin` in `src/externalFetch.ts`, `src/configCheck.ts`; `test/origin_https.spec.ts`. Not covered, by decision: all origins behind one worker share `ORIGIN_SECRET` (#223), and `https:` proves the hostname, not who owns it (#225).
   - I20 A Patreon entitlement requirement counts only memberships of the app's own campaign: a policy that has one cannot be created without `providers.patreon.campaignId`. Enforced: `requirePatreonCampaign` in `src/createStartupAPI.ts`; `test/patreon_campaign.spec.ts`.
 - sinks: `originFetch`, the identity headers
 
@@ -74,6 +76,7 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 - invariants:
   - I5 A flow starts only with a POST from our pages, binds `state` to the browser and the session it started in, and uses PKCE/PAR/DPoP where the provider supports them. Enforced: `src/auth/flowCookie.ts`, `finishLogin` in `src/auth/index.ts`.
   - I6 A credential is written only if it still belongs to the user read at the start, and the new session is ended if it was removed meanwhile. Enforced: `CredentialDO.putIfOwner`, `finishLogin`.
+  - I21 A user always keeps one login method: the count check and the removal are one step in the UserDO, with no await between them. Enforced: `UserDO.deleteCredential`; `test/write_races.spec.ts`.
   - I7 Session cookies use the `__Host-` prefix, and a cookie name sent twice counts as absent. Enforced: `src/handlers/utils.ts` `SESSION_COOKIE`, `src/cookies.ts` `parseCookies`.
   - I8 An impersonation session holds only while the admin's own session is live and the admin is in `ADMIN_IDS`, and never grants admin. Enforced: `derivedSessionHolds`, `isAdmin`.
   - I18 The worker's own cookies (session, impersonation backup, login flow) never reach the origin. Enforced: `withoutOwnCookies` in `src/cookies.ts`, called from `stripStartupAPIHeaders`; `test/session_hygiene.spec.ts`.
@@ -92,6 +95,7 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
   - I10 Every state-changing request under `USERS_PATH` passes the cross-origin check, and no response there can be framed. Enforced: `src/handlers/csrf.ts` `rejectCrossOrigin`, `withFrameProtection`.
   - I11 Markup is built only with `safeHtml`. Enforced: `src/safeHtml.ts`; lint rules in `eslint.config.mjs`.
   - I12 Request bodies are validated with strict schemas for that caller, and read with a size cap. Enforced: `src/schemas/**`, `src/limitedBody.ts`.
+  - I25 Who belongs to an account is shown only to that account's admins and to system admins. Any other member gets the admins' names and nothing more: the server leaves the rest out of the response instead of hiding it in the page. Enforced: `seesMembers` in `src/handlers/ssr.ts`, `AccountDO.getAdminNames`; `test/account_page_members.spec.ts`. The same holds for the account's billing status (status, next billing date, next plan): such a member gets the plan and nothing else, in the pages and in `/api/me`. Enforced: `billingVisibleTo` in `src/billing/visibility.ts`.
 - sinks: AccountDO and UserDO writes, R2 image writes
 
 ### S4 Admin dashboard
@@ -110,6 +114,7 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 - input: RPC arguments from the worker
 - invariants:
   - I14 Session ids and invitation tokens are stored and looked up by hash only; provider secrets are encrypted with `TokenCipher` and never returned by list methods. Enforced: `UserDO`, `AccountDO`, `CredentialDO.list`.
+  - I24 Deleting a user or account finishes or says it did not, and is final: every step succeeds or the deletion reports failure before storage is wiped (steps already done stay done, and a retry does the rest), and afterwards a marker makes the object refuse every write. A deleted user's own personal account is deleted with them when nobody else is in it (`AccountDO.removeDeletedUser`). Whether a user exists is asked with `UserDO.exists`, never by looking at the profile row. Enforced: `UserDO.delete`, `AccountDO.delete`, `src/storage/deleted.ts`, `SystemDO.deleteAccount`; `test/deletion.spec.ts`.
 - sinks: SQLite, R2
 
 ### S6 Server-side requests, webhooks and cron
@@ -120,6 +125,7 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 - invariants:
   - I15 Every request to a server we don't control is `https:` with a timeout, and every body is read with a cap. Enforced: `fetchExternal`, `readJsonLimited` / `readTextLimited`; lint `BOUNDED_IO`.
   - I16 The Patreon webhook is authenticated by its signature before it acts. Enforced: `src/webhooks/patreon.ts`.
+  - I22 Stored entitlements are the answer to the latest question asked of the provider: a write older than the stored one is dropped. Enforced: `UserDO.setEntitlements`, `CredentialDO.putEntitlements`, `refreshEntitlements` (`askedAt`).
 - sinks: entitlement writes
 
 ### S7 Release pipeline
@@ -134,3 +140,4 @@ Deployment facts: the worker is internet-facing. The origin is any server the ap
 ## Global invariants
 
 - G1 Paths under `USERS_PATH` are built from `resolveUsersPath`, never written as `/users/`. Enforced: `src/usersPath.ts`; lint `USERS_PATH_ONLY`.
+- G2 Nothing is served while a required setting or binding is missing: every path gets the "not fully configured" page (status 500), which lists required items by name and state only, never a value or an optional setting. Enforced: `src/configCheck.ts`, called first in `createStartupAPI`; `test/config_check.spec.ts`.
