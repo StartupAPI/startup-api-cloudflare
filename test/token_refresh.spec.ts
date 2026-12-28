@@ -283,7 +283,7 @@ describe('token refresh for each provider', () => {
   });
 
   describe('atproto', () => {
-    const DID = 'did:plc:refreshdid';
+    const DID = 'did:plc:refreshdidaaaaaaaaaaaaaa';
     const realFetch = globalThis.fetch;
     afterEach(() => {
       globalThis.fetch = realFetch;
@@ -347,7 +347,9 @@ describe('token refresh for each provider', () => {
 
     it('refuses tokens issued for another account', async () => {
       const credential = await seed('atproto', DID, { dpop_key: JSON.stringify(await generateDpopKey()) });
-      mockAtproto(() => Response.json({ access_token: 'AT-evil', refresh_token: 'RT-evil', expires_in: 1800, sub: 'did:plc:someoneelse' }));
+      mockAtproto(() =>
+        Response.json({ access_token: 'AT-evil', refresh_token: 'RT-evil', expires_in: 1800, sub: 'did:plc:someoneelseaaaaaaaaaaaaa' }),
+      );
 
       expect(await getValidAccessToken(env, provider(), credential)).toBeNull();
       expect(await stored('atproto', DID)).toMatchObject({ access_token: 'AT-0', refresh_token: 'RT-0' });

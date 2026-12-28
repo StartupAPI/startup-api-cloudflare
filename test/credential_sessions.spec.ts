@@ -46,10 +46,10 @@ describe('removing a login method', () => {
 
   it("with two logins of one provider, ends only the removed one's sessions", async () => {
     const { id, stub } = await userWith([
-      ['atproto', 'did:plc:mine'],
+      ['atproto', 'did:plc:mineaaaaaaaaaaaaaaaaaaaa'],
       ['atproto', 'did:web:added.example'],
     ]);
-    const mine = await session(stub, id, { provider: 'atproto', subject_id: 'did:plc:mine' });
+    const mine = await session(stub, id, { provider: 'atproto', subject_id: 'did:plc:mineaaaaaaaaaaaaaaaaaaaa' });
     const added = await session(stub, id, { provider: 'atproto', subject_id: 'did:web:added.example' });
 
     expect((await remove(mine.cookie, 'atproto', 'did:web:added.example')).status).toBe(200);
@@ -72,12 +72,15 @@ describe('removing a login method', () => {
 
   it('records the login a session was created with, so the profile can tell which one is current', async () => {
     const { id, stub } = await userWith([
-      ['atproto', 'did:plc:first'],
-      ['atproto', 'did:plc:second'],
+      ['atproto', 'did:plc:firstaaaaaaaaaaaaaaaaaaa'],
+      ['atproto', 'did:plc:secondaaaaaaaaaaaaaaaaaa'],
     ]);
-    const second = await session(stub, id, { provider: 'atproto', subject_id: 'did:plc:second' });
+    const second = await session(stub, id, { provider: 'atproto', subject_id: 'did:plc:secondaaaaaaaaaaaaaaaaaa' });
 
-    expect((await stub.validateSession(second.sessionId)).credential).toEqual({ provider: 'atproto', subject_id: 'did:plc:second' });
+    expect((await stub.validateSession(second.sessionId)).credential).toEqual({
+      provider: 'atproto',
+      subject_id: 'did:plc:secondaaaaaaaaaaaaaaaaaa',
+    });
 
     // The profile page locks only the current login, so the other one of the same provider can be removed.
     const html = await (await SELF.fetch('http://example.com/users/profile', { headers: { Cookie: second.cookie } })).text();
@@ -87,8 +90,8 @@ describe('removing a login method', () => {
     ]);
     expect(buttons).toEqual(
       expect.arrayContaining([
-        ['did:plc:second', true],
-        ['did:plc:first', false],
+        ['did:plc:secondaaaaaaaaaaaaaaaaaa', true],
+        ['did:plc:firstaaaaaaaaaaaaaaaaaaa', false],
       ]),
     );
   });

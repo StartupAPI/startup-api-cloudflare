@@ -20,12 +20,15 @@ export async function refreshEntitlements(
   const token = await getValidAccessToken(env, provider, credential);
   if (!token) return null;
 
+  // When the provider is asked, not when it answers: the stores keep the answer to the latest
+  // question, so a slow refresh can't overwrite what a later one (the webhook, say) already stored.
+  const askedAt = Date.now();
   const partial = await provider.fetchEntitlements(token);
   if (!partial) return null;
 
   const entitlements: Entitlements = {
     provider: provider.name,
-    checked_at: Date.now(),
+    checked_at: askedAt,
     source,
     ...partial,
   };
@@ -34,12 +37,17 @@ export async function refreshEntitlements(
   const credStub = env.CREDENTIAL.get(env.CREDENTIAL.idFromName(provider.name));
   await credStub.putEntitlements(credential.subject_id, entitlements as unknown as Record<string, any>);
   const userStub = env.USER.get(env.USER.idFromString(credential.user_id));
-  await userStub.setEntitlements(
+  const { written } = await userStub.setEntitlements(
     provider.name,
     credential.subject_id,
     entitlements as unknown as Record<string, any>,
     entitlements.checked_at,
   );
+  if (!written) {
+    // A later question was answered first. That answer is the current one; this one is out of date.
+    const newer = await userStub.getEntitlements(provider.name, credential.subject_id);
+    return usable(newer?.data);
+  }
 
   return entitlements;
 }

@@ -1,7 +1,7 @@
 import type { StartupAPIEnv } from '../StartupAPIEnv';
 import type { ProviderOptions } from '../schemas/config';
 
-import { OAuthProvider, OAuthTokenResponse, UserProfile } from './OAuthProvider';
+import { OAuthProvider, OAuthTokenResponse, PkceChallenge, UserProfile } from './OAuthProvider';
 import { fetchExternal } from '../externalFetch';
 
 export class TwitchProvider extends OAuthProvider {
@@ -14,13 +14,16 @@ export class TwitchProvider extends OAuthProvider {
     return 'https://id.twitch.tv/oauth2/token';
   }
 
-  getAuthUrl(state: string): string {
+  protected usesPkce = true;
+
+  getAuthUrl(state: string, pkce?: PkceChallenge): string {
     const params = new URLSearchParams({
       client_id: this.clientId,
       redirect_uri: this.redirectUri,
       response_type: 'code',
       scope: this.buildScope(['user:read:email']),
       state: state,
+      ...pkce,
     });
     return `https://id.twitch.tv/oauth2/authorize?${params.toString()}`;
   }
@@ -42,13 +45,14 @@ export class TwitchProvider extends OAuthProvider {
     if (!res.ok && res.status !== 400) throw new Error(`Twitch token revocation failed: ${res.status}`);
   }
 
-  async getToken(code: string): Promise<OAuthTokenResponse> {
+  async getToken(code: string, codeVerifier?: string): Promise<OAuthTokenResponse> {
     const params = new URLSearchParams({
       code,
       client_id: this.clientId,
       client_secret: this.clientSecret,
       redirect_uri: this.redirectUri,
       grant_type: 'authorization_code',
+      ...(codeVerifier ? { code_verifier: codeVerifier } : {}),
     });
 
     return this.fetchJson<OAuthTokenResponse>('https://id.twitch.tv/oauth2/token', {
