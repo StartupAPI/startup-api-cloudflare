@@ -1,22 +1,10 @@
 # Changelog
 
-- An account created in the admin dashboard (or with `POST /users/admin/api/accounts`) with a plan now has that plan. Before, the plan was written only to the admin index, and the account stayed on `free`.
-- The admin API checks every id before using it. A malformed user or account id answers `400`, and a well-formed id that names nothing answers `404`, on every route; before, a write to an id nobody had (a rename, a new member, an impersonation) went ahead and left data behind for an account or user that did not exist. A user id in a request body (a new member, an account's owner, the user to impersonate) must name a user in the same way.
-- The admin API answers `500` when the request was fine and the server failed, and `413` for a body that is too large. Before, every failure was a `400`.
-- An account whose plan is no longer configured is not moved to another plan when it is edited. The admin page's plan picker used to start on the first plan in the list, so renaming such an account changed its plan. The picker now starts empty and the form cannot be saved until the admin picks a plan.
-- A user who changes their own name is listed and found under the new name in the admin dashboard. Before, the admin list and its search kept the name from their first login.
-- The email a system admin sets for a user must be an address (or empty, to remove it). The admin form took any text, and so did `PUT /users/admin/api/users/<id>`; the form field is now an email input and the API answers `400` for anything else.
-- The admin API refuses a plan that is not configured (`400 Unknown plan`) when an account is created or changed. Before, any text was stored as the account's plan.
-- Admin dashboard: the lists are searched on the server (`/users/admin/?user_q=...&account_q=...`), dates without script are shown in UTC, and the Impersonate button is disabled on your own page.
-- Admin dashboard: the user and account lists are shown 50 at a time with links to the older and newer pages (`user_page`, `account_page`); before, only the 50 newest could be seen. The pickers for an account's owner and for adding a member have a search box that finds any user, and load a long list a part at a time; before, they offered the 50 newest users only.
-- Admin API: `GET users` and `GET accounts` take `offset` and `limit` (at most 50) and say in the `X-Has-More` header whether more rows follow.
-- If you set `providers.atproto.typeahead` to your own hosts as plain URLs, their suggestions show no avatars after the upgrade. Give each as `{ host: 'https://...', avatarHosts: ['...'] }` to show them. The two default hosts need no change.
-- A user whose provider picture could not be copied at first login had the provider's URL as their picture in the admin dashboard; it is removed, and they have no avatar until they upload one. Stored avatars are kept. Nobody is logged out.
-  Notable changes to `@startup-api/cloudflare`. The full list of changes for each version is in the [GitHub releases](https://github.com/StartupAPI/startup-api-cloudflare/releases).
+Notable changes to `@startup-api/cloudflare`. The full list of changes for each version is in the [GitHub releases](https://github.com/StartupAPI/startup-api-cloudflare/releases).
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
-## Unreleased
+## 0.14.1
 
 ### Security
 
@@ -56,10 +44,20 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 
 - The worker checks that everything it requires is configured: an origin, `SESSION_SECRET`, the Durable Object bindings, `ASSETS` and `IMAGE_STORAGE`. When something is missing, every path answers with status `500` and a welcome page with a checklist: each required item is marked as set or missing and linked to the part of the README's new "Required settings" section that says how to set it. The missing ones are also logged. Before, a worker without an origin or `SESSION_SECRET` answered `200` with its static files, which included the unrendered page templates, and a missing binding (easy to miss in a Worker Preview, which does not inherit bindings) only failed later inside a request. The page shows names only, never a value.
 - The documentation page that an unconfigured worker served at `/` (`public/index.html`) is removed. The README covers the same ground.
+- Admin dashboard: the lists are searched on the server (`/users/admin/?user_q=...&account_q=...`), dates without script are shown in UTC, and the Impersonate button is disabled on your own page.
+- Admin dashboard: the user and account lists are shown 50 at a time with links to the older and newer pages (`user_page`, `account_page`); before, only the 50 newest could be seen. The pickers for an account's owner and for adding a member have a search box that finds any user, and load a long list a part at a time; before, they offered the 50 newest users only.
+- Admin API: `GET users` and `GET accounts` take `offset` and `limit` (at most 50) and say in the `X-Has-More` header whether more rows follow.
 
 ### Fixed
 
 - A user without a name no longer has the name `null` in member lists.
+- An account created in the admin dashboard (or with `POST /users/admin/api/accounts`) with a plan now has that plan. Before, the plan was written only to the admin index, and the account stayed on `free`.
+- The admin API checks every id before using it. A malformed user or account id answers `400`, and a well-formed id that names nothing answers `404`, on every route; before, a write to an id nobody had (a rename, a new member, an impersonation) went ahead and left data behind for an account or user that did not exist. A user id in a request body (a new member, an account's owner, the user to impersonate) must name a user in the same way.
+- The admin API answers `500` when the request was fine and the server failed, and `413` for a body that is too large. Before, every failure was a `400`.
+- An account whose plan is no longer configured is not moved to another plan when it is edited. The admin page's plan picker used to start on the first plan in the list, so renaming such an account changed its plan. The picker now starts empty and the form cannot be saved until the admin picks a plan.
+- A user who changes their own name is listed and found under the new name in the admin dashboard. Before, the admin list and its search kept the name from their first login.
+- The email a system admin sets for a user must be an address (or empty, to remove it). The admin form took any text, and so did `PUT /users/admin/api/users/<id>`; the form field is now an email input and the API answers `400` for anything else.
+- The admin API refuses a plan that is not configured (`400 Unknown plan`) when an account is created or changed. Before, any text was stored as the account's plan.
 
 ### Upgrade notes
 
@@ -73,6 +71,8 @@ Read the "Upgrade notes" of every version between the one you run and the one yo
 - `/users/api/me` returns `account.billing.state` with only `plan_slug` for a member who is not an admin of the account. If your app read `status`, `next_billing_date` or `next_plan_slug` from it for every member, those are now present for account admins only. `plan_details` is unchanged. Nobody is logged out.
 - A deployment that is missing a required binding now answers `500` on every path until it is added. That mostly concerns `IMAGE_STORAGE`: a worker without the R2 bucket used to run, and failed only when an avatar was read or uploaded. Add the bucket binding before upgrading (a Worker Preview needs it in the `previews` block). Nobody is logged out and nothing stored is lost.
 - An origin URL that is not `https://` stops working: the site answers `500` on every path until `ORIGIN_URL` is an `https://` URL, and a request for which the `origin` option returns such a URL answers `502`. Local development against `http://localhost` is unaffected, and so is an origin reached through an `ORIGIN` service binding.
+- If you set `providers.atproto.typeahead` to your own hosts as plain URLs, their suggestions show no avatars after the upgrade. Give each as `{ host: 'https://...', avatarHosts: ['...'] }` to show them. The two default hosts need no change.
+- A user whose provider picture could not be copied at first login had the provider's URL as their picture in the admin dashboard; it is removed, and they have no avatar until they upload one. Stored avatars are kept. Nobody is logged out.
 
 ## 0.14.0
 
