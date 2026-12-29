@@ -796,6 +796,21 @@ const api = createStartupAPI({
 
 > **Breaking in 0.5.0:** entitlement freshness moved from the `freshness: { ttl, cron, webhook }` block to flat per-provider keys `entitlementTtl` / `entitlementCron` / `entitlementWebhook`; `entitlementTtl` is now **on by default** (1 day for Patreon) and takes a Duration or `false`. The default session lifetime went from a fixed 24h (no renewal) to a **rolling 30 days**, and `session_id` is now a **persistent cookie**.
 
+### Closing sign-up
+
+By default anyone who logs in with a login method you offer gets a user. To stop taking new users, set `registrationClosed`:
+
+```ts
+const api = createStartupAPI({
+  registrationClosed: true,
+});
+```
+
+- A login with an identity that belongs to no user creates nothing (no user, no account, no session) and shows a "Sign-ups are closed" page. The login page says sign-ups are closed.
+- People who already have a user log in as before, and can link more login methods from their profile page.
+- It applies to everyone, including someone who was sent an account invitation: they can accept it only if they already have a user.
+- Turn it on after your own user exists. Nobody can sign up while it is on, the first admin included.
+
 ### Configuring via the factory
 
 Environment variables hold only credentials/secrets and the per-deployment values (`ORIGIN_URL`, `AUTH_ORIGIN`, `USERS_PATH`, `ADMIN_IDS`, `ENVIRONMENT`). Everything else — provider scopes, Patreon campaign id, the access policy, entitlement freshness, plans and feature flags — is passed to `createStartupAPI(config)`. The plain re-export still works with defaults:

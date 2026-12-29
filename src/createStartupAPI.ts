@@ -449,7 +449,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
       const subPath = url.pathname.slice(usersPath.length);
       // The framework's own front door: a login page, or on to the right place when logged in.
       if (subPath === '' || subPath === 'index.html') {
-        return handleUsersHome(request, env, url, usersPath, cookieManager, providerConfigs);
+        return handleUsersHome(request, env, url, usersPath, cookieManager, providerConfigs, parsed.registrationClosed === true);
       }
       const isProfile = subPath === 'profile.html' || subPath === 'profile';
       const isAccounts = subPath === 'accounts.html' || subPath === 'accounts';
@@ -475,7 +475,7 @@ export function createStartupAPI(config: StartupAPIConfig = {}) {
 
     // Handle OAuth Routes
     if (url.pathname.startsWith(usersPath + 'auth/')) {
-      return handleAuth(request, env, url, usersPath, cookieManager, providerConfigs, sessionTtlMs);
+      return handleAuth(request, env, url, usersPath, cookieManager, providerConfigs, sessionTtlMs, parsed.registrationClosed === true);
     }
 
     if (url.pathname === usersPath + 'me/avatar') {

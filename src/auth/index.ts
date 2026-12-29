@@ -7,7 +7,7 @@ import { CLEAR_BACKUP_SESSION_COOKIE, endSessions, getUserFromSession, sessionSe
 import { sha256Hex } from '../crypto/keys';
 import { clearFlowCookie } from './flowCookie';
 import { refreshEntitlements } from '../entitlements/service';
-import { renderAuthError } from './errorPage';
+import { REGISTRATION_CLOSED, renderAuthError } from './errorPage';
 import { fetchAvatar, processAvatar } from '../images/avatar';
 import { keepsTokens } from './tokenPolicy';
 import { sameOriginReturnUrl } from '../returnUrl';
@@ -64,6 +64,14 @@ function loginChangedError(): Error & { status?: number } {
   return err;
 }
 
+/** A login that would create a user while `registrationClosed` is on. */
+class RegistrationClosedError extends Error {
+  status = 403;
+  constructor() {
+    super('Sign-ups are closed');
+  }
+}
+
 /**
  * What a flow records about the session it was started in: a hash of the session id, or null when the
  * browser isn't logged in. The callback must see the same value, so a flow can't be finished in another
@@ -103,6 +111,7 @@ export async function handleAuth(
   cookieManager: CookieManager,
   providerConfigs: ProviderConfigs = {},
   sessionTtlMs: number = DEFAULT_SESSION_TTL_MS,
+  registrationClosed = false,
 ): Promise<Response> {
   const path = url.pathname;
   const baseCtx = createAuthContext(request, env, url, usersPath, cookieManager, sessionTtlMs);
@@ -164,10 +173,13 @@ export async function handleAuth(
       console.log(`[Auth] Callback received for ${provider.name}`);
       try {
         const result = await provider.exchange(baseCtx);
-        return await finishLogin(provider, result, baseCtx, keepsTokens(provider, providerConfigs));
+        return await finishLogin(provider, result, baseCtx, keepsTokens(provider, providerConfigs), registrationClosed);
       } catch (e) {
         const status = (e as { status?: number })?.status ?? 500;
-        const page = renderAuthError(e instanceof Error ? e.message : String(e), status, usersPath);
+        const page =
+          e instanceof RegistrationClosedError
+            ? renderAuthError('', status, usersPath, REGISTRATION_CLOSED)
+            : renderAuthError(e instanceof Error ? e.message : String(e), status, usersPath);
         // A failed callback ends the flow: its state must not be tried again.
         const headers = new Headers(page.headers);
         headers.append('Set-Cookie', clearFlowCookie(provider.flowCookieName()));
@@ -185,7 +197,13 @@ export async function handleAuth(
  * the session cookie. `result.setCookies` lets a provider emit additional cookies (e.g. clearing
  * transient flow state).
  */
-async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx: AuthContext, keepTokens: boolean): Promise<Response> {
+async function finishLogin(
+  provider: OAuthProvider,
+  result: ExchangeResult,
+  ctx: AuthContext,
+  keepTokens: boolean,
+  registrationClosed = false,
+): Promise<Response> {
   const { env, request, usersPath, origin, cookieManager, sessionTtlMs } = ctx;
   const { token, profile, returnUrl } = result;
 
@@ -226,6 +244,10 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
   }
 
   const isNewUser = !userIdStr;
+  // Sign-up is closed: an identity that belongs to nobody creates nobody. Decided before anything is
+  // written or fetched for it (no user, no credential row, no avatar copy, no account, no session).
+  // Linking is not sign-up: an unknown identity in a logged-in session was given that user above.
+  if (isNewUser && registrationClosed) throw new RegistrationClosedError();
   const id = userIdStr ? env.USER.idFromString(userIdStr) : env.USER.newUniqueId();
   const userStub = env.USER.get(id);
   userIdStr = id.toString();
