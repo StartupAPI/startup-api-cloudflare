@@ -31,8 +31,31 @@ const MAX_DETAIL_LENGTH = 300;
 const CONTENT_SECURITY_POLICY =
   "default-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
+/** The page's heading and its first paragraph. Constant text only: nothing from a request goes here. */
+export interface AuthErrorText {
+  heading: string;
+  intro: string;
+}
+
+const SIGN_IN_FAILED: AuthErrorText = {
+  heading: 'Sign-in failed',
+  intro: "We couldn't complete your sign-in. Please return to the sign-in page and try again.",
+};
+
+/** Shown for a login that would create a user while sign-up is closed (`registrationClosed`). */
+export const REGISTRATION_CLOSED: AuthErrorText = {
+  heading: 'Sign-ups are closed',
+  intro:
+    "This site isn't taking new sign-ups right now, and this login doesn't belong to an account here. If you have an account, go back and log in the way you did before.",
+};
+
 /** Render a minimal styled "sign-in failed" page that matches the app theme. */
-export function renderAuthError(message: string, status = 500, usersPath = DEFAULT_USERS_PATH): Response {
+export function renderAuthError(
+  message: string,
+  status = 500,
+  usersPath = DEFAULT_USERS_PATH,
+  words: AuthErrorText = SIGN_IN_FAILED,
+): Response {
   const text = typeof message === 'string' ? message : String(message ?? '');
   const bounded = text.length > MAX_DETAIL_LENGTH ? `${text.slice(0, MAX_DETAIL_LENGTH - 1)}…` : text;
   const detail = bounded.trim();
@@ -41,7 +64,7 @@ export function renderAuthError(message: string, status = 500, usersPath = DEFAU
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Sign-in failed</title>
+<title>${words.heading}</title>
 <link rel="stylesheet" href="${usersPath}style.css" />
 <style>
   body { margin: 0; padding: 1rem; box-sizing: border-box; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--text); }
@@ -53,8 +76,8 @@ export function renderAuthError(message: string, status = 500, usersPath = DEFAU
 </head>
 <body>
   <div class="auth-card">
-    <h1>Sign-in failed</h1>
-    <p>We couldn't complete your sign-in. Please return to the sign-in page and try again.</p>
+    <h1>${words.heading}</h1>
+    <p>${words.intro}</p>
     ${detail ? safeHtml`<div class="detail">${detail}</div>` : ''}
   </div>
 </body>

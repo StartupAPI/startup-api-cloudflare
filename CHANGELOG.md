@@ -4,6 +4,12 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## 0.14.3
+
+### Added
+
+- `registrationClosed: true` closes sign-up. A login with an identity that belongs to no user creates nothing and shows a "Sign-ups are closed" page; people who already have a user log in and link login methods as before. Off by default. See "Closing sign-up" in the README.
+
 ## 0.14.2
 
 ### Fixed

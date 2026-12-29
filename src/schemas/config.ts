@@ -249,6 +249,12 @@ export const StartupAPIConfigSchema = z.object({
    */
   /** Cross-site request forgery protection for the framework routes and for requests to the origin. */
   csrf: CsrfConfigSchema.optional(),
+  /**
+   * `true` closes sign-up: a login with an identity no user has creates nobody and shows a "sign-ups
+   * are closed" page. People who already have a user log in, and link more login methods, as before.
+   * Off by default. Turn it on only after your own user exists: nobody can sign up while it is on.
+   */
+  registrationClosed: z.boolean().optional(),
   /** Account invitations: the size of an account's invitation log. */
   invitations: InvitationsConfigSchema.optional(),
   origin: z.custom<OriginResolver>((v) => typeof v === 'function', { message: 'origin must be a function' }).optional(),

@@ -61,6 +61,7 @@ export async function handleUsersHome(
   usersPath: string,
   cookieManager: CookieManager,
   providerConfigs: ProviderConfigs,
+  registrationClosed = false,
 ): Promise<Response> {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
@@ -87,7 +88,12 @@ export async function handleUsersHome(
             ? safeHtml`${i > 0 ? '\n      ' : ''}<a class="auth-btn ${p}" href="${`${usersPath}auth/${p}?return_url=${encodeURIComponent(returnTo)}`}">${PROVIDERS[p].icon}<span>${PROVIDERS[p].label}</span></a>`
             : safeHtml`${i > 0 ? '\n      ' : ''}<form method="POST" action="${usersPath}auth/${p}"><input type="hidden" name="return_url" value="${returnTo}" /><button type="submit" class="auth-btn ${p}">${PROVIDERS[p].icon}<span>${PROVIDERS[p].label}</span></button></form>`,
         )}
-    </nav>`
+    </nav>${
+      registrationClosed
+        ? safeHtml`
+    <p class="closed-note">New sign-ups are closed for now. If you have an account, log in the way you did before.</p>`
+        : ''
+    }`
     : safeHtml`<h1>Setup needed</h1>
     <p>No login methods are configured yet. Set the client ID and secret for at least one provider
     (<code>GOOGLE_CLIENT_ID</code>/<code>GOOGLE_CLIENT_SECRET</code>, <code>TWITCH_…</code> or <code>PATREON_…</code>),
@@ -108,6 +114,7 @@ export async function handleUsersHome(
   code { font-size: 0.85em; }
   .providers { display: flex; flex-direction: column; gap: 0.75rem; }
   .providers form { display: contents; }
+  .closed-note { margin-top: 1.25rem; }
   .auth-btn { width: 100%; font: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--border); border-radius: 0.375rem; font-weight: 500; font-size: 0.95rem; text-decoration: none; color: var(--text); background: var(--surface); }
   .auth-btn:hover { background: var(--hover-bg); }
   .auth-btn:focus-visible { outline: 2px solid #4a8ad4; outline-offset: 2px; }
