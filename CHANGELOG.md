@@ -4,7 +4,7 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
-## Unreleased
+## 0.14.2
 
 ### Fixed
 
