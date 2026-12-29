@@ -119,6 +119,9 @@ export class CredentialDO extends DurableObject {
   /** Parse the JSON columns (profile_data, entitlements) of a credential row in place. */
   private hydrate(row: any): any {
     row.profile_data = row.profile_data ? JSON.parse(row.profile_data) : null;
+    // Rows written before the provider's picture URL stopped being kept still hold one. It is never
+    // handed out; the row loses it the next time the user logs in.
+    if (row.profile_data && typeof row.profile_data === 'object') delete row.profile_data.picture;
     row.entitlements = row.entitlements ? JSON.parse(row.entitlements) : null;
     return row;
   }

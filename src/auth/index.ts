@@ -231,19 +231,24 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
   userIdStr = id.toString();
 
   // Fetch and Store Avatar (Only for new users)
-  if (isNewUser && profile.picture) {
+  const providerPicture = profile.picture;
+  // The provider's picture URL is used once, here, to copy the image, and is never kept: not in the
+  // profile and not with the credential. For atproto it points at a server the user chose, so a
+  // stored URL would make every browser that later shows it (an admin's, a teammate's) call that
+  // server. Whether a user has an avatar is what the image store says, and its URL is built from the
+  // user's id where it is shown.
+  delete profile.picture;
+  if (isNewUser && providerPicture) {
     try {
-      // The picture URL and its bytes come from the provider (for atproto, the user's own PDS), so
-      // they go through the same checks and conversion as an upload; the provider's Content-Type is ignored.
-      const source = await fetchAvatar(profile.picture);
+      // The picture's bytes come from the provider (for atproto, the user's own PDS), so they go
+      // through the same checks and conversion as an upload; the provider's Content-Type is ignored.
+      const source = await fetchAvatar(providerPicture);
       if (source) {
         const avatar = await processAvatar(env, source);
         await userStub.storeImage('avatar', avatar.bytes, avatar.contentType);
-        // Update profile.picture to point to our worker
-        profile.picture = usersPath + 'me/avatar';
       }
     } catch (e) {
-      console.error('Failed to fetch avatar', e);
+      console.error('Failed to fetch avatar', e instanceof Error ? e.message : String(e));
     }
   }
 

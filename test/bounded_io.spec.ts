@@ -81,7 +81,7 @@ describe('responses from servers we do not control are read with a cap', () => {
   it('a typeahead host that streams an endless answer is skipped', async () => {
     const stream = endless();
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream.body));
-    expect(await searchActorsTypeahead(['https://typeahead.example'], 'al')).toBeNull();
+    expect(await searchActorsTypeahead([{ host: 'https://typeahead.example', avatarHosts: [] }], 'al')).toBeNull();
     expect(stream.cancelled()).toBe(true);
   });
 });

@@ -34,7 +34,7 @@ export async function handleMe(request: Request, env: StartupAPIEnv, cookieManag
       plans: Plan.getAll(),
     };
 
-    const image = await userStub.getImage('avatar');
+    const image = await userStub.hasImage('avatar');
     if (image) {
       const usersPath = env.USERS_PATH || DEFAULT_USERS_PATH;
       data.profile.picture = usersPath + 'me/avatar';

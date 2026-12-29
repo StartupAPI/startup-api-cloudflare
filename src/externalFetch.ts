@@ -3,8 +3,12 @@
  * PDSes, authorization servers, PLC and DNS-over-HTTPS directories, typeahead hosts and avatar hosts.
  * Several of those are discovered from user input and can be run by an attacker, so every request:
  *
- * - goes to an `https:` URL only (anything else is refused before it is sent), and
- * - is aborted after a timeout, so a server that never answers can't hold the request open.
+ * - goes to an `https:` URL only (anything else is refused before it is sent),
+ * - follows redirects itself, one hop at a time, so every hop is held to the same rule and there are
+ *   at most {@link MAX_REDIRECTS} of them (the runtime's own `redirect: 'follow'` would follow a
+ *   redirect to `http:` and up to 20 hops), and
+ * - is aborted after a timeout that covers all hops, so a server that never answers can't hold the
+ *   request open.
  *
  * Read the response with `readJsonLimited` / `readTextLimited` / `readTextPreview` from
  * `src/limitedBody.ts`, never `res.json()` or `res.text()`. The lint rules in `eslint.config.mjs` make
@@ -31,12 +35,69 @@ export interface ExternalFetchOptions {
   timeoutMs?: number;
 }
 
+/** Most redirects followed for one request. */
+export const MAX_REDIRECTS = 5;
+
+export class TooManyRedirectsError extends Error {
+  constructor() {
+    super(`Refusing to follow more than ${MAX_REDIRECTS} redirects`);
+    this.name = 'TooManyRedirectsError';
+  }
+}
+
+/**
+ * A request that sends something (anything but GET or HEAD) was answered with a redirect. Its body
+ * holds what was meant for the server it was sent to (a client secret, a login code, a refresh
+ * token), and no token, revocation or pushed-authorization endpoint has a reason to redirect.
+ */
+export class RedirectNotFollowedError extends Error {
+  constructor(method: string, origin: string) {
+    super(`Refusing to follow a redirect of a ${method} request from ${origin}`);
+    this.name = 'RedirectNotFollowedError';
+  }
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/** Headers that name the sender to one server and must not follow a redirect to another. */
+const CREDENTIAL_HEADERS = ['authorization', 'dpop', 'cookie', 'proxy-authorization'];
+
+/**
+ * `init.redirect`:
+ * - `'follow'` (the default): redirects of a GET or HEAD are followed here, each hop checked. A
+ *   redirect to anything but `https:` throws {@link InsecureUrlError}; too many throw
+ *   {@link TooManyRedirectsError}. A redirect of any other method is never followed, to any address:
+ *   it throws {@link RedirectNotFollowedError}, so a body is only ever sent to the URL the caller gave.
+ * - `'manual'`: the redirect response is returned as it is, for a caller that treats it as a failure.
+ * - `'error'`: a redirect throws.
+ */
 export async function fetchExternal(input: string | URL, init: RequestInit = {}, options: ExternalFetchOptions = {}): Promise<Response> {
-  const url = new URL(input.toString());
+  let url = new URL(input.toString());
   if (url.protocol !== 'https:') throw new InsecureUrlError(url.protocol);
   const timeout = AbortSignal.timeout(options.timeoutMs ?? EXTERNAL_FETCH_TIMEOUT_MS);
   const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-  return fetch(url.toString(), { ...init, signal });
+  const mode = init.redirect ?? 'follow';
+
+  const method = (init.method ?? 'GET').toUpperCase();
+  const headers = new Headers(init.headers);
+
+  for (let hops = 0; ; hops++) {
+    // Never the runtime's own following: it would not check the scheme of the next hop.
+    const res = await fetch(url.toString(), { ...init, method, headers, signal, redirect: 'manual' });
+    const location = REDIRECT_STATUSES.has(res.status) ? res.headers.get('Location') : null;
+    if (!location || mode === 'manual') return res;
+
+    await res.body?.cancel();
+    if (mode === 'error') throw new Error(`Unexpected redirect from ${url.origin}`);
+    if (method !== 'GET' && method !== 'HEAD') throw new RedirectNotFollowedError(method, url.origin);
+    if (hops >= MAX_REDIRECTS) throw new TooManyRedirectsError();
+
+    const next = new URL(location, url);
+    if (next.protocol !== 'https:') throw new InsecureUrlError(next.protocol);
+    // A token meant for one server is not handed to the server it redirects to.
+    if (next.origin !== url.origin) for (const name of CREDENTIAL_HEADERS) headers.delete(name);
+    url = next;
+  }
 }
 
 /**

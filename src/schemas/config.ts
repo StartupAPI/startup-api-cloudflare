@@ -39,6 +39,9 @@ export function durationToMs(d: Duration): number {
 }
 
 /** Periodic re-sync of entitlements via a scheduled() handler. `true`/`{ schedule }` on, off by default. */
+/** A plain DNS host name: no scheme, port, path or wildcard. */
+const HOST_NAME = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
 const EntitlementCronSchema = z.union([z.boolean(), z.object({ schedule: z.string().optional() })]);
 
 export const ProviderOptionsObjectSchema = z.object({
@@ -81,8 +84,31 @@ export const ProviderOptionsObjectSchema = z.object({
    * `app.bsky.actor.searchActorsTypeahead`, tried in order — a host that fails to answer is skipped
    * for the next. Default: `['https://public.api.bsky.app', 'https://typeahead.waow.tech']`. `false`
    * turns suggestions off (the form then sends nothing anywhere until it is submitted).
+   *
+   * An entry is a base URL, or `{ host, avatarHosts }` to say which hosts that aggregator's suggestion
+   * avatars may load from (plain host names, such as `cdn.bsky.app`). The two default aggregators come
+   * with `['cdn.bsky.app']`; another aggregator given as a bare URL gets none, so its suggestions show
+   * without avatars until you list its hosts. An avatar from any other host is dropped, with a warning
+   * in the logs that names the host. `avatarHosts: []` shows no avatars for that aggregator.
    */
-  typeahead: z.union([z.literal(false), z.array(z.string().url()).min(1)]).optional(),
+  typeahead: z
+    .union([
+      z.literal(false),
+      z
+        .array(
+          z.union([
+            z.string().url(),
+            z
+              .object({
+                host: z.string().url(),
+                avatarHosts: z.array(z.string().regex(HOST_NAME, 'avatarHosts takes plain host names, such as cdn.bsky.app')).max(20),
+              })
+              .strict(),
+          ]),
+        )
+        .min(1),
+    ])
+    .optional(),
   /**
    * Lazily re-check entitlements on the request hot path when the cache is older than this duration.
    * ON by default for entitlement providers — default 1 day for Patreon, 15 min otherwise. Pass a

@@ -61,7 +61,7 @@ export async function handleSSR(
       credential,
     };
 
-    const image = await userStub.getImage('avatar');
+    const image = await userStub.hasImage('avatar');
     if (image) {
       data.profile.picture = usersPath + 'me/avatar';
     } else {
