@@ -1,10 +1,11 @@
 import { StartupAPIEnv } from '../StartupAPIEnv';
 import { CookieManager } from '../CookieManager';
 import type { ProviderConfigs } from '../auth/providers';
-import { revokeCredentialTokens } from '../auth/revoke';
+import { readCredentialTokens, revokeTokens } from '../auth/revoke';
 import { getUserFromSession, checkAndClearStaleSession, isAdmin } from './utils';
 import { MAX_API_BODY_BYTES, readJsonLimited } from '../limitedBody';
 import { Plan } from '../billing/Plan';
+import { billingVisibleTo } from '../billing/visibility';
 import { ProfileSelfUpdateSchema } from '../schemas/user';
 import { DeleteCredentialSchema } from '../schemas/credential';
 import { Feature } from '../features/Feature';
@@ -59,7 +60,9 @@ export async function handleMe(request: Request, env: StartupAPIEnv, cookieManag
       const accountId = env.ACCOUNT.idFromString(currentMembership.account_id);
       const accountStub = env.ACCOUNT.get(accountId);
       const accountInfo = await accountStub.getInfo();
-      const billing = await accountStub.getBillingInfo();
+      // Billing status is for the account's admins; other members get the plan only.
+      const seesBilling = currentMembership.role === 1 || data.is_admin;
+      const billing = billingVisibleTo(await accountStub.getBillingInfo(), seesBilling);
       data.account = {
         ...accountInfo,
         billing,
@@ -123,17 +126,19 @@ export async function handleDeleteCredential(
     const { provider, subject_id: subjectId } = DeleteCredentialSchema.parse(data);
     const userStub = env.USER.get(env.USER.idFromString(user.id));
 
-    // Revoke at the provider before forgetting the tokens (not if this is the last login method,
-    // which deleteCredential refuses to remove).
     const credentials: { provider: string; subject_id: string }[] = await userStub.listCredentials();
     const target = credentials.find((c) => c.provider === provider && String(c.subject_id) === subjectId);
     if (!target) return new Response('No such login method', { status: 404 });
-    if (credentials.length > 1) {
-      const origin = env.AUTH_ORIGIN ? new URL(env.AUTH_ORIGIN).origin : new URL(request.url).origin;
-      await revokeCredentialTokens(env, providerConfigs, origin, usersPath, provider, subjectId);
-    }
 
-    return Response.json(await userStub.deleteCredential(provider, subjectId));
+    // The tokens are revoked at the provider only once the removal has gone through: deleteCredential
+    // refuses the last login method, also when two removals race, and a method that stays must keep
+    // working tokens. They are read first because removing the credential deletes our copy.
+    const tokens = await readCredentialTokens(env, provider, subjectId);
+    const result = await userStub.deleteCredential(provider, subjectId);
+    const origin = env.AUTH_ORIGIN ? new URL(env.AUTH_ORIGIN).origin : new URL(request.url).origin;
+    await revokeTokens(env, providerConfigs, origin, usersPath, provider, tokens);
+
+    return Response.json(result);
   } catch (e) {
     return new Response(e instanceof Error ? e.message : String(e), { status: 400 });
   }

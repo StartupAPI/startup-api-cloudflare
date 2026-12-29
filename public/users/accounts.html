@@ -131,6 +131,8 @@
           <div id="members-list">{{ssr:account_members_list_html}}</div>
         </section>
 
+        {{ssr:account_member_notice_html}}
+
         <section id="invitations-section" hidden>
           <h2>Invite People</h2>
           <p style="margin: 0 0 1rem 0; color: var(--text-faint)">
@@ -169,7 +171,8 @@
               the account, including you. Invite as an admin only someone you trust with the whole account.
             </p>
           </div>
-          <button type="button" id="create-invite-btn">Create invite link</button>
+          <button type="button" id="create-invite-btn" aria-describedby="invite-limit">Create invite link</button>
+          <p id="invite-limit" style="margin: 0.5rem 0 0 0; color: var(--text-faint)" hidden></p>
           <div id="new-invite" class="form-group" style="margin-top: 1rem" hidden>
             <label for="new-invite-url" id="new-invite-label">Invite link (shown once)</label>
             <input type="text" id="new-invite-url" readonly />
@@ -293,16 +296,10 @@
 
             // Check if user is admin of the account or system admin
             if (currentUserRole !== 1 && !data.is_admin) {
+              // The server rendered a notice naming the admins in place of the member list, and sent
+              // nothing else about the other members.
               document.getElementById('members-section').style.display = 'none';
               document.getElementById('account-info-section').style.display = 'none';
-
-              const section = document.createElement('section');
-              const msg = document.createElement('p');
-              msg.textContent = "You do not have permission to manage this account's information.";
-              msg.style.color = '#666';
-              msg.style.margin = '0';
-              section.appendChild(msg);
-              document.querySelector('.content-area').appendChild(section);
             } else {
               loadMembers(members);
             }
@@ -657,6 +654,22 @@
           const res = await fetch(`${API_BASE}/me/accounts/${currentAccountId}/invitations`);
           if (!res.ok) throw new Error('Failed to load invitations');
           const invites = await res.json();
+          // The server decides the limit and sends it with the list (one invitation per open spot on
+          // the account); this only says so before the button is pressed.
+          const open = invites.filter((invite) => invite.status === 'pending').length;
+          const limit = Number(res.headers.get('X-Invitation-Limit'));
+          const spots = Number(res.headers.get('X-Invitation-Open-Spots'));
+          const limitNote = document.getElementById('invite-limit');
+          const known = res.headers.has('X-Invitation-Limit') && Number.isFinite(limit) && Number.isFinite(spots);
+          const atLimit = known && open >= limit;
+          document.getElementById('create-invite-btn').disabled = atLimit;
+          limitNote.hidden = !known;
+          const next = 'Revoke one, or wait for one to be accepted or to expire.';
+          if (!known) limitNote.textContent = '';
+          else if (spots === 0) limitNote.textContent = 'This account is full. Remove a member or change the plan before inviting someone.';
+          else if (!atLimit) limitNote.textContent = `${open} open. You can create ${limit - open} more.`;
+          else if (limit < spots) limitNote.textContent = `${open} invitations are open, the most an account can have at one time. ${next}`;
+          else limitNote.textContent = `Every open spot on this account has an invitation (${open} open). ${next}`;
           list.replaceChildren();
           if (invites.length === 0) {
             const empty = document.createElement('li');

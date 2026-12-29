@@ -41,6 +41,20 @@ async function maxMembersFor(env: StartupAPIEnv, accountId: string): Promise<num
   return (plan ? Plan.get(plan)?.max_members : undefined) ?? 1;
 }
 
+/** Why no invitation can be created now, in the words shown to the admin. */
+function limitMessage(refused: { limit: number; open: number; spots: number }, maxMembers: number): string {
+  if (refused.spots === 0) {
+    return `This account is full: its plan allows ${maxMembers} members. Remove a member or change the plan before inviting someone.`;
+  }
+  const next = 'Revoke one, or wait for one to be accepted or to expire.';
+  if (refused.limit < refused.spots) {
+    return `This account has ${refused.open} open invitations, the most it can have at one time. ${next}`;
+  }
+  return `This account has ${refused.spots} open ${refused.spots === 1 ? 'spot' : 'spots'} and ${refused.open} open ${
+    refused.open === 1 ? 'invitation' : 'invitations'
+  }. ${next}`;
+}
+
 function inviteUrl(env: StartupAPIEnv, url: URL, usersPath: string, accountId: string, token: string): string {
   const origin = env.AUTH_ORIGIN ? new URL(env.AUTH_ORIGIN).origin : url.origin;
   return new URL(`${usersPath}invite/${accountId}/${token}`, origin).toString();
@@ -48,10 +62,12 @@ function inviteUrl(env: StartupAPIEnv, url: URL, usersPath: string, accountId: s
 
 /**
  * Account invitation API (account admins and system admins):
- *   GET    /api/me/accounts/:id/invitations        every invitation with its status (no secrets)
+ *   GET    /api/me/accounts/:id/invitations        the invitation log with each one's status (no secrets);
+ *                                                  `X-Invitation-Limit` and `X-Invitation-Open-Spots` say how many can be open
  *   POST   /api/me/accounts/:id/invitations        { name?, email?, role? } → { id, url, name, email, role, expires_at }
  *   DELETE /api/me/accounts/:id/invitations/:inviteId   revoke a pending one (it stays in the list as revoked)
- * Creating one requires a plan that allows more than one member.
+ * Creating one requires a plan that allows more than one member, and an open spot on the account that
+ * has no invitation yet. `invitationLogSize` is the app's `invitations.log_size`.
  */
 export async function handleAccountInvitations(
   request: Request,
@@ -61,6 +77,7 @@ export async function handleAccountInvitations(
   accountId: string,
   rest: string[],
   cookieManager: CookieManager,
+  invitationLogSize: number = AccountDO.INVITATION_LOG_SIZE,
 ): Promise<Response> {
   const user = await getUserFromSession(request, env, cookieManager);
   if (!user) return new Response('Unauthorized', { status: 401 });
@@ -72,7 +89,12 @@ export async function handleAccountInvitations(
   const accountStub = env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId));
 
   if (rest.length === 0 && request.method === 'GET') {
-    return Response.json(await accountStub.listInvitations());
+    // The limit travels with the list, so the page can say why the button is off without doing the
+    // account's arithmetic itself. The server decides again when an invitation is created.
+    const allowed = await accountStub.invitationLimit(await maxMembersFor(env, accountId), invitationLogSize);
+    return Response.json(await accountStub.listInvitations(invitationLogSize), {
+      headers: { 'X-Invitation-Limit': String(allowed.limit), 'X-Invitation-Open-Spots': String(allowed.spots) },
+    });
   }
 
   if (rest.length === 0 && request.method === 'POST') {
@@ -84,10 +106,19 @@ export async function handleAccountInvitations(
       const message = e instanceof z.ZodError ? e.issues.map((issue) => issue.message).join('; ') : 'Invalid request';
       return new Response(message, { status: 400 });
     }
-    if ((await maxMembersFor(env, accountId)) <= 1) {
+    const maxMembers = await maxMembersFor(env, accountId);
+    if (maxMembers <= 1) {
       return new Response("This account's plan doesn't allow additional members", { status: 403 });
     }
-    const invite = await accountStub.createInvitation(input.role, user.id, INVITATION_TTL_MS, { name: input.name, email: input.email });
+    // The count and the insert happen together in the account, so parallel requests can't pass the limit.
+    const invite = await accountStub.createInvitation(
+      input.role,
+      user.id,
+      INVITATION_TTL_MS,
+      { name: input.name, email: input.email },
+      { maxMembers, logSize: invitationLogSize },
+    );
+    if ('limit' in invite) return new Response(limitMessage(invite, maxMembers), { status: 409 });
     return Response.json(
       {
         id: invite.id,

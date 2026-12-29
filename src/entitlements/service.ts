@@ -3,6 +3,8 @@ import type { OAuthProvider } from '../auth/OAuthProvider';
 import type { Entitlements, EntitlementSource } from './types';
 import { getValidAccessToken } from './tokenManager';
 import type { StoredCredential } from './tokenManager';
+import { OAuthHttpError } from '../auth/OAuthProvider';
+import { noteProviderFailure, noteProviderSuccess, providerPaused } from './backoff';
 
 /**
  * Fetch fresh entitlements for a credential and persist them to both the source of truth
@@ -20,12 +22,15 @@ export async function refreshEntitlements(
   const token = await getValidAccessToken(env, provider, credential);
   if (!token) return null;
 
+  // When the provider is asked, not when it answers: the stores keep the answer to the latest
+  // question, so a slow refresh can't overwrite what a later one (the webhook, say) already stored.
+  const askedAt = Date.now();
   const partial = await provider.fetchEntitlements(token);
   if (!partial) return null;
 
   const entitlements: Entitlements = {
     provider: provider.name,
-    checked_at: Date.now(),
+    checked_at: askedAt,
     source,
     ...partial,
   };
@@ -34,28 +39,50 @@ export async function refreshEntitlements(
   const credStub = env.CREDENTIAL.get(env.CREDENTIAL.idFromName(provider.name));
   await credStub.putEntitlements(credential.subject_id, entitlements as unknown as Record<string, any>);
   const userStub = env.USER.get(env.USER.idFromString(credential.user_id));
-  await userStub.setEntitlements(
+  const { written } = await userStub.setEntitlements(
     provider.name,
     credential.subject_id,
     entitlements as unknown as Record<string, any>,
     entitlements.checked_at,
   );
+  if (!written) {
+    // A later question was answered first. That answer is the current one; this one is out of date.
+    const newer = await userStub.getEntitlements(provider.name, credential.subject_id);
+    return usable(newer?.data);
+  }
 
   return entitlements;
 }
 
+/** A provider answer that is about this user's grant, not about whether the provider is up. */
+function isUserSpecificFailure(e: unknown): boolean {
+  return e instanceof OAuthHttpError && (e.status === 400 || e.status === 401 || e.status === 403);
+}
+
 /**
- * Resolve the entitlements that apply to the current request. Reads the UserDO hot-path cache first;
- * if the entry is missing or (when TTL is enabled) older than `ttlMs`, refreshes from the provider and
- * falls back to the cached value on failure. Returns null when the provider produces no entitlements.
+ * Resolve the entitlements that apply to the current request. Reads the UserDO hot-path cache first.
+ *
+ * - Fresh (within the TTL, or with the TTL off, within the honored period): the cached value.
+ * - Stale but still honored (the paid period plus grace is not over): the cached value at once, and a
+ *   refresh in the background (`waitUntil`), so a slow or failing provider never holds up the page.
+ * - Nothing usable (never checked, or the honored period is over): access is withheld, and the
+ *   provider is asked on this request, so the answer applies right away when it comes.
+ *
+ * A refresh is attempted only when the user's retry schedule says one is due (a minute after a
+ * failure, doubling up to an hour; see `backoff.ts`) and the provider is not paused. A user who
+ * revoked the app, or whose provider is down, is therefore asked about at most once per period, on
+ * any number of page loads, and gets access back by themselves once a refresh works again.
  */
 export async function loadEntitlements(opts: {
   env: StartupAPIEnv;
   provider: OAuthProvider;
   // DurableObjectStub for the current user's UserDO (already opened by the proxy).
   userStub: {
-    getEntitlements: (provider: string, subjectId: string) => Promise<{ data: any; checked_at: number } | null>;
-    setEntitlements: (provider: string, subjectId: string, data: Record<string, any>, checkedAt: number) => Promise<unknown>;
+    getEntitlements: (
+      provider: string,
+      subjectId: string,
+    ) => Promise<{ data: any; checked_at: number; retry_at?: number | null; retry_count?: number } | null>;
+    claimEntitlementRefresh: (provider: string, subjectId: string, now?: number) => Promise<{ claimed: boolean }>;
   };
   userId: string;
   subjectId: string;
@@ -63,44 +90,60 @@ export async function loadEntitlements(opts: {
   ttlMs: number;
   /** How long past `paid_through` (or past the last check, without one) a cached value that can't be refreshed is honored. */
   graceMs: number;
+  /** Keeps a background refresh alive after the response is sent. Without it every refresh is awaited. */
+  waitUntil?: (promise: Promise<unknown>) => void;
 }): Promise<Entitlements | null> {
-  const { env, provider, userStub, userId, subjectId, ttlEnabled, ttlMs, graceMs } = opts;
+  const { env, provider, userStub, userId, subjectId, ttlEnabled, ttlMs, graceMs, waitUntil } = opts;
   if (!provider.supportsEntitlements()) return null;
 
   const now = Date.now();
-  const cached = await userStub.getEntitlements(provider.name, subjectId);
+  const row = await userStub.getEntitlements(provider.name, subjectId);
+  // A row can exist with no answer in it: only the retry schedule of a refresh that never worked.
+  const cached = row && row.data ? row : null;
   const honoredUntil = cached ? cachedEntitlementsHonoredUntil(cached, graceMs) : 0;
   // With the TTL off (webhook-only), the cache is trusted until it would lapse, then re-checked.
   const isFresh = cached && (ttlEnabled ? now - cached.checked_at < ttlMs : now < honoredUntil);
   if (isFresh) return usable(cached!.data);
 
-  // Missing or stale → refresh (lazy TTL). If the refresh fails, the cached value is honored only up
-  // to the end of the paid period plus the grace period: a user who revoked the app, so it can no
-  // longer check, must not keep a lapsed membership's perks forever.
+  // Missing or stale. If no refresh works, the cached value is honored only up to the end of the paid
+  // period plus the grace period: a user who revoked the app, so it can no longer check, must not
+  // keep a lapsed membership's perks forever.
   const fallback = cached && now < honoredUntil ? usable(cached.data) : null;
-  const failed = async (): Promise<Entitlements | null> => {
-    if (cached && !fallback) {
-      // Out of grace: remember that the user has none, so the provider isn't asked again on every
-      // request. The next attempt comes after the TTL (or the grace period with the TTL off).
-      const lapsed: Entitlements = { provider: provider.name, checked_at: now, source: 'oauth', paid_through: null, lapsed: true };
-      try {
-        await userStub.setEntitlements(provider.name, subjectId, lapsed as unknown as Record<string, any>, now);
-      } catch (e) {
-        console.error('[entitlements] could not record lapsed entitlements', e);
-      }
-    }
-    return fallback;
-  };
+
+  // Not this user's turn yet (checked without a write), or the provider is failing for everyone.
+  if (row?.retry_at && now < row.retry_at) return fallback;
+  if (providerPaused(provider.name, now)) return fallback;
+  let claimed = false;
   try {
-    const credStub = env.CREDENTIAL.get(env.CREDENTIAL.idFromName(provider.name));
-    const cred = await credStub.get(subjectId);
-    if (!cred) return failed();
-    const refreshed = await refreshEntitlements(env, provider, { ...cred, user_id: cred.user_id ?? userId }, 'oauth');
-    return refreshed ?? failed();
+    ({ claimed } = await userStub.claimEntitlementRefresh(provider.name, subjectId, now));
   } catch (e) {
-    console.error('[entitlements] loadEntitlements refresh failed', e);
-    return failed();
+    console.error('[entitlements] could not take a refresh turn', e instanceof Error ? e.message : String(e));
   }
+  if (!claimed) return fallback;
+
+  const refresh = async (): Promise<Entitlements | null> => {
+    try {
+      const credStub = env.CREDENTIAL.get(env.CREDENTIAL.idFromName(provider.name));
+      const cred = await credStub.get(subjectId);
+      if (!cred) return null;
+      const refreshed = await refreshEntitlements(env, provider, { ...cred, user_id: cred.user_id ?? userId }, 'oauth');
+      // An answer, or no usable token for this user: either way the provider itself is reachable
+      // (or was not asked), so this says nothing against it.
+      if (refreshed) noteProviderSuccess(provider.name);
+      return refreshed;
+    } catch (e) {
+      console.error('[entitlements] refresh failed', e instanceof Error ? e.message : String(e));
+      if (!isUserSpecificFailure(e)) noteProviderFailure(provider.name, subjectId, Date.now());
+      return null;
+    }
+  };
+
+  // Still honored: answer now with what we have, and let the refresh finish after the response.
+  if (fallback && waitUntil) {
+    waitUntil(refresh());
+    return fallback;
+  }
+  return (await refresh()) ?? fallback;
 }
 
 /** A cached value as entitlements, or null when it records that they lapsed. */

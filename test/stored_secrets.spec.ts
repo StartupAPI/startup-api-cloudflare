@@ -277,6 +277,29 @@ describe('revoking tokens', () => {
     expect(await credentialStub('google').get(subject)).toBeNull();
   });
 
+  it('does not revoke the tokens of a login method that stays, when two removals race', async () => {
+    await send('/users/api/me', {});
+    for (let round = 0; round < 4; round++) {
+      const { subject, cookie } = await userWithTwoLogins();
+      const revoked = captureRevocations();
+      const remove = (provider: string, subject_id: string) =>
+        send('/users/api/me/credentials', {
+          method: 'DELETE',
+          headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider, subject_id }),
+        });
+      // Alternate which request goes first, so both outcomes are exercised.
+      const requests = [() => remove('google', subject), () => remove('twitch', `t-${subject}`)];
+      if (round % 2) requests.reverse();
+      const statuses = (await Promise.all(requests.map((r) => r()))).map((r) => r.status).sort();
+      expect(statuses).toEqual([200, 400]); // one is refused: a login method must remain
+
+      const googleStays = (await credentialStub('google').get(subject)) !== null;
+      // Tokens are revoked exactly when their login method was removed.
+      expect(revoked).toEqual(googleStays ? [] : ['RT-r', 'AT-r']);
+    }
+  });
+
   it('revokes at the provider when an admin deletes the user', async () => {
     const { id } = await userWithTwoLogins();
     await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: id.toString(), name: 'Listed user', provider: 'test' } as any);

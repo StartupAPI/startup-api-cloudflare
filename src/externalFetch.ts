@@ -18,6 +18,8 @@
  * origin may stream a long response, and its URL is the operator's choice.
  */
 
+import { LOOPBACK_HOSTNAMES } from './envFlag';
+
 /** How long a request to an outside server may take, unless the caller passes its own `timeoutMs`. */
 export const EXTERNAL_FETCH_TIMEOUT_MS = 10_000;
 
@@ -98,7 +100,24 @@ export async function fetchExternal(input: string | URL, init: RequestInit = {},
   }
 }
 
-/** Forward a request to the app's origin (ORIGIN_URL) when there is no ORIGIN service binding. */
+/**
+ * Whether requests may be sent to an origin at this URL over the network: `https:` only, so nobody
+ * between the worker and the origin can read or change the request (it carries the visitor's identity
+ * headers and ORIGIN_SECRET) or answer in the origin's place. Plain `http:` is accepted to this
+ * machine alone, for local development.
+ */
+export function isAllowedOriginUrl(url: URL): boolean {
+  if (url.protocol === 'https:') return true;
+  return url.protocol === 'http:' && LOOPBACK_HOSTNAMES.includes(url.hostname);
+}
+
+/**
+ * Forward a request to the app's origin (ORIGIN_URL or the `origin` option) when there is no ORIGIN
+ * service binding. Refuses a URL that {@link isAllowedOriginUrl} does not accept; the worker checks
+ * the origin before it gets here, so this is the backstop for any path that forgot to.
+ */
 export function fetchOrigin(request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  if (!isAllowedOriginUrl(url)) throw new InsecureUrlError(url.protocol);
   return fetch(request);
 }

@@ -10,6 +10,7 @@ import { refreshEntitlements } from '../entitlements/service';
 import { renderAuthError } from './errorPage';
 import { fetchAvatar, processAvatar } from '../images/avatar';
 import { keepsTokens } from './tokenPolicy';
+import { sameOriginReturnUrl } from '../returnUrl';
 import { BodyTooLargeError, readTextLimited } from '../limitedBody';
 import { computeRedirectBase, createProviders } from './providers';
 import type { ProviderConfigs } from './providers';
@@ -207,10 +208,11 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
   let userIdStr: string | null = null;
 
   if (resolveData) {
-    // Verify the credential's user still exists (has a profile); otherwise start a new user.
+    // The credential's user must still exist; otherwise the credential is a leftover of a deleted user
+    // and this login starts a new one (putIfOwner below takes the row over). `exists` asks for what
+    // only a real user has: an empty profile row proves nothing, since a wiped object gets one again.
     const existingStub = env.USER.get(env.USER.idFromString(resolveData.user_id));
-    const profileData = await existingStub.getProfile();
-    if (Object.keys(profileData).length > 0) userIdStr = resolveData.user_id;
+    if (await existingStub.exists()) userIdStr = resolveData.user_id;
   } else {
     // 2. A credential we haven't seen: link it to the user who is logged in on this browser, if any.
     // That session started this flow (checked above), and the session is valid (not merely a cookie
@@ -365,19 +367,7 @@ async function finishLogin(provider: OAuthProvider, result: ExchangeResult, ctx:
     headers.append('Set-Cookie', cookie);
   }
 
-  let redirectUrl = !isNewUser ? usersPath + 'profile' : '/';
-  if (returnUrl) {
-    try {
-      const parsedReturn = new URL(returnUrl, origin);
-      if (parsedReturn.origin === origin) {
-        redirectUrl = parsedReturn.toString();
-      }
-    } catch (_e) {
-      if (returnUrl.startsWith('/')) {
-        redirectUrl = returnUrl;
-      }
-    }
-  }
+  const redirectUrl = sameOriginReturnUrl(returnUrl, origin) ?? (!isNewUser ? usersPath + 'profile' : '/');
 
   headers.set('Location', redirectUrl);
   return new Response(null, { status: 302, headers });

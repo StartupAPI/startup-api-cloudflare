@@ -14,6 +14,7 @@ beforeAll(async () => {
     plans: [
       { slug: 'free', name: 'Free' },
       { slug: 'team', name: 'Team', max_members: 3 },
+      { slug: 'roomy', name: 'Roomy', max_members: 10 },
     ],
   });
   // Load the configured plans now: an AccountDO constructed first would install the defaults.
@@ -118,7 +119,7 @@ describe('keeping track of who was invited', () => {
 
   it('takes an optional name and email, and refuses bad values', async () => {
     const admin = await user('Admin');
-    const accountId = await account('team', admin.id);
+    const accountId = await account('roomy', admin.id);
 
     const tooLong = await createInvite(accountId, admin.cookie, { name: 'x'.repeat(101) });
     expect(tooLong.status).toBe(400);
@@ -157,7 +158,7 @@ describe('keeping track of who was invited', () => {
 
     const accepted = new URL(((await (await createInvite(accountId, admin.cookie, { name: 'Dana' })).json()) as any).url).pathname;
     await createInvite(accountId, admin.cookie, { name: 'Lee' });
-    await stub.createInvitation(0, admin.id, -1000, { name: 'Sam' });
+    await stub.createInvitation(0, admin.id, -1000, { name: 'Sam' }, { maxMembers: 10 });
     expect((await send(accepted, { method: 'POST', cookie: guest.cookie, headers: { Origin: 'http://example.com' } })).status).toBe(303);
 
     const invites = await list(accountId, admin.cookie);
@@ -384,7 +385,7 @@ describe('the invitation link', () => {
 
     it("lists an expired link as expired, even when its creator can't invite any more", async () => {
       const { other, stub } = await twoAdmins();
-      await stub.createInvitation(0, other.id, -1000, { name: 'Late' });
+      await stub.createInvitation(0, other.id, -1000, { name: 'Late' }, { maxMembers: 10 });
       await runInDurableObject(stub, (instance: any) => {
         instance.sql.exec('DELETE FROM members WHERE user_id = ?', other.id);
       });
@@ -431,14 +432,11 @@ describe('the invitation link', () => {
   it("refuses to join past the plan's member limit", async () => {
     const admin = await user('Admin');
     const accountId = await account('team', admin.id); // max_members: 3
-    const paths = [
-      await inviteFor(accountId, admin.cookie),
-      await inviteFor(accountId, admin.cookie),
-      await inviteFor(accountId, admin.cookie),
-    ];
-    expect((await send(paths[0], { method: 'POST', cookie: (await user('B')).cookie })).status).toBe(303);
-    expect((await send(paths[1], { method: 'POST', cookie: (await user('C')).cookie })).status).toBe(303);
-    expect((await send(paths[2], { method: 'POST', cookie: (await user('D')).cookie })).status).toBe(409);
+    // One invitation per open spot, so two. A member added directly then takes one of the spots.
+    const paths = [await inviteFor(accountId, admin.cookie), await inviteFor(accountId, admin.cookie)];
+    await env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId)).addMember((await user('B')).id, 0);
+    expect((await send(paths[0], { method: 'POST', cookie: (await user('C')).cookie })).status).toBe(303);
+    expect((await send(paths[1], { method: 'POST', cookie: (await user('D')).cookie })).status).toBe(409);
     expect(await members(accountId)).toHaveLength(3);
   });
 
@@ -493,8 +491,10 @@ describe('deleting a user', () => {
     const second = await user('Second');
     const leaver = await user('Leaver');
     await stub.addMember(second.id, 0);
-    await stub.addMember(leaver.id, 0);
+    // Invited while there is a spot; the account is full by the time the link is opened.
     const path = await inviteFor(accountId, owner.cookie, 0);
+    await stub.addMember(leaver.id, 0);
+    expect((await send(path, { method: 'POST', cookie: (await user('Too early')).cookie })).status).toBe(409);
 
     await send(`/users/admin/api/users/${leaver.id}`, { method: 'DELETE', cookie: sysadmin.cookie });
     const invitee = await user('Invitee');
