@@ -6,6 +6,9 @@ import { z } from 'zod';
  */
 export const USER_NAME_MAX_LENGTH = 100;
 
+/** Longest email address an admin may type in: the limit for an address in SMTP. */
+export const EMAIL_MAX_LENGTH = 254;
+
 export const UserProfileSchema = z.object({
   id: z.string().optional(),
   name: z.coerce.string().optional(),
@@ -30,10 +33,15 @@ export const ProfileSelfUpdateSchema = z
 
 /**
  * What a system admin may change about a user. Same fields as the profile, with the name held to the
- * limit the forms use. (Names that arrive from a login provider are stored as they come.)
+ * limit the forms use and the email checked to be an address. (Names that arrive from a login provider are stored as they come.)
  */
 export const AdminUserUpdateSchema = UserProfileSchema.partial().extend({
   name: z.string().max(USER_NAME_MAX_LENGTH).optional(),
+  // An address, or empty to remove it. (An email that arrives from a login provider is stored as it comes.)
+  email: z
+    .union([z.literal(''), z.string().max(EMAIL_MAX_LENGTH).email()])
+    .nullable()
+    .optional(),
 });
 
 export const SystemUserSchema = z.object({

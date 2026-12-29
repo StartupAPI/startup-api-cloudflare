@@ -235,6 +235,29 @@ describe('admin pages are rendered on the server', () => {
     expect(row.provider).toBe('test');
   });
 
+  it('the email an admin types must be an address, in the form and in the API', async () => {
+    const cookie = await adminCookie();
+    const userId = await makeUser('Mail Check', 'mail@example.com');
+    // The form field is an email input, so the browser checks it before anything is sent.
+    const page = await (await get(`/users/admin/users/${userId}`, cookie)).text();
+    expect(page).toContain('<input type="email" id="edit-user-email" name="email" value="mail@example.com" maxlength="254" />');
+    const put = (email: unknown) =>
+      SELF.fetch(`${ORIGIN}/users/admin/api/users/${userId}`, {
+        method: 'PUT',
+        headers: { Cookie: cookie, Origin: ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+    // The API checks it too: a request can be sent without the form.
+    for (const bad of ['not an address', 'a@', '@example.com', 'a b@example.com', XSS, `${'a'.repeat(250)}@example.com`, 5]) {
+      expect((await put(bad)).status).toBe(400);
+    }
+    expect((await systemStub().getUsersByIds([userId]))[0].email).toBe('mail@example.com');
+    expect((await put('new@example.com')).status).toBe(200);
+    expect((await systemStub().getUsersByIds([userId]))[0].email).toBe('new@example.com');
+    // Empty removes it.
+    expect((await put('')).status).toBe(200);
+  });
+
   it('a rename by someone who is not in the index adds no row', async () => {
     const id = env.USER.newUniqueId();
     const own = await sessionCookie(id);

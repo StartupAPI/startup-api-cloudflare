@@ -1,4 +1,5 @@
 import { safeHtml, type SafeMarkup } from '../safeHtml';
+import { EMAIL_MAX_LENGTH } from '../schemas/user';
 
 /**
  * The system admin dashboard's pages, rendered on the server.
@@ -579,7 +580,7 @@ export function userPage(shell: AdminShell, view: UserPageView): string {
           </div>
           <div class="form-group">
             <label for="edit-user-email">Email</label>
-            <input type="text" id="edit-user-email" name="email" value="${user.email ?? ''}" />
+            <input type="email" id="edit-user-email" name="email" value="${user.email ?? ''}" maxlength="${EMAIL_MAX_LENGTH}" />
           </div>
           <button type="submit">Save</button>`,
         )}
