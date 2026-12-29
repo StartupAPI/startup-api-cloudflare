@@ -4,16 +4,20 @@ import { isAtprotoEnabled } from '../auth/AtprotoProvider';
 import { isTestLoginEnabled } from '../auth/TestLoginProvider';
 import type { ProviderConfigs } from '../auth/providers';
 
-/** The configured login providers. With `requestUrl`, also the local test login when it is on for that URL. */
+/**
+ * The configured login providers. With `requestUrl`, also the local test login when it is on for that URL.
+ * `enabled: false` in a provider's options turns it off, whatever the environment holds. This must agree
+ * with each provider's `create()`: a provider listed here and not created would show a button that fails.
+ */
 export function getActiveProviders(env: StartupAPIEnv, providerConfigs: ProviderConfigs = {}, requestUrl?: URL): string[] {
   const providers: string[] = [];
-  if (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) {
+  if (providerConfigs.google?.enabled !== false && env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) {
     providers.push('google');
   }
-  if (env.TWITCH_CLIENT_ID && env.TWITCH_CLIENT_SECRET) {
+  if (providerConfigs.twitch?.enabled !== false && env.TWITCH_CLIENT_ID && env.TWITCH_CLIENT_SECRET) {
     providers.push('twitch');
   }
-  if (env.PATREON_CLIENT_ID && env.PATREON_CLIENT_SECRET) {
+  if (providerConfigs.patreon?.enabled !== false && env.PATREON_CLIENT_ID && env.PATREON_CLIENT_SECRET) {
     providers.push('patreon');
   }
   // atproto has no env credentials; it is enabled via factory config or the ATPROTO_ENABLED env flag.

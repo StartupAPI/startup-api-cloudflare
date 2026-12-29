@@ -9,7 +9,7 @@ export class PatreonProvider extends OAuthProvider {
   private campaignId?: string;
 
   static create(env: StartupAPIEnv, redirectBase: string, options?: ProviderOptions): PatreonProvider | null {
-    if (!env.PATREON_CLIENT_ID || !env.PATREON_CLIENT_SECRET) return null;
+    if (options?.enabled === false || !env.PATREON_CLIENT_ID || !env.PATREON_CLIENT_SECRET) return null;
     const provider = new PatreonProvider(
       env.PATREON_CLIENT_ID,
       env.PATREON_CLIENT_SECRET,

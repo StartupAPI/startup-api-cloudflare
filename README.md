@@ -149,6 +149,8 @@ A [Worker Preview](https://developers.cloudflare.com/workers/configuration/previ
 
 > AT Protocol (Atmosphere) login needs **no client secret** — it is a public OAuth client. Enable it either by setting `ATPROTO_ENABLED` truthy (a per-deployment switch) **or** through the `createStartupAPI` factory (see [AT Protocol / Atmosphere](#at-protocol--atmosphere-atproto) below). A factory `atproto: { enabled: false }` overrides the env flag, so a deployment can force it off.
 
+> Google, Twitch and Patreon are on when their client id and secret are set. To turn one off without removing its secrets, pass `enabled: false` for it: `createStartupAPI({ providers: { twitch: { enabled: false } } })`. Its button, its login routes and its entitlement refreshes are then gone. People who are logged in stay logged in until their session ends, and stored tokens are kept, so turning it back on restores everything.
+
 > Environment variables hold only credentials/secrets (OAuth client IDs and all secrets) plus the per‑deployment values `ORIGIN_URL`, `AUTH_ORIGIN`, `USERS_PATH`, `ADMIN_IDS`, and `ENVIRONMENT`. **All other configuration — OAuth scopes, Patreon campaign id, the access policy, entitlement freshness — is passed to the `createStartupAPI` factory** (see [Access policy & provider entitlements](#access-policy--provider-entitlements)).
 
 ### Setting up OAuth
