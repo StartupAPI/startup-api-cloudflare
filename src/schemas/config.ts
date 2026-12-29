@@ -45,7 +45,11 @@ const HOST_NAME = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}
 const EntitlementCronSchema = z.union([z.boolean(), z.object({ schedule: z.string().optional() })]);
 
 export const ProviderOptionsObjectSchema = z.object({
-  /** Force-enable/disable the provider. Default: enabled iff its credentials are present in env. */
+  /**
+   * `false` turns the provider off, even when its credentials are in the environment (or, for atproto,
+   * `ATPROTO_ENABLED` is set). Without it a provider is on when its credentials are present; `true`
+   * adds nothing for Google, Twitch and Patreon, which can't work without them.
+   */
   enabled: z.boolean().optional(),
   /** Extra OAuth scopes to request, on top of the provider's required base scopes. */
   scopes: z.union([z.string(), z.array(z.string())]).optional(),

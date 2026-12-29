@@ -4,6 +4,12 @@ Notable changes to `@startup-api/cloudflare`. The full list of changes for each 
 
 Read the "Upgrade notes" of every version between the one you run and the one you install. They list what an upgrade changes for the people using your application, such as being logged out.
 
+## Unreleased
+
+### Fixed
+
+- `enabled: false` now turns off Google, Twitch and Patreon. The option was documented for every provider and read only for atproto: a provider with its client id and secret in the environment kept its login button and routes whatever the option said. Turned off, a provider has no button, starts and finishes no login, and refreshes no entitlements. Sessions that exist are not ended, and stored tokens are kept.
+
 ## 0.14.1
 
 ### Security
