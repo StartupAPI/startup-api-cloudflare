@@ -51,7 +51,7 @@ test('a user page saves the profile, removes a membership and impersonates', asy
 
   await page.getByRole('button', { name: 'Impersonate' }).click();
   await expect(page).toHaveURL(`${ORIGIN}/`);
-  expect(calls).toContain('POST impersonate {"userId":"user-1111"}');
+  expect(calls).toContain('POST impersonate {"user_id":"user-1111"}');
 });
 
 test('deleting a user goes back to the dashboard', async ({ page }) => {
@@ -108,11 +108,65 @@ test('an account page edits the account and its users', async ({ page }) => {
 });
 
 test('creating an account opens its page', async ({ page }) => {
-  await mountAdmin(page);
+  const { calls } = await mountAdmin(page);
+  await expect(page.locator('#create-account-modal')).toBeHidden();
   await page.getByRole('button', { name: 'Create Account' }).click();
   await page.locator('#create-account-name').fill('New Co');
+  await page.locator('#create-account-owner').selectOption('user-1111');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(page).toHaveURL(`${ORIGIN}/users/admin/accounts/acct-2222`);
+  expect(calls).toContain('POST accounts {"name":"New Co","ownerId":"user-1111","plan":"free"}');
+});
+
+test('the create dialog needs a name and can be cancelled', async ({ page }) => {
+  const { calls } = await mountAdmin(page);
+  await page.getByRole('button', { name: 'Create Account' }).click();
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(page.locator('#create-account-modal')).toBeVisible();
+  expect(calls).toEqual([]);
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('#create-account-modal')).toBeHidden();
+});
+
+test('the pages arrive complete: they work the same with scripts off, and ask the API for nothing', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await mountAdmin(page, { path: 'accounts/acct-2222' });
+  await expect(page.locator('#account-title')).toContainText('Account: Acme');
+  await expect(page.locator('#account-members-table tr')).toHaveCount(2);
+  await expect(page.locator('#account-members-table')).toContainText('Bob <i>');
+  await page.locator('.back-link').click();
+  await expect(page.locator('#users-table tr')).toHaveCount(2);
+  await expect(page.locator('#features-table tr')).toHaveCount(5);
+  await context.close();
+});
+
+test('nothing on the pages is blocked by their Content-Security-Policy, and no inline script exists to block', async ({ page }) => {
+  const { violations } = await mountAdmin(page);
+  await page.locator('#users-table a', { hasText: 'Jane Doe' }).click();
+  await expect(page.locator('#user-title')).toContainText('Jane Doe');
+  await page.locator('#user-accounts-table a').click();
+  await expect(page.locator('#account-title')).toContainText('Acme');
+  expect(violations).toEqual([]);
+  expect(await page.locator('script:not([src])').count()).toBe(0);
+  // An inline handler, were one ever written, would not run.
+  const ran = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.setAttribute('onclick', 'window.__inlineRan = true');
+    document.body.append(probe);
+    probe.click();
+    return (window as unknown as { __inlineRan?: boolean }).__inlineRan === true;
+  });
+  expect(ran).toBe(false);
+});
+
+test('a failed change says so and leaves the page as it was', async ({ page }) => {
+  await mountAdmin(page, { path: 'users/user-1111' });
+  await page.route('**/users/admin/api/users/user-1111', (route) => route.fulfill({ status: 400, body: 'no' }));
+  await page.locator('#edit-user-name').fill('Nope');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#toast')).toHaveText('Update failed');
+  await expect(page.locator('#edit-user-name')).toHaveValue('Nope');
 });
 
 test('an unknown user says so', async ({ page }) => {
@@ -123,4 +177,94 @@ test('an unknown user says so', async ({ page }) => {
 test('an unknown account says so', async ({ page }) => {
   await mountAdmin(page, { path: 'accounts/nothing' });
   await expect(page.locator('#account-title')).toHaveText('Account not found');
+});
+
+test('with few users a picker lists them all and asks the API for nothing', async ({ page }) => {
+  const { reads } = await mountAdmin(page, { path: 'accounts/acct-2222' });
+  const picker = page.locator('[data-user-picker]');
+  await expect(picker.locator('option')).toHaveCount(3);
+  await expect(picker.locator('[data-picker-status]')).toBeHidden();
+  await expect(picker.locator('[data-picker-more]')).toBeHidden();
+  expect(reads).toEqual([]);
+});
+
+test('a picker finds a user who is not among the newest, by search, and adds them', async ({ page }) => {
+  const { calls, reads, violations } = await mountAdmin(page, { path: 'accounts/acct-2222', manyUsers: true });
+  const picker = page.locator('[data-user-picker]');
+  const select = page.locator('#add-member-user');
+  // The page arrived with the newest 50 and says there are more.
+  await expect(select.locator('option')).toHaveCount(51);
+  await expect(picker.locator('[data-picker-status]')).toHaveText('The 50 newest users. Search to find others.');
+  await expect(select.locator('option[value="user-more-77"]')).toHaveCount(0);
+  expect(reads).toEqual([]);
+
+  await page.locator('#add-member-user-search').fill('needle');
+  await expect(select.locator('option')).toHaveCount(2);
+  await expect(picker.locator('[data-picker-status]')).toHaveText('1 match.');
+  // The name is text, never markup.
+  await expect(select.locator('option[value="user-more-77"]')).toHaveText('Zed <b>Needle</b> (crowd77@example.test)');
+  await expect(select.locator('b')).toHaveCount(0);
+
+  // Enter in the search box searches; it does not send the form.
+  await page.locator('#add-member-user-search').press('Enter');
+  expect(calls).toEqual([]);
+
+  await select.selectOption('user-more-77');
+  await page.getByRole('button', { name: 'Add' }).click();
+  await expect(page.locator('#toast')).toHaveText('User added');
+  expect(calls).toContain('POST accounts/acct-2222/members {"user_id":"user-more-77","role":0}');
+  expect(violations).toEqual([]);
+});
+
+test('a picker loads the rest of a long list a part at a time, and keeps the choice made', async ({ page }) => {
+  const { reads } = await mountAdmin(page, { path: 'accounts/acct-2222', manyUsers: true });
+  const picker = page.locator('[data-user-picker]');
+  const select = page.locator('#add-member-user');
+  await select.selectOption('user-3333');
+  const more = picker.getByRole('button', { name: 'Load more' });
+  await more.click();
+  await expect(select.locator('option')).toHaveCount(101);
+  await more.click();
+  await expect(select.locator('option')).toHaveCount(123);
+  await expect(more).toBeHidden();
+  await expect(select).toHaveValue('user-3333');
+  expect(reads).toEqual(['GET users?offset=50&limit=50', 'GET users?offset=100&limit=50']);
+
+  // A search that matches many shows the first part and offers the rest; nobody is listed twice.
+  await page.locator('#add-member-user-search').fill('crowd');
+  await expect(picker.locator('[data-picker-status]')).toHaveText('The first 50 matches. Search further or load more.');
+  await expect(select.locator('option')).toHaveCount(52); // the empty choice, the pick, and 50 matches
+  await expect(select).toHaveValue('user-3333');
+  await page.locator('#add-member-user-search').fill('nobody-at-all');
+  await expect(picker.locator('[data-picker-status]')).toHaveText('No users match.');
+  await expect(select.locator('option')).toHaveCount(2);
+});
+
+test('the owner picker in the create dialog searches too', async ({ page }) => {
+  const { calls } = await mountAdmin(page, { manyUsers: true });
+  await page.getByRole('button', { name: 'Create Account' }).click();
+  await page.locator('#create-account-name').fill('Found Owner Co');
+  await page.locator('#create-account-owner-search').fill('needle');
+  await expect(page.locator('#create-account-owner option')).toHaveCount(2);
+  await page.locator('#create-account-owner').selectOption('user-more-77');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(page).toHaveURL(`${ORIGIN}/users/admin/accounts/acct-2222`);
+  expect(calls).toContain('POST accounts {"name":"Found Owner Co","ownerId":"user-more-77","plan":"free"}');
+});
+
+test('an account on a plan that is no longer configured cannot be saved until a plan is picked', async ({ page }) => {
+  const { calls } = await mountAdmin(page, { path: 'accounts/acct-2222', accountPlan: 'retired' });
+  const plan = page.locator('#edit-account-plan');
+  await expect(plan).toHaveValue('');
+  await expect(plan.locator('option:checked')).toHaveText('Pick a plan ("retired" is not configured)');
+  await page.locator('#edit-account-name').fill('Renamed');
+  await page.locator('#account-view').getByRole('button', { name: 'Save' }).click();
+  // The browser holds the form back: nothing was sent, and no plan was chosen for the admin.
+  expect(calls).toEqual([]);
+  expect(await plan.evaluate((el: HTMLSelectElement) => el.validity.valueMissing)).toBe(true);
+
+  await plan.selectOption('free');
+  await page.locator('#account-view').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#toast')).toHaveText('Account updated');
+  expect(calls).toEqual(['PUT accounts/acct-2222 {"name":"Renamed","plan":"free"}']);
 });

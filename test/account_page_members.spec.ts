@@ -12,6 +12,8 @@ async function sessionCookie(userId: string): Promise<string> {
 async function newUser(name: string, email: string): Promise<string> {
   const id = env.USER.newUniqueId();
   await env.USER.get(id).updateProfile({ name, email });
+  // In the admin index, as after a real login: the admin API looks every id up there.
+  await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: id.toString(), name, email, provider: 'test' });
   return id.toString();
 }
 
@@ -24,6 +26,7 @@ async function setup(adminName = 'Ada Admin') {
   const accountId = env.ACCOUNT.newUniqueId().toString();
   const accountStub = env.ACCOUNT.get(env.ACCOUNT.idFromString(accountId));
   await accountStub.updateInfo({ name: 'Shared Account' });
+  await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerAccount({ id: accountId, name: 'Shared Account' });
   await accountStub.addMember(admin, 1);
   await accountStub.addMember(secondAdmin, 1);
   await accountStub.addMember(member, 0);

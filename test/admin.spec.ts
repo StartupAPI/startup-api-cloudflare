@@ -28,6 +28,7 @@ describe('Admin Administration', () => {
     const userId = env.USER.newUniqueId();
     const userStub = env.USER.get(userId);
     const userIdStr = userId.toString();
+    await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: userIdStr, name: 'Listed user', provider: 'test' } as any);
 
     // Create session
     const { sessionId } = await userStub.createSession();
@@ -57,6 +58,7 @@ describe('Admin Administration', () => {
     const userId = env.USER.idFromName('admin');
     const userStub = env.USER.get(userId);
     const userIdStr = userId.toString();
+    await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: userIdStr, name: 'Listed user', provider: 'test' } as any);
 
     // Create session
     const { sessionId } = await userStub.createSession();
@@ -88,6 +90,7 @@ describe('Admin Administration', () => {
     const userId = env.USER.idFromName('admin');
     const userStub = env.USER.get(userId);
     const userIdStr = userId.toString();
+    await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: userIdStr, name: 'Listed user', provider: 'test' } as any);
 
     // Create session
     const { sessionId } = await userStub.createSession();
@@ -112,8 +115,9 @@ describe('Admin Administration', () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain('<title>Admin Dashboard</title>');
-    expect(html).toContain('data-ssr-plans');
-    expect(html).not.toContain('{{ssr:plans_json}}');
+    // The page arrives with its data: nothing is left for the browser to fetch.
+    expect(html).toContain('id="users-table"');
+    expect(html).not.toContain('{{ssr:');
   });
 
   it('SystemDO should list users and accounts', async () => {
@@ -149,6 +153,7 @@ describe('Admin Administration', () => {
     const userId = env.USER.idFromName('admin');
     const userStub = env.USER.get(userId);
     const userIdStr = userId.toString();
+    await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: userIdStr, name: 'Listed user', provider: 'test' } as any);
 
     // Create session
     const { sessionId } = await userStub.createSession();
@@ -266,6 +271,7 @@ describe('Admin Administration', () => {
     // 2. Create a target user who will be the owner
     const ownerId = env.USER.newUniqueId();
     const ownerIdStr = ownerId.toString();
+    await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: ownerIdStr, name: 'Listed user', provider: 'test' } as any);
     const systemStub = env.SYSTEM.get(env.SYSTEM.idFromName('global'));
     await systemStub.registerUser({
       id: ownerIdStr,
@@ -324,6 +330,7 @@ describe('Admin Administration', () => {
     // 3. Create a user to add
     const userId = env.USER.newUniqueId();
     const userIdStr = userId.toString();
+    await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: userIdStr, name: 'Listed user', provider: 'test' } as any);
 
     // 4. Add member via admin API
     const addRes = await SELF.fetch(`http://example.com/users/admin/api/accounts/${accountId}/members`, {
@@ -388,6 +395,7 @@ describe('Admin Administration', () => {
 
     // 4. Add a member
     const userId = env.USER.newUniqueId().toString();
+    await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: userId, name: 'Listed user', provider: 'test' } as any);
     await SELF.fetch(`http://example.com/users/admin/api/accounts/${accountId}/members`, {
       method: 'POST',
       headers: {
@@ -454,6 +462,7 @@ describe('Admin Administration', () => {
 
     // 4. Add a member via API, which should trigger syncMemberCount()
     const userId = env.USER.newUniqueId().toString();
+    await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: userId, name: 'Listed user', provider: 'test' } as any);
     await SELF.fetch(`http://example.com/users/admin/api/accounts/${accountId}/members`, {
       method: 'POST',
       headers: {
@@ -524,6 +533,7 @@ describe('Admin Administration', () => {
     // 2. Create a user to delete
     const userId = env.USER.newUniqueId();
     const userIdStr = userId.toString();
+    await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: userIdStr, name: 'Listed user', provider: 'test' } as any);
     const systemStub = env.SYSTEM.get(env.SYSTEM.idFromName('global'));
     await systemStub.registerUser({
       id: userIdStr,
@@ -562,6 +572,7 @@ describe('Admin Administration', () => {
     // 2. Create a user to update
     const userId = env.USER.newUniqueId();
     const userIdStr = userId.toString();
+    await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: userIdStr, name: 'Listed user', provider: 'test' } as any);
     const systemStub = env.SYSTEM.get(env.SYSTEM.idFromName('global'));
     await systemStub.registerUser({
       id: userIdStr,
@@ -606,6 +617,7 @@ describe('Admin Administration', () => {
     // 2. Create an account with an owner
     const ownerId = env.USER.newUniqueId();
     const ownerIdStr = ownerId.toString();
+    await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: ownerIdStr, name: 'Listed user', provider: 'test' } as any);
     const createRes = await SELF.fetch('http://example.com/users/admin/api/accounts', {
       method: 'POST',
       headers: {
@@ -644,6 +656,7 @@ describe('Admin Administration', () => {
 
     // 2. Impersonate another user
     const targetUserId = env.USER.newUniqueId().toString();
+    await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: targetUserId, name: 'Listed user', provider: 'test' } as any);
     const impRes = await SELF.fetch('http://example.com/users/admin/api/impersonate', {
       method: 'POST',
       headers: {
@@ -725,6 +738,7 @@ describe('Admin Administration', () => {
     async function userInAccount(cookie: string) {
       const userId = env.USER.newUniqueId();
       const userIdStr = userId.toString();
+      await env.SYSTEM.get(env.SYSTEM.idFromName('global')).registerUser({ id: userIdStr, name: 'Listed user', provider: 'test' } as any);
       const userStub = env.USER.get(userId);
       await userStub.updateProfile({ name: 'Page User', email: 'page@example.com' });
       await userStub.addCredential('test', `page-${userIdStr}`);
@@ -746,24 +760,44 @@ describe('Admin Administration', () => {
       return { userIdStr, accountId, userStub };
     }
 
-    it('serves the dashboard page at /users/admin/users/<id> and /users/admin/accounts/<id>', async () => {
+    it('serves a user page and an account page, each with its own data', async () => {
       const cookie = await adminCookie();
-      for (const path of ['/users/admin/users/abc', '/users/admin/accounts/abc/']) {
+      const { userIdStr, accountId } = await userInAccount(cookie);
+      const userHtml = await (
+        await SELF.fetch(`http://example.com/users/admin/users/${userIdStr}`, { headers: { Cookie: cookie } })
+      ).text();
+      expect(userHtml).toContain('<title>Page User – Admin</title>');
+      expect(userHtml).toContain('page@example.com');
+      expect(userHtml).toContain('Page Account');
+      const accountRes = await SELF.fetch(`http://example.com/users/admin/accounts/${accountId}/`, { headers: { Cookie: cookie } });
+      expect(accountRes.status).toBe(200);
+      const accountHtml = await accountRes.text();
+      expect(accountHtml).toContain('<title>Page Account – Admin</title>');
+      expect(accountHtml).toContain('Page User');
+    });
+
+    it('answers 404 for an id that names nothing', async () => {
+      const cookie = await adminCookie();
+      for (const [path, text] of [
+        ['/users/admin/users/abc', 'User not found'],
+        ['/users/admin/accounts/abc/', 'Account not found'],
+        [`/users/admin/users/${env.USER.newUniqueId().toString()}`, 'User not found'],
+        [`/users/admin/accounts/${env.ACCOUNT.newUniqueId().toString()}`, 'Account not found'],
+      ]) {
         const res = await SELF.fetch(`http://example.com${path}`, { headers: { Cookie: cookie } });
-        expect(res.status, path).toBe(200);
-        const html = await res.text();
-        expect(html).toContain('<title>Admin Dashboard</title>');
-        expect(html).not.toContain('{{ssr:plans_json}}');
+        expect(res.status, path).toBe(404);
+        expect(await res.text()).toContain(text);
       }
     });
 
     it('puts the shared name limits on the admin forms', async () => {
-      const res = await SELF.fetch('http://example.com/users/admin/', { headers: { Cookie: await adminCookie() } });
-      const html = await res.text();
-      expect(html).toContain(`id="edit-user-name" maxlength="${USER_NAME_MAX_LENGTH}"`);
-      expect(html).toContain(`id="edit-account-name" maxlength="${ACCOUNT_NAME_MAX_LENGTH}"`);
-      expect(html).toContain(`maxlength="${ACCOUNT_NAME_MAX_LENGTH}"`);
-      expect(html).not.toContain('_max_length}}');
+      const cookie = await adminCookie();
+      const { userIdStr, accountId } = await userInAccount(cookie);
+      const page = async (path: string) =>
+        (await SELF.fetch(`http://example.com/users/admin/${path}`, { headers: { Cookie: cookie } })).text();
+      expect(await page(`users/${userIdStr}`)).toMatch(new RegExp(`id="edit-user-name"[^>]* maxlength="${USER_NAME_MAX_LENGTH}"`));
+      expect(await page(`accounts/${accountId}`)).toMatch(new RegExp(`id="edit-account-name"[^>]* maxlength="${ACCOUNT_NAME_MAX_LENGTH}"`));
+      expect(await page('')).toMatch(new RegExp(`id="create-account-name"[^>]* maxlength="${ACCOUNT_NAME_MAX_LENGTH}"`));
     });
 
     it('refuses names over the limits through the admin API', async () => {

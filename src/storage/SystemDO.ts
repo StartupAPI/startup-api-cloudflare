@@ -7,6 +7,17 @@ import type { SystemAccount } from '../schemas/account';
 
 /** The accounts-index columns returned to callers (not the unused `status`). */
 const ACCOUNT_INDEX_COLUMNS = 'id, name, plan, member_count, created_at';
+/** How many users or accounts a list shows at a time. */
+export const LIST_PAGE_SIZE = 50;
+/** The most rows one list call returns. */
+const LIST_MAX_LIMIT = 100;
+
+/** `[limit, offset]` for a list query, whatever was asked for. */
+function pageBounds(offset: number, limit: number): [number, number] {
+  const whole = (n: number, fallback: number) => (Number.isFinite(n) ? Math.floor(n) : fallback);
+  return [Math.min(Math.max(whole(limit, LIST_PAGE_SIZE), 1), LIST_MAX_LIMIT), Math.max(whole(offset, 0), 0)];
+}
+
 export class SystemDO extends DurableObject {
   sql: SqlStorage;
 
@@ -48,7 +59,11 @@ export class SystemDO extends DurableObject {
     `);
   }
 
-  async listUsers(query?: string): Promise<any[]> {
+  /**
+   * Users, newest first: `limit` of them (1 to 100) starting at `offset`. Lists are read a page at a
+   * time; ask for one more than a page shows to learn whether another page follows.
+   */
+  async listUsers(query?: string, offset: number = 0, limit: number = LIST_PAGE_SIZE): Promise<any[]> {
     let sql = 'SELECT * FROM users';
     const args: any[] = [];
 
@@ -57,7 +72,8 @@ export class SystemDO extends DurableObject {
       args.push(`%${query}%`, `%${query}%`);
     }
 
-    sql += ' ORDER BY created_at DESC LIMIT 50';
+    sql += ' ORDER BY created_at DESC, id LIMIT ? OFFSET ?';
+    args.push(...pageBounds(offset, limit));
 
     const result = this.sql.exec(sql, ...args);
     const users = Array.from(result).map((u: any) => this.withAdminFlag(u));
@@ -141,29 +157,38 @@ export class SystemDO extends DurableObject {
       console.error('Failed to update UserDO', e);
     }
 
-    // Update Index
-    if (validatedData.name || validatedData.email) {
-      const updates: string[] = [];
-      const args: any[] = [];
-      if (validatedData.name !== undefined) {
-        updates.push('name = ?');
-        args.push(validatedData.name);
-      }
-      if (validatedData.email !== undefined) {
-        updates.push('email = ?');
-        args.push(validatedData.email);
-      }
-
-      if (updates.length > 0) {
-        args.push(userId);
-        this.sql.exec(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`, ...args);
-      }
-    }
+    this.updateUserIndexRows(userId, validatedData);
 
     return { success: true };
   }
 
-  async listAccounts(query?: string): Promise<any[]> {
+  /**
+   * Keep the index row in step with a profile the user changed themself, so the admin list and its
+   * search show the current name. Only the index: the profile is already written.
+   */
+  async updateUserIndex(userId: string, data: Pick<Partial<SystemUser>, 'name' | 'email'>): Promise<void> {
+    this.updateUserIndexRows(userId, SystemUserSchema.pick({ name: true, email: true }).partial().parse(data));
+  }
+
+  private updateUserIndexRows(userId: string, data: Pick<Partial<SystemUser>, 'name' | 'email'>): void {
+    const updates: string[] = [];
+    const args: any[] = [];
+    if (data.name) {
+      updates.push('name = ?');
+      args.push(data.name);
+    }
+    if (data.email) {
+      updates.push('email = ?');
+      args.push(data.email);
+    }
+    if (updates.length > 0) {
+      args.push(userId);
+      this.sql.exec(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`, ...args);
+    }
+  }
+
+  /** Accounts, newest first, a page at a time like {@link listUsers}. */
+  async listAccounts(query?: string, offset: number = 0, limit: number = LIST_PAGE_SIZE): Promise<any[]> {
     let sql = `SELECT ${ACCOUNT_INDEX_COLUMNS} FROM accounts`;
     const args: any[] = [];
 
@@ -172,7 +197,8 @@ export class SystemDO extends DurableObject {
       args.push(`%${query}%`);
     }
 
-    sql += ' ORDER BY created_at DESC LIMIT 50';
+    sql += ' ORDER BY created_at DESC, id LIMIT ? OFFSET ?';
+    args.push(...pageBounds(offset, limit));
 
     const result = this.sql.exec(sql, ...args);
     return Array.from(result);
@@ -201,8 +227,11 @@ export class SystemDO extends DurableObject {
 
       // Initialize AccountDO
       const stub = this.env.ACCOUNT.get(id);
+      // The plan goes to the account itself, not only to the index: the account's own record is what
+      // its pages, its limits and its features read.
       await stub.updateInfo({
         name: accountName,
+        ...(validatedData.plan ? { plan: validatedData.plan } : {}),
       });
 
       // If owner provided, add them as ADMIN

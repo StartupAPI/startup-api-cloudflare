@@ -88,6 +88,10 @@ export async function handleUpdateProfile(request: Request, env: StartupAPIEnv, 
     const validatedData = ProfileSelfUpdateSchema.parse(profileData);
     const userStub = env.USER.get(env.USER.idFromString(user.id));
     await userStub.updateProfile(validatedData);
+    // The admin index holds a copy of the name, for its list and search.
+    if (typeof validatedData.name === 'string' && validatedData.name) {
+      await env.SYSTEM.get(env.SYSTEM.idFromName('global')).updateUserIndex(user.id, { name: validatedData.name });
+    }
 
     return Response.json({ success: true });
   } catch (e) {

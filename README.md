@@ -914,7 +914,7 @@ const isOn = (id, baseline) => (tokens.has(id) ? true : tokens.has(`-${id}`) ? f
 
 These pages differ per visitor, so they are sent with `Cache-Control: private`. Non-HTML responses are never touched.
 
-Manage overrides in the admin dashboard (`/users/admin/`): the **Features** section lists each feature's status, with its `description` when it has one, and how many users and accounts have overrides, and each user's and account's page (`/users/admin/users/<id>`, `/users/admin/accounts/<id>`) has its feature checkboxes. Features that are shut down, disabled, rolled out to everyone, or (for accounts) granted by the plan can't be overridden there. In code, use `Feature.require(id).enableForAccount` / `removeForAccount` / `enableForUser` / `removeForUser` and `getAccountCount` / `getUserCount`. The dashboard uses this admin API:
+Manage overrides in the admin dashboard (`/users/admin/`): the **Features** section lists each feature's status, with its `description` when it has one, and how many users and accounts have overrides, and each user's and account's page (`/users/admin/users/<id>`, `/users/admin/accounts/<id>`) has its feature checkboxes. Features that are shut down, disabled, rolled out to everyone, or (for accounts) granted by the plan can't be overridden there. In code, use `Feature.require(id).enableForAccount` / `removeForAccount` / `enableForUser` / `removeForUser` and `getAccountCount` / `getUserCount`. The dashboard's pages are rendered by the worker, so they arrive complete and can be bookmarked and shared; the lists are searched with `?user_q=` and `?account_q=` and shown 50 at a time (`?user_page=`, `?account_page=`). The user pickers on them search all users through the API as you type. They are sent with a Content-Security-Policy that allows no inline script. Changes made on them go through this admin API, which you can also call yourself:
 
 | Method           | Path (under `/users/admin/api/`)                                    | Returns / does                                                                                                    |
 | ---------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -922,6 +922,9 @@ Manage overrides in the admin dashboard (`/users/admin/`): the **Features** sect
 | `GET`            | `accounts/:id/features`                                             | Each feature with `active`, `override`, and `plan` when the account's plan grants it                              |
 | `GET`            | `users/:id/features`                                                | Each feature with `active` (through the current account), `override`, and the user's `accounts` that have it      |
 | `PUT` / `DELETE` | `accounts/:id/features/:featureId`, `users/:id/features/:featureId` | Enable or remove an override                                                                                      |
+| `GET`            | `users?q=&offset=&limit=`, `accounts?q=&offset=&limit=`             | A part of the list, newest first: at most 50 rows, and `X-Has-More: true` when more follow                        |
+
+A malformed id answers `400`, an id that names no user or account `404`, and a body the route does not accept `400`.
 
 ## Teams and invitations
 
